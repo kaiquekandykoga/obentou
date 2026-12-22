@@ -1,0 +1,129 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class ControllerTest < Test::Unit::TestCase
+  class FakeApi
+    attr_reader :calls
+
+    def initialize = @calls = []
+    def paste = @calls << :paste
+    def copy = @calls << :copy
+    def open_link(link) = @calls << link
+  end
+
+  class FakeApp
+    attr_reader :terminal, :config, :api, :sent, :bound
+
+    def initialize(terminal, config)
+      @terminal = terminal
+      @config = config
+      @api = FakeApi.new
+      @sent = +""
+      @bound = []
+    end
+
+    def send_bytes(bytes) = @sent << bytes
+    def redraw = nil
+    def binding?(press) = !@config.binding_for(press).nil?
+    def run_binding(press) = @bound << @config.binding_for(press)
+  end
+
+  KeyPress = Obentou::Input::KeyPress
+
+  setup do
+    @terminal = Obentou::Terminal.new(cols: 20, rows: 4)
+    @terminal.set_cell_size(10, 20)
+    @config = Obentou::Config.new
+    @config.option_as_alt(true)
+    build
+  end
+
+  def build
+    @app = FakeApp.new(@terminal, @config)
+    @input = Obentou::Input::Controller.new(@app)
+  end
+
+  # What SDL reports for a key: the key itself and, often, its text.
+  def type(chord, text = nil)
+    @input.key(KeyPress.parse(chord))
+    @input.text(text) if text
+  end
+
+  test "sends a character once" do
+    type("a", "a")
+    type("shift+a", "A")
+    type("space", " ")
+    assert_equal "aA ", @app.sent
+  end
+
+  test "ignores the text of a key that was already sent" do
+    type("ctrl+c", "c")
+    type("alt+b", "∫")
+    type("x", "x")
+    assert_equal "\x03\ebx", @app.sent
+  end
+
+  test "a binding hides the key from the program" do
+    @config.bind("ctrl+shift+c", :copy)
+    type("ctrl+shift+c", "C")
+    assert_equal [:copy], @app.bound
+    assert_empty @app.sent
+  end
+
+  test "composes text with an input method" do
+    type("k")
+    @input.preedit = "k"
+    type("a")
+    @input.preedit = "か"
+    type("return")
+    @input.preedit = ""
+    @input.text("か")
+    assert_equal "か", @app.sent
+    assert_nil @input.preedit
+  end
+
+  test "typing goes back to the end of the screen" do
+    @terminal.feed("1\r\n2\r\n3\r\n4\r\n5\r\n6")
+    @terminal.screen.scroll_viewport(2)
+    type("a", "a")
+    assert_equal 0, @terminal.screen.scroll_offset
+  end
+
+  test "selects with the mouse" do
+    @config.copy_on_select(true)
+    @terminal.feed("hello world")
+    @input.mouse_down(:left, 5, 5, 1, 0)
+    @input.mouse_move(45, 5, 0)
+    @input.mouse_up(:left, 45, 5, 0)
+    assert_equal "hello", @input.selection.text
+    assert_equal [:copy], @app.api.calls
+    @input.mouse_down(:left, 75, 5, 2, 0)
+    assert_equal "world", @input.selection.text
+  end
+
+  test "gives the mouse to programs that want it unless shift is held" do
+    @terminal.feed("\e[?1000h\e[?1006h")
+    @input.mouse_down(:left, 15, 25, 1, 0)
+    assert_equal "\e[<0;2;2M", @app.sent
+    @input.mouse_down(:left, 15, 25, 1, KeyPress::SHIFT)
+    assert_not_nil @input.selection
+  end
+
+  test "the wheel scrolls the history, and moves the cursor of full screen programs" do
+    @terminal.feed((1..20).to_a.join("\r\n"))
+    @input.wheel(0.2, 0)
+    assert_equal 0, @terminal.screen.scroll_offset
+    @input.wheel(0.2, 0)
+    assert_equal 1, @terminal.screen.scroll_offset
+    @terminal.feed("\e[?1049h")
+    @input.wheel(-1, 0)
+    assert_equal "\e[B" * 3, @app.sent
+  end
+
+  test "opens a link with the modifier of the platform" do
+    @terminal.feed("https://a.b/c")
+    @input.mouse_down(:left, 15, 5, 1, Obentou::Platform.macos? ? KeyPress::SUPER : KeyPress::CTRL)
+    assert_equal ["https://a.b/c"], @app.api.calls
+  end
+end

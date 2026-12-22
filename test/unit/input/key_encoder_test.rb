@@ -1,0 +1,43 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class KeyEncoderTest < Test::Unit::TestCase
+  def encode(chord, *modes, **)
+    Obentou::Input::KeyEncoder.new(**).encode(Obentou::Input::KeyPress.parse(chord), modes)
+  end
+
+  data(
+    "return" => "\r", "tab" => "\t", "shift+tab" => "\e[Z", "backspace" => "\x7F", "ctrl+backspace" => "\b",
+    "alt+backspace" => "\e\x7F", "escape" => "\e", "up" => "\e[A", "ctrl+right" => "\e[1;5C", "home" => "\e[H",
+    "shift+end" => "\e[1;2F", "delete" => "\e[3~", "ctrl+delete" => "\e[3;5~", "pageup" => "\e[5~", "f1" => "\eOP",
+    "shift+f1" => "\e[1;2P", "f5" => "\e[15~", "alt+f12" => "\e[24;3~", "ctrl+c" => "\x03", "ctrl+space" => "\0",
+    "ctrl+[" => "\e", "ctrl+/" => "\x1F", "ctrl+alt+a" => "\e\x01", "alt+b" => "\eb", "alt+shift+b" => "\eB",
+    "ctrl+shift+a" => "\x01", "alt+return" => "\e\r"
+  )
+  test "encodes keys like xterm" do |expected|
+    assert_equal expected, encode(data_label)
+  end
+
+  test "honours application cursor keys" do
+    assert_equal "\eOA", encode("up", :app_cursor)
+    assert_equal "\eOH", encode("home", :app_cursor)
+    assert_equal "\e[1;2A", encode("shift+up", :app_cursor)
+  end
+
+  test "leaves printable keys to text input" do
+    assert_nil encode("a")
+    assert_nil encode("shift+a")
+    assert_nil encode("space")
+  end
+
+  test "lets the option key compose characters when it is not alt" do
+    assert_nil encode("alt+b", alt_sends_escape: false)
+    assert_equal "\e[1;3D", encode("alt+left", alt_sends_escape: false)
+  end
+
+  test "does not send command shortcuts" do
+    assert_nil encode("cmd+a")
+    assert_nil encode("cmd+left")
+  end
+end

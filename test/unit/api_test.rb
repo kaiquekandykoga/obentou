@@ -1,0 +1,111 @@
+# frozen_string_literal: true
+
+require "test_helper"
+require "tempfile"
+
+class ApiTest < Test::Unit::TestCase
+  # Stands in for the application, which needs a display.
+  class FakeApp
+    attr_reader :terminal, :sent, :calls
+    attr_accessor :clipboard, :font_size, :selection
+
+    def initialize(terminal)
+      @terminal = terminal
+      @sent = +""
+      @calls = []
+      @font_size = 14
+      @clipboard = ""
+    end
+
+    def config = Obentou::Config.new
+    def send_bytes(bytes) = @sent << bytes
+    def redraw = @calls << :redraw
+    def quit = @calls << :quit
+    def reload_config = @calls << :reload_config
+    def after(seconds, &block) = @calls << [seconds, block]
+  end
+
+  setup do
+    @terminal = Obentou::Terminal.new(cols: 20, rows: 3)
+    @app = FakeApp.new(@terminal)
+    @api = Obentou::Api.new(@app)
+  end
+
+  test "sends text to the program and shows text on the screen" do
+    @api.send_text("ls\n")
+    assert_equal "ls\n", @app.sent
+    @api.display("\e[1mhi")
+    assert_equal "hi", @api.text.lines.first.strip
+    assert_include @app.calls, :redraw
+  end
+
+  test "pastes safely" do
+    @app.clipboard = "a\nb\e[201~c"
+    @api.paste
+    assert_equal "a\rb[201~c", @app.sent
+    @app.sent.clear
+    @terminal.feed("\e[?2004h")
+    @api.paste
+    assert_equal "\e[200~a\rb[201~c\e[201~", @app.sent
+  end
+
+  test "copies the selection" do
+    @terminal.feed("bento")
+    @app.selection = Obentou::Input::Selection.new(@terminal.screen, 0, 0).tap { |selection| selection.extend_to(2, 0) }
+    @api.copy
+    assert_equal "ben", @app.clipboard
+    @api.copy("other")
+    assert_equal "other", @app.clipboard
+  end
+
+  test "changes the font size within limits" do
+    @api.increase_font_size
+    assert_equal 15, @app.font_size
+    @api.font_size = 1000
+    assert_equal Obentou::Api::FONT_SIZES.end, @app.font_size
+    @api.reset_font_size
+    assert_equal 14, @app.font_size
+  end
+
+  test "scrolls" do
+    @terminal.feed("1\r\n2\r\n3\r\n4\r\n5\r\n6")
+    @api.scroll_page_up
+    assert_equal 2, @terminal.screen.scroll_offset
+    @api.scroll_to_top
+    assert_equal 3, @terminal.screen.scroll_offset
+    @api.scroll_to_bottom
+    assert_equal 0, @terminal.screen.scroll_offset
+  end
+
+  test "changes the theme" do
+    @api.theme = :light
+    assert_equal Obentou::Theme.fetch(:light).background, @terminal.palette.background
+  end
+
+  test "clears the screen and the history" do
+    @terminal.feed("1\r\n2\r\n3\r\n$ x")
+    @api.clear
+    assert_empty @terminal.screen.history
+    assert_equal "$ x", @api.text.strip
+    assert_equal [3, 0], [@terminal.screen.x, @terminal.screen.y]
+  end
+
+  test "shows an image file" do
+    Tempfile.create(["picture", ".png"]) do |file|
+      file.binmode
+      file.write(Obentou::Graphics::Png.encode(16, 16, "\0" * 1024))
+      file.close
+      @api.show_image(file.path)
+    end
+    assert_equal 1, @terminal.screen.placements.size
+  end
+
+  test "exposes the state of the terminal" do
+    @terminal.feed("\e]2;title\a\e]7;file://h/tmp\ax")
+    assert_equal [20, 3, "title", "/tmp", [1, 0]], [@api.cols, @api.rows, @api.title, @api.cwd, @api.cursor]
+  end
+
+  test "every named action exists" do
+    Obentou::Api::ACTIONS.each { |name| assert_true @api.respond_to?(name), name.to_s }
+  end
+end

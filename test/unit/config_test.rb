@@ -1,0 +1,91 @@
+# frozen_string_literal: true
+
+require "test_helper"
+require "tempfile"
+
+class ConfigTest < Test::Unit::TestCase
+  def load_config(source)
+    Tempfile.create(["config", ".rb"]) do |file|
+      file.write(source)
+      file.close
+      return Obentou::Config.load(file.path)
+    end
+  end
+
+  test "has useful defaults" do
+    config = Obentou::Config.new
+    assert_equal 14, config.font_size
+    assert_equal 10_000, config.history_limit
+    assert_kind_of Obentou::Theme, config.color_theme
+    assert_not_nil config.bindings[Obentou::Input::KeyPress.parse("shift+pageup")]
+  end
+
+  test "reads every setting" do
+    config = load_config(<<~RUBY)
+      Obentou.configure do |config|
+        config.font "Fira Code", size: 16, line_height: 1.2, ligatures: false
+        config.theme :gruvbox
+        config.colors background: "#101112", red: "#ff0000", bright_blue: 0x0000ff
+        config.window columns: 100, rows: 30, padding: 4
+        config.cursor :bar, blink: false
+        config.scrollback 500
+        config.shell "/bin/sh", "-i"
+        config.env "EDITOR" => "vi"
+        config.performance max_fps: 60, vsync: true
+        config.option_as_alt true
+        config.copy_on_select true
+      end
+    RUBY
+    assert_equal ["Fira Code", 16, 1.2, false],
+                 [config.font_family, config.font_size, config.line_height, config.ligatures]
+    assert_equal [0x101112, 0xff0000, 0x0000ff],
+                 [config.color_theme.background, config.color_theme.ansi[1], config.color_theme.ansi[12]]
+    assert_equal Obentou::Theme.fetch(:gruvbox).foreground, config.color_theme.foreground
+    assert_equal [100, 30, 4], [config.columns, config.rows, config.padding]
+    assert_equal [:bar, false], [config.cursor_shape, config.cursor_blink]
+    assert_equal 500, config.history_limit
+    assert_equal ["/bin/sh", "-i"], config.command
+    assert_equal({ "EDITOR" => "vi" }, config.environment)
+    assert_equal [60, true], [config.max_fps, config.vsync]
+    assert_equal [true, true], [config.alt_sends_escape, config.copies_on_select]
+  end
+
+  test "binds keys to actions and blocks" do
+    config = Obentou::Config.new
+    block = proc { :ran }
+    config.bind("ctrl+shift+x", &block)
+    config.bind("ctrl+shift+y", :paste)
+    config.unbind("shift+pageup")
+    assert_same block, config.binding_for(Obentou::Input::KeyPress.parse("ctrl+shift+x"))
+    assert_equal :paste, config.binding_for(Obentou::Input::KeyPress.parse("ctrl+shift+y"))
+    assert_nil config.binding_for(Obentou::Input::KeyPress.parse("shift+pageup"))
+  end
+
+  test "registers hooks and timers" do
+    config = Obentou::Config.new
+    config.on(:title) { |_, title| title }
+    config.every(5) { nil }
+    assert_equal 1, config.hooks[:title].size
+    assert_equal [5], config.timers.map(&:first)
+  end
+
+  data(
+    "unknown theme" => "config.theme :nope", "bad color" => 'config.colors background: "nope"',
+    "unknown color" => 'config.colors purpleish: "#fff"', "unknown hook" => "config.on(:nope) { }",
+    "unknown action" => 'config.bind "f1", :explode', "bad key" => 'config.bind("ctrl+nope") { }',
+    "bad size" => 'config.font "x", size: "big"', "bad cursor" => "config.cursor :triangle",
+    "negative timer" => "config.every(0) { }", "typo" => "config.fnot 1"
+  )
+  test "explains mistakes and where they are" do |line|
+    error = assert_raise(Obentou::Config::Invalid) { load_config("Obentou.configure do |config|\n  #{line}\nend\n") }
+    assert_match(/config.*\.rb:2/, error.message)
+  end
+
+  test "reports syntax errors" do
+    assert_raise(Obentou::Config::Invalid) { load_config("Obentou.configure do |") }
+  end
+
+  test "a missing default file is not an error" do
+    assert_kind_of Obentou::Config, Obentou::Config.load(nil)
+  end
+end

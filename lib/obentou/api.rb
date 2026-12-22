@@ -1,0 +1,120 @@
+# frozen_string_literal: true
+
+require "shellwords"
+
+module Obentou
+  # What scripts can do with a running terminal. Key bindings, hooks and
+  # timers receive an instance.
+  class Api
+    # Actions that a key can be bound to by name.
+    ACTIONS = %i[
+      copy paste clear quit reload_config increase_font_size decrease_font_size reset_font_size scroll_page_up
+      scroll_page_down scroll_to_top scroll_to_bottom toggle_fullscreen
+    ].freeze
+    FONT_SIZES = (4..200)
+
+    def initialize(app)
+      @app = app
+    end
+
+    # -- The program -------------------------------------------------------
+
+    # Sends text as if it was typed.
+    def send_text(text) = @app.send_bytes(text)
+
+    def paste(text = @app.clipboard)
+      # Control characters could run commands; a real tab or line is fine.
+      text = text.gsub(/\r\n?|\n/, "\r").delete("\0-\b\v\f\x0E-\x1F\x7F")
+      @app.send_bytes(@app.terminal.mode?(:bracketed_paste) ? "\e[200~#{text}\e[201~" : text)
+    end
+
+    def paste_path(path) = paste("#{Shellwords.escape(path)} ")
+
+    # -- The screen --------------------------------------------------------
+
+    # Shows text, with any escape sequences, without sending it to the program.
+    def display(text)
+      @app.terminal.feed(text)
+      @app.redraw
+    end
+
+    def show_image(path)
+      @app.terminal.place_image(Graphics::Decoder.decode(File.binread(path)))
+      @app.redraw
+    end
+
+    def text = screen.visible_lines.map { |line| line.text.rstrip }.join("\n")
+    def cursor = [screen.x, screen.y]
+    def cols = screen.cols
+    def rows = screen.rows
+    def title = @app.terminal.title
+    def cwd = @app.terminal.cwd
+
+    # Removes everything but the line of the cursor.
+    def clear
+      screen.clear_above_cursor
+      @app.redraw
+    end
+
+    # Positive numbers of lines go back in history.
+    def scroll(lines)
+      screen.scroll_viewport(lines)
+      @app.redraw
+    end
+
+    def scroll_page_up = scroll([rows - 1, 1].max)
+    def scroll_page_down = scroll(-[rows - 1, 1].max)
+    def scroll_to_top = scroll(screen.history.size)
+    def scroll_to_bottom = scroll(-screen.history.size)
+
+    # -- The clipboard -----------------------------------------------------
+
+    def selection = @app.selection&.text
+
+    def copy(text = selection)
+      @app.clipboard = text if text && !text.empty?
+    end
+
+    # -- Looks -------------------------------------------------------------
+
+    def font_size = @app.font_size
+
+    def font_size=(size)
+      @app.font_size = size.clamp(FONT_SIZES)
+    end
+
+    def increase_font_size = self.font_size += 1
+    def decrease_font_size = self.font_size -= 1
+    def reset_font_size = self.font_size = @app.config.font_size
+
+    def theme=(name)
+      @app.terminal.palette.apply(Theme.fetch(name))
+      @app.redraw
+    end
+
+    # Saves what the window shows as a PNG file.
+    def screenshot(path)
+      image = @app.capture
+      File.binwrite(path, Graphics::Png.encode(image.width, image.height, image.pixels))
+    end
+
+    # -- The application ---------------------------------------------------
+
+    # Runs a block once, after some seconds.
+    def after(seconds, &) = @app.after(seconds, &)
+
+    def open_link(address)
+      Process.detach(Process.spawn(Platform.opener, address, in: File::NULL, out: File::NULL, err: File::NULL))
+    rescue SystemCallError => e
+      warn "obentou: cannot open #{address}: #{e.message}"
+    end
+
+    def toggle_fullscreen = @app.toggle_fullscreen
+    def reload_config = @app.reload_config
+    def quit = @app.quit
+
+    private
+
+    def screen = @app.terminal.screen
+  end
+end

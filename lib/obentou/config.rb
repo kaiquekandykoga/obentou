@@ -1,0 +1,192 @@
+# frozen_string_literal: true
+
+module Obentou
+  # The settings of a terminal. A configuration file is plain Ruby:
+  #
+  #   Obentou.configure do |config|
+  #     config.font "Menlo", size: 14
+  #     config.bind("ctrl+shift+g") { |terminal| terminal.send_text("git status\n") }
+  #   end
+  class Config
+    class Invalid < Error; end
+
+    HOOKS = %i[start exit title bell cwd resize focus blur output].freeze
+    # In the order of the palette.
+    COLOR_NAMES = ["", "bright_"].flat_map do |prefix|
+      %w[black red green yellow blue magenta cyan white].map { |name| :"#{prefix}#{name}" }
+    end.freeze
+    CURSOR_SHAPES = %i[block underline bar].freeze
+
+    COMMON_BINDINGS = { "shift+pageup" => :scroll_page_up, "shift+pagedown" => :scroll_page_down,
+                        "shift+home" => :scroll_to_top, "shift+end" => :scroll_to_bottom }.freeze
+    MACOS_BINDINGS = {
+      "cmd+c" => :copy, "cmd+v" => :paste, "cmd+k" => :clear, "cmd+=" => :increase_font_size,
+      "cmd+shift+=" => :increase_font_size, "cmd+plus" => :increase_font_size, "cmd+-" => :decrease_font_size,
+      "cmd+0" => :reset_font_size, "cmd+shift+r" => :reload_config, "cmd+q" => :quit, "cmd+w" => :quit,
+      "cmd+ctrl+f" => :toggle_fullscreen
+    }.freeze
+    OTHER_BINDINGS = {
+      "ctrl+shift+c" => :copy, "ctrl+shift+v" => :paste, "shift+insert" => :paste, "ctrl+shift+k" => :clear,
+      "ctrl+=" => :increase_font_size, "ctrl+shift+=" => :increase_font_size, "ctrl+plus" => :increase_font_size,
+      "ctrl+-" => :decrease_font_size, "ctrl+0" => :reset_font_size, "ctrl+shift+r" => :reload_config,
+      "ctrl+shift+q" => :quit, "f11" => :toggle_fullscreen
+    }.freeze
+
+    class << self
+      # The configuration that Obentou.configure changes.
+      def current = @current ||= new
+
+      # Reads a file. +path+ can be nil, for the defaults.
+      def load(path)
+        @current = new
+        Kernel.load(path) if path
+        @current
+      rescue StandardError, ScriptError => e
+        raise Invalid, "#{location(e, path)}: #{e.message}"
+      ensure
+        @current = nil
+      end
+
+      def default_path
+        directory = ENV.fetch("XDG_CONFIG_HOME") { File.join(Dir.home, ".config") }
+        path = File.join(directory, "obentou", "config.rb")
+        path if File.file?(path)
+      end
+
+      private
+
+      def location(error, path)
+        line = error.backtrace_locations&.find { |frame| frame.absolute_path == File.realpath(path) }
+        line ? "#{path}:#{line.lineno}" : path
+      end
+    end
+
+    attr_reader :font_family, :font_size, :line_height, :ligatures, :columns, :rows, :padding, :cursor_shape,
+                :cursor_blink, :history_limit, :command, :environment, :max_fps, :vsync, :alt_sends_escape,
+                :copies_on_select, :bindings, :hooks, :timers
+
+    def initialize
+      font(nil)
+      window
+      cursor(:block)
+      scrollback(10_000)
+      performance
+      copy_on_select(false)
+      # On a Mac, Option types characters such as "é" and "€".
+      option_as_alt(!Platform.macos?)
+      @theme = Theme.fetch(:obentou)
+      @color_changes = {}
+      @environment = {}
+      @hooks = Hash.new { |hooks, name| hooks[name] = [] }
+      @timers = []
+      @bindings = {}
+      COMMON_BINDINGS.merge(Platform.macos? ? MACOS_BINDINGS : OTHER_BINDINGS).each { |chord, name| bind(chord, name) }
+    end
+
+    # -- Settings ----------------------------------------------------------
+
+    def font(family, size: 14, line_height: 1.0, ligatures: true)
+      @font_family = family
+      @font_size = number(size, Api::FONT_SIZES)
+      @line_height = number(line_height, 0.5..3.0)
+      @ligatures = ligatures
+    end
+
+    def theme(name)
+      @theme = Theme.fetch(name)
+    end
+
+    # Changes colors of the theme by name: foreground, red, bright_red...
+    def colors(**changes)
+      changes.each do |name, color|
+        known = Palette::SPECIAL.include?(name) || COLOR_NAMES.include?(name)
+        raise ArgumentError, "unknown color name: #{name}" unless known
+
+        @color_changes[name] = Color.parse(color)
+      end
+    end
+
+    # The theme with the changed colors.
+    def color_theme
+      special, ansi = @color_changes.partition { |name, _| Palette::SPECIAL.include?(name) }.map(&:to_h)
+      colors = @theme.ansi.each_with_index.map { |color, index| ansi.fetch(COLOR_NAMES[index], color) }
+      @theme.with(**special, ansi: colors.freeze)
+    end
+
+    def window(columns: 100, rows: 30, padding: 8)
+      @columns = number(columns, 2..1000)
+      @rows = number(rows, 1..1000)
+      @padding = number(padding, 0..200)
+    end
+
+    def cursor(shape, blink: true)
+      raise ArgumentError, "unknown cursor: #{shape} (known: #{CURSOR_SHAPES.join(", ")})" unless
+        CURSOR_SHAPES.include?(shape)
+
+      @cursor_shape = shape
+      @cursor_blink = blink
+    end
+
+    def scrollback(lines)
+      @history_limit = number(lines, 0..10_000_000)
+    end
+
+    # The program to run instead of the login shell.
+    def shell(*command)
+      @command = command
+    end
+
+    def env(variables)
+      @environment = @environment.merge(variables)
+    end
+
+    # Without +vsync+, a frame is shown as soon as it is ready.
+    def performance(max_fps: 120, vsync: false)
+      @max_fps = number(max_fps, 1..1000)
+      @vsync = vsync
+    end
+
+    def option_as_alt(enabled)
+      @alt_sends_escape = enabled
+    end
+
+    def copy_on_select(enabled)
+      @copies_on_select = enabled
+    end
+
+    # -- Scripting ---------------------------------------------------------
+
+    # Runs an action of Api::ACTIONS, or a block, when a chord is pressed.
+    def bind(chord, action = nil, &block)
+      action ||= block or raise ArgumentError, "bind needs an action or a block"
+      raise ArgumentError, "unknown action: #{action}" if action.is_a?(Symbol) && !Api::ACTIONS.include?(action)
+
+      @bindings[Input::KeyPress.parse(chord)] = action
+    end
+
+    def unbind(chord) = @bindings.delete(Input::KeyPress.parse(chord))
+    def binding_for(press) = @bindings[press]
+
+    # Runs a block with the terminal, and what happened, on every event.
+    def on(event, &block)
+      raise ArgumentError, "unknown event: #{event} (known: #{HOOKS.join(", ")})" unless HOOKS.include?(event)
+
+      @hooks[event] << block
+    end
+
+    # Runs a block again and again, with a pause in seconds.
+    def every(seconds, &block)
+      raise ArgumentError, "a timer needs a positive number of seconds" unless seconds.positive?
+
+      @timers << [seconds, block]
+    end
+
+    private
+
+    def number(value, range)
+      return value if value.is_a?(Numeric) && range.cover?(value)
+
+      raise ArgumentError, "#{value.inspect} is not a number in #{range}"
+    end
+  end
+end

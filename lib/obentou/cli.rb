@@ -1,0 +1,89 @@
+# frozen_string_literal: true
+
+require "optparse"
+
+module Obentou
+  # The command line.
+  class Cli
+    def initialize(arguments, output: $stdout, errors: $stderr)
+      @arguments = arguments.dup
+      @output = output
+      @errors = errors
+      @config_path = Config.default_path
+    end
+
+    # Returns the exit status.
+    def run
+      case @arguments.first
+      when "icat" then show_images(@arguments.drop(1))
+      when "doctor" then Doctor.new(@output).run
+      else run_terminal
+      end
+    rescue OptionParser::ParseError, Error => e
+      @errors.puts "obentou: #{e.message}"
+      e.is_a?(OptionParser::ParseError) ? 2 : 1
+    end
+
+    # The configuration file with the options of the command line applied.
+    def config
+      parse_options
+      load_config
+    end
+
+    private
+
+    def run_terminal
+      parse_options
+      return 0 if @finished
+
+      App.new(load_config, config_path: @config_path).run
+    end
+
+    def load_config
+      Config.load(@config_path).tap do |config|
+        if @font_size
+          config.font(config.font_family, size: @font_size, line_height: config.line_height,
+                                          ligatures: config.ligatures)
+        end
+        config.shell(*@command) if @command&.any?
+      end
+    end
+
+    def parse_options
+      rest = parser.permute(@arguments)
+      @command = rest if rest.any?
+    end
+
+    def parser
+      OptionParser.new do |options|
+        options.banner = "Usage: obentou [options] [--] [command]\n       " \
+                         "obentou icat FILE...    show images in the terminal\n       " \
+                         "obentou doctor          check the system libraries"
+        options.separator ""
+        options.on("-c", "--config FILE", "read this configuration file") { |path| @config_path = path }
+        options.on("--no-config", "do not read a configuration file") { @config_path = nil }
+        options.on("--font-size SIZE", Integer, "font size in points") { |size| @font_size = size }
+        options.on("-e", "run the command that follows") { nil }
+        options.on("-v", "--version", "show the version") { finish("obentou #{VERSION}") }
+        options.on("-h", "--help", "show this help") { finish(options.to_s) }
+      end
+    end
+
+    def finish(text)
+      @output.puts text
+      @finished = true
+    end
+
+    def show_images(paths)
+      raise Error, "icat needs at least one file" if paths.empty?
+
+      paths.each do |path|
+        data = File.binread(path)
+        @output.print "\e]1337;File=inline=1;size=#{data.bytesize}:#{[data].pack("m0")}\a\n"
+      rescue SystemCallError => e
+        raise Error, e.message
+      end
+      0
+    end
+  end
+end
