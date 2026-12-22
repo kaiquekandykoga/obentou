@@ -5,6 +5,8 @@ module Obentou
     # Inline images: sixel (DCS q), kitty (APC G) and iTerm2 (OSC 1337).
     module GraphicsProtocols
       PAYLOAD_LIMIT = 256 * 1024 * 1024
+      # The most bytes for all keys of a command.
+      CONTROL_LIMIT = 4096
       PLACEMENT_LIMIT = 512 * 1024 * 1024
       PLACEMENT_COUNT_LIMIT = Screen::PLACEMENT_COUNT_LIMIT
       # The most columns or rows that a program can ask an image to cover.
@@ -18,7 +20,7 @@ module Obentou
       end
 
       def apc(body)
-        return unless body.start_with?("G")
+        return unless body.start_with?("G") && (body.byteindex(";") || body.bytesize) <= CONTROL_LIMIT
 
         command = join_chunks(Graphics::KittyCommand.parse(body)) or return
         run_kitty(command)
@@ -64,10 +66,13 @@ module Obentou
       end
 
       # A program that plays a video draws every picture in the same place.
-      # Parts of erased images must not pile up under it.
+      # Parts of erased images must not pile up under it. But a program can
+      # delete an image with an id, and then sees again what was under it.
       def replaces?(new, old)
         return true if new.erasable && old.erasable && new.encloses?(old)
-        return old.image.id == new.image.id && old.id == new.id if new.image.id && new.id.positive?
+        return false unless old.image.id == new.image.id
+        return old.id == new.id if new.image.id && new.id.positive?
+        return false if new.image.id && old.source != new.source
 
         old.row == new.row && old.col == new.col && old.cols == new.cols && old.rows == new.rows &&
           old.id.zero? && old.z == new.z
@@ -132,15 +137,17 @@ module Obentou
         scale_x ||= scale_y || [1.0, (cols * @cell_width).fdiv(image.width)].min
         scale_y ||= scale_x
         size = [[image.width * scale_x, 1].max, [image.height * scale_y, 1].max]
-        stretched ? size : limit_size(*size)
+        return limit_size(*size) unless stretched
+
+        [[size[0], MAX_CELLS * @cell_width].min, [size[1], MAX_CELLS * @cell_height].min]
       end
 
       # "auto", cells ("10"), pixels ("10px") or a part of the screen ("10%").
       def iterm_length(text, cell, cells)
         case text
-        when /\A(\d+)\z/ then Regexp.last_match(1).to_i.clamp(1, MAX_CELLS) * cell
-        when /\A(\d+)px\z/ then Regexp.last_match(1).to_i.clamp(1, Graphics::MAX_SIDE)
-        when /\A(\d+)%\z/ then Regexp.last_match(1).to_i.clamp(1, 100) * cell * cells / 100
+        when /\A\d+\z/ then Graphics.number(text).clamp(1, MAX_CELLS) * cell
+        when /\A\d+px\z/ then Graphics.number(text).clamp(1, Graphics::MAX_SIDE)
+        when /\A\d+%\z/ then Graphics.number(text).clamp(1, 100) * cell * cells / 100
         end
       end
 
@@ -190,7 +197,7 @@ module Obentou
 
         id = command.id
         remove_placements(id) if id
-        @images.add(image, id:, number: command.number) if id || command.number
+        @images.add(image, id:, number: command.number, shown: shown_image_ids) if id || command.number
         image
       end
 
@@ -219,7 +226,8 @@ module Obentou
         width, height = kitty_size(source, command)
         offset_x = (command.integer("X") || 0).clamp(0, @cell_width - 1)
         offset_y = (command.integer("Y") || 0).clamp(0, @cell_height - 1)
-        place_image(image, width:, height:, source:, offset_x:, offset_y:,
+        shown_width, shown_height = kitty_size(source, command, offset_x, offset_y)
+        place_image(image, width: shown_width, height: shown_height, source:, offset_x:, offset_y:,
                            covered_width: covered_length(width, offset_x, command.positive("c"), @cell_width),
                            covered_height: covered_length(height, offset_y, command.positive("r"), @cell_height),
                            move: command.integer("C") == 1 ? :stay : :after,
@@ -240,12 +248,13 @@ module Obentou
         [x, y, width, height]
       end
 
-      def kitty_size(source, command)
+      # An offset takes its pixels from the given cells.
+      def kitty_size(source, command, offset_x = 0, offset_y = 0)
         _, _, width, height = source
         columns = command.positive("c")&.clamp(1, MAX_CELLS)
         rows = command.positive("r")&.clamp(1, MAX_CELLS)
-        target_width = columns && (columns * @cell_width)
-        target_height = rows && (rows * @cell_height)
+        target_width = columns && ((columns * @cell_width) - offset_x)
+        target_height = rows && ((rows * @cell_height) - offset_y)
         target_width ||= target_height ? width * target_height.fdiv(height) : width
         target_height ||= columns ? height * target_width.fdiv(width) : height
         limit_size(target_width, target_height)
@@ -263,16 +272,16 @@ module Obentou
         ids = selected.map { |placement| placement.image.id }
         ids << command.id if target == "I"
         ids << @images.find_by_number(command.number)&.id if target == "N"
+        ids.concat(@images.ids_between(*id_range(command))) if target == "R"
         (ids.compact.uniq - shown_image_ids).each { |id| @images.delete(id) }
       end
 
       def kitty_target?(placement, target, command)
         case target
         when "a" then placement.last_row >= @screen.base
-        when "i" then command.id && placement.image.id == command.id && matches_placement_id?(placement, command)
-        when "n"
-          image = @images.find_by_number(command.number)
-          image && placement.image.equal?(image) && matches_placement_id?(placement, command)
+        when "i" then named?(placement, command.id, command)
+        when "n" then named?(placement, @images.find_by_number(command.number)&.id, command)
+        when "r" then placement.image.id&.between?(*id_range(command))
         when "c" then covers_cell?(placement, @screen.x, @screen.y)
         when "p" then covers_cell?(placement, command.integer("x").to_i - 1, command.integer("y").to_i - 1)
         when "q"
@@ -283,9 +292,11 @@ module Obentou
         end
       end
 
-      def matches_placement_id?(placement, command)
-        id = command.positive("p")
-        id.nil? || placement.id == id
+      def id_range(command) = [command.integer("x").to_i, command.integer("y").to_i]
+
+      def named?(placement, image_id, command)
+        placement_id = command.positive("p")
+        image_id && placement.image.id == image_id && (placement_id.nil? || placement.id == placement_id)
       end
 
       def covers_cell?(placement, x, y) = covers_column?(placement, x) && covers_row?(placement, y)

@@ -20,17 +20,20 @@ module Obentou
       # Numbers are chosen by the program, ids for them by the terminal.
       def find_by_number(number) = @images[@numbers[number]&.last]
 
-      def add(image, id: nil, number: nil)
-        id ||= @next_id += 1
+      # When there is no space, images whose ids are not +shown+ go first.
+      def add(image, id: nil, number: nil, shown: [])
+        id ||= free_id
         delete(id)
         image.id = id
         image.number = number
         @images[id] = image
         @bytesize += image.bytesize
         (@numbers[number] ||= []) << id if number
-        delete(@images.first.first) while @images.size > 1 && full?
+        make_space([*shown, id]) if full?
         image
       end
+
+      def ids_between(first, last) = @images.keys.grep(first..last)
 
       def delete(id)
         image = @images.delete(id) or return
@@ -46,6 +49,18 @@ module Obentou
       end
 
       private
+
+      # A program can choose any id, also one of these.
+      def free_id
+        @next_id += 1
+        @next_id += 1 while @images.key?(@next_id)
+        @next_id
+      end
+
+      def make_space(kept)
+        kept = kept.to_set
+        delete(@images.each_key.find { |id| !kept.include?(id) } || @images.first.first) while @images.size > 1 && full?
+      end
 
       def forget_number(number, id)
         ids = @numbers[number]

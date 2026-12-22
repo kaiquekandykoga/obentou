@@ -188,6 +188,20 @@ class GraphicsProtocolsTest < Test::Unit::TestCase
     assert_equal [1000, 2], cells(placements[0])
   end
 
+  data("columns" => ["width=16384px;height=2", [1000, 2]], "rows" => ["width=2;height=16384px", [2, 1000]])
+  test "iterm: limits given sizes that ignore the proportions" do |(options, expected)|
+    @terminal.set_cell_size(5, 10)
+    iterm("#{options};preserveAspectRatio=0", png(4, 4))
+    assert_equal expected, cells(placements[0])
+  end
+
+  test "iterm: reads a size with many digits quickly" do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ["", "px", "%"].each { |unit| iterm("width=#{"9" * 1_000_000}#{unit};height=1;preserveAspectRatio=0", png(4, 4)) }
+    assert_equal([1000, 1000, 20], placements.map(&:cols))
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1
+  end
+
   test "iterm: shows at least one pixel" do
     @terminal.set_cell_size(1, 1)
     iterm("width=1%;height=1%;preserveAspectRatio=0", png(4, 4))
@@ -355,6 +369,100 @@ class GraphicsProtocolsTest < Test::Unit::TestCase
   end
 end
 
+class KittyPlacementTest < Test::Unit::TestCase
+  include TerminalHelpers
+
+  setup do
+    @terminal = build_terminal(cols: 20, rows: 10)
+    @terminal.set_cell_size(10, 20)
+  end
+
+  def kitty(control, payload = "")
+    @terminal.feed("\e_G#{control};#{[payload].pack("m0")}\e\\")
+  end
+
+  def placements = @terminal.screen.placements
+
+  # The size of the shown part in pixels.
+  def shown_size(placement) = [placement.width * 10, placement.height * 20]
+
+  data("columns and rows" => ["c=4,r=2", [35, 34]], "columns" => ["c=4", [35, 70]], "rows" => ["r=2", [17, 34]])
+  test "an image with an offset ends with the given cells" do |(cells, expected)|
+    kitty("a=T,f=24,s=10,v=20,X=5,Y=6,#{cells}", "abc" * 200)
+    shown_size(placements[0]).zip(expected) { |actual, pixels| assert_in_delta pixels, actual, 1e-6 }
+  end
+
+  data("other id" => ["i=6", "i"], "number" => ["I=6", "n"])
+  test "images with ids stay when another one covers them" do |(key, target)|
+    kitty("a=T,f=24,s=1,v=1,c=4,r=2,C=1,i=5", "abc")
+    kitty("a=T,f=24,s=1,v=1,c=4,r=2,C=1,#{key}", "xyz")
+    assert_equal(%w[abc xyz], placements.map { |placement| placement.image.pixels })
+    kitty("a=d,d=#{target},#{key}")
+    assert_equal(["abc"], placements.map { |placement| placement.image.pixels })
+  end
+
+  test "shows two parts of an image in the same place" do
+    kitty("a=T,f=24,s=2,v=1,w=1,c=1,r=1,C=1,i=5", "abcxyz")
+    kitty("a=p,x=1,w=1,c=1,r=1,C=1,i=5")
+    assert_equal [[0, 0, 1, 1], [1, 0, 1, 1]], placements.map(&:source)
+  end
+
+  data("without an id" => ["a=T,f=24,s=1,v=1", "a=T,f=24,s=1,v=1"],
+       "the same part" => ["a=T,i=5,f=24,s=1,v=1", "a=p,i=5"])
+  test "a picture shown again in the same place does not pile up" do |(first, again)|
+    kitty("#{first},c=4,r=2,C=1", "abc")
+    3.times { kitty("#{again},c=4,r=2,C=1", "abc") }
+    assert_equal 1, placements.size
+  end
+end
+
+class KittyControlTest < Test::Unit::TestCase
+  include TerminalHelpers
+
+  setup { @terminal = build_terminal(cols: 20, rows: 10) }
+
+  def kitty(control, payload = "")
+    @terminal.feed("\e_G#{control};#{[payload].pack("m0")}\e\\")
+  end
+
+  def placements = @terminal.screen.placements
+  def shown_ids = placements.map { |placement| placement.image.id }
+
+  # Ruby needs minutes for a number with millions of digits.
+  test "ignores a command whose keys are too long" do
+    kitty("a=T,f=24,s=1,v=1,i=#{"9" * 5000}", "abc")
+    assert_empty placements
+    assert_empty @replies
+  end
+
+  data("placements" => ["r", true], "placements and data" => ["R", false])
+  test "deletes a range of ids" do |(target, kept)|
+    (1..5).each { |id| kitty("a=#{id == 4 ? "t" : "T"},f=24,s=1,v=1,i=#{id},q=2", "abc") }
+    kitty("a=d,d=#{target},x=2,y=4")
+    assert_equal [1, 5], shown_ids
+    assert_equal([true, kept, kept, kept, true], (1..5).map { |id| !@terminal.images[id].nil? })
+    kitty("a=d,d=#{target}")
+    assert_equal [1, 5], shown_ids
+  end
+
+  test "an image with a number does not get the id of another image" do
+    kitty("a=t,f=24,s=1,v=1,I=1", "abc")
+    taken = @replies[/i=(\d+)/, 1].to_i + 1
+    kitty("a=T,f=24,s=1,v=1,i=#{taken}", "old")
+    kitty("a=T,f=24,s=1,v=1,I=2", "new")
+    assert_equal(%w[old new], placements.map { |placement| placement.image.pixels })
+    assert_equal "old", @terminal.images[taken].pixels
+  end
+
+  test "keeps the data of shown images when there are too many" do
+    kitty("a=T,f=24,s=1,v=1,i=1,q=2", "abc")
+    @terminal.feed("\e[?1049h")
+    kitty("a=T,f=24,s=1,v=1,i=2,q=2", "abc")
+    (3..(Obentou::Graphics::Store::COUNT_LIMIT + 1)).each { |id| kitty("a=t,f=24,s=1,v=1,i=#{id},q=2", "abc") }
+    assert_equal([true, true, false, true], (1..4).map { |id| !@terminal.images[id].nil? })
+  end
+end
+
 class StoreTest < Test::Unit::TestCase
   Store = Obentou::Graphics::Store
 
@@ -371,6 +479,13 @@ class StoreTest < Test::Unit::TestCase
     assert_equal [nil, nil], [store[1], store[2]]
     assert_equal 3, store[3].id
     assert_equal Store::COUNT_LIMIT, numbers(store).size
+  end
+
+  test "keeps the newest image, and removes shown ones when there are no others" do
+    store = Store.new(limit: 6)
+    [1, 2].each { |id| store.add(image, id:) }
+    store.add(image, id: 3, shown: [1, 2])
+    assert_equal([nil, 2, 3], (1..3).map { |id| store[id]&.id })
   end
 
   test "forgets the number of an image that is gone" do

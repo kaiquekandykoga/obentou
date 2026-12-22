@@ -10,6 +10,9 @@ module Obentou
 
     MAX_SIDE = 16_384
     MAX_PIXELS = 64 * 1024 * 1024
+    # Ruby needs minutes to read a number with millions of digits, and with this
+    # many a number is already above every limit.
+    MAX_DIGITS = 9
 
     def self.check_size!(width, height)
       return if width.between?(1, MAX_SIDE) && height.between?(1, MAX_SIDE) && width * height <= MAX_PIXELS
@@ -17,17 +20,22 @@ module Obentou
       raise DecodeError, "unsupported image size: #{width}x#{height}"
     end
 
-    # Decompresses +data+, but never to more than +limit+ bytes.
-    def self.inflate(data, limit:)
+    def self.number(digits) = digits.to_s[0, MAX_DIGITS].to_i
+
+    # Decompresses +data+, but never to more than +limit+ bytes. Without
+    # +strict+, returns what there is before the end or the damage.
+    def self.inflate(data, limit:, strict: true)
       output = "".b
       inflater = Zlib::Inflate.new
       inflater.inflate(data) do |part|
         output << part
         raise DecodeError, "too much compressed data" if output.bytesize > limit
       end
-      output
+      strict ? output : output << inflater.flush_next_out
     rescue Zlib::Error => e
-      raise DecodeError, "damaged compressed data: #{e.message}"
+      raise DecodeError, "damaged compressed data: #{e.message}" if strict
+
+      output << inflater.flush_next_out
     ensure
       inflater&.reset
       inflater&.close

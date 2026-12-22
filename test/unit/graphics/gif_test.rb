@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "objspace"
 
 class GifTest < Test::Unit::TestCase
   Gif = Obentou::Graphics::Gif
@@ -115,6 +116,63 @@ class GifTest < Test::Unit::TestCase
     image = Gif.decode(gif(stray, frame([0, 0, 0, 0]), stray, application("NETSCAPE2.0", "\1\0\0"), stray,
                            frame([1, 1, 1, 1]), stray))
     assert_equal [2, nil], [image.frames.size, image.plays]
+  end
+
+  test "a graphic control before text does not belong to the next frame" do
+    control = [0x21, 0xF9, 4, 1, 50, 0, 0].pack("CCCCvCC")
+    text = "!\x01\x0C#{"\0" * 12}\1a\0".b
+    image = Gif.decode(gif(control, text, frame([0, 0, 0, 0]).byteslice(8..), frame([1, 1, 1, 1])))
+    assert_equal [RED] * 4, pixels(image.frames[0])
+    assert_equal 100, image.frames[0].delay
+  end
+
+  # In browsers, too: some encoders write 4 for 3.
+  data("3" => 3, "4" => 4)
+  test "restores what was under a frame" do |disposal|
+    image = Gif.decode(gif(frame([0, 0, 0, 0]), frame([1, 1, 1, 1], disposal:), frame([1], width: 1, height: 1)))
+    assert_equal [BLUE, RED, RED, RED], pixels(image.frames[2])
+  end
+
+  test "shows the part of the only frame that is there" do
+    file = gif(frame([0, 1, 1, 0]))
+    # Without the end of the file and of the frame, and the codes for the last two pixels.
+    image = Gif.decode(file.byteslice(0, file.bytesize - 4))
+    assert_equal [RED, BLUE, CLEAR, CLEAR], pixels(image.frames[0])
+    assert_raise(Obentou::Graphics::DecodeError) { Gif.decode(file.byteslice(0, file.bytesize - 7)) }
+  end
+
+  data("width" => [1, 2], "height" => [2, 1], "both" => [1, 1])
+  test "takes the size of the first frame when the screen is smaller" do |(width, height)|
+    image = Gif.decode(gif(frame([0, 1, 1, 0]), width:, height:))
+    assert_equal [2, 2], [image.width, image.height]
+    assert_equal [RED, BLUE, BLUE, RED], pixels(image.frames[0])
+  end
+
+  # Little data can stand for very many pixels, even when most are not shown.
+  test "counts the pixels of frames that are outside of the picture" do
+    huge = frame([1], width: 16_384, height: 4096)
+    image = Gif.decode(gif(frame([0, 0, 0, 0]), huge, huge))
+    assert_equal 1, image.frames.size
+  end
+
+  test "reads many clear codes quickly" do
+    data = [format("%09b", 256).reverse * 200_000].pack("b*")
+    blocks = data.scan(/.{1,255}/mn).map { |block| [block.bytesize].pack("C") + block }.join
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    Gif.decode(gif([0x2C, 0, 0, 2, 2, 0].pack("CvvvvC") + "\x08".b + blocks + "\0".b))
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1
+  end
+
+  # A few bytes can ask for the largest picture, and a Ruby array of its
+  # pixels is several times as large as the picture.
+  test "keeps the pixels of a large picture out of Ruby arrays" do
+    file = gif(frame([0], width: 1, height: 1), width: 4096, height: 1024)
+    GC.disable
+    before = ObjectSpace.memsize_of_all(Array)
+    Gif.decode(file)
+    assert_operator ObjectSpace.memsize_of_all(Array) - before, :<, 1024 * 1024
+  ensure
+    GC.enable
   end
 
   test "rejects damaged files" do

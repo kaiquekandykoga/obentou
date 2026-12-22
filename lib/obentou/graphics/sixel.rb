@@ -15,6 +15,8 @@ module Obentou
         [0, 0, 0], [20, 20, 80], [80, 13, 13], [20, 80, 20], [80, 20, 80], [20, 80, 80], [80, 80, 20], [53, 53, 53],
         [26, 26, 26], [33, 33, 60], [60, 26, 26], [33, 60, 33], [60, 33, 60], [33, 60, 60], [60, 60, 33], [80, 80, 80]
       ].freeze
+      # The color until the data selects one, as in xterm.
+      DEFAULT_REGISTER = 3
 
       class << self
         # Returns nil when the data draws nothing.
@@ -28,10 +30,11 @@ module Obentou
       end
 
       def initialize(params, data)
-        @scanner = StringScanner.new(data)
-        @transparent = params.split(";")[1].to_i == 1
+        # Files can have line breaks everywhere, even inside a number.
+        @scanner = StringScanner.new(data.delete("\0- "))
+        @transparent = Graphics.number(params.split(";")[1]) == 1
         @colors = DEFAULT_COLORS.map { |rgb| self.class.color(*rgb.map { |value| value / 100.0 }) }
-        @color = @colors[0]
+        @color = @colors[DEFAULT_REGISTER]
         @rows = []
         @x = @band = @width = 0
       end
@@ -39,8 +42,7 @@ module Obentou
       def decode
         read_command until @scanner.eos?
         width = @width
-        height = [@rows.size, @raster_height || 0].max
-        height = [height, @raster_height].min if @raster_height
+        height = image_height
         width = [width, @raster_width].max if @raster_width
         return if width.zero? || height.zero?
 
@@ -50,6 +52,16 @@ module Obentou
       end
 
       private
+
+      # The raster attributes do not limit the size, but they tell which rows of
+      # the last band are only there because a band always has six.
+      def image_height
+        drawn = @rows.size
+        return drawn unless @raster_height
+
+        first_of_last_band = (drawn - 1) / BAND * BAND
+        @raster_height > first_of_last_band ? @raster_height : drawn
+      end
 
       def check_area!(width, height)
         raise DecodeError, "the sixel image is too large" if width * height > PIXEL_LIMIT
@@ -67,7 +79,7 @@ module Obentou
 
       def read_command
         if (sixels = @scanner.scan(/[?-~]+/)) then sixels.each_byte { |byte| draw(byte - 63, 1) }
-        elsif @scanner.skip(/!(\d+)([?-~])/) then draw(@scanner[2].ord - 63, @scanner[1].to_i)
+        elsif @scanner.skip(/!(\d+)([?-~])/) then draw(@scanner[2].ord - 63, [Graphics.number(@scanner[1]), 1].max)
         elsif @scanner.skip(/#(\d+)(?:;(\d+);(\d+);(\d+);(\d+))?/) then select_color
         elsif @scanner.skip(/\$/) then @x = 0
         elsif @scanner.skip(/-/) then next_band
@@ -82,16 +94,17 @@ module Obentou
       end
 
       def set_raster
-        @raster_width = [@scanner[3].to_i, MAX_SIDE].min
-        @raster_height = [@scanner[4].to_i, MAX_SIDE].min
+        @raster_width = [Graphics.number(@scanner[3]), MAX_SIDE].min
+        @raster_height = [Graphics.number(@scanner[4]), MAX_SIDE].min
         @raster_width = @raster_height = nil if @raster_width.zero? || @raster_height.zero?
       end
 
       def select_color
-        register = @scanner[1].to_i % COLOR_REGISTERS
-        if @scanner[2]
-          values = [@scanner[3], @scanner[4], @scanner[5]].map(&:to_i)
-          @colors[register] = @scanner[2] == "1" ? from_hls(*values) : self.class.color(*values.map { |v| v / 100.0 })
+        register = Graphics.number(@scanner[1]) % COLOR_REGISTERS
+        values = [@scanner[3], @scanner[4], @scanner[5]].map { |digits| Graphics.number(digits) }
+        case Graphics.number(@scanner[2])
+        when 1 then @colors[register] = from_hls(*values)
+        when 2 then @colors[register] = self.class.color(*values.map { |value| value / 100.0 })
         end
         @color = @colors[register] || @colors[0]
       end

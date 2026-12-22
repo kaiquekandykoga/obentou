@@ -131,6 +131,15 @@ class PngTest < Test::Unit::TestCase
     assert_equal [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4], image.pixels.bytes
   end
 
+  # The checksum comes after all pixels, and other programs only warn.
+  data("missing" => "", "wrong" => "abcd")
+  test "shows a picture whose checksum is damaged" do |checksum|
+    header = [1, 2, 8, 6, 0, 0, 0].pack("NNC5")
+    data = Zlib.deflate("\0abcd\0efgh").byteslice(0...-4) + checksum
+    image = Png.decode(Png::SIGNATURE + Png.chunk("IHDR", header) + Png.chunk("IDAT", data) + Png.chunk("IEND", ""))
+    assert_equal "abcdefgh", image.pixels
+  end
+
   test "rejects damaged and oversized files" do
     assert_raise(Obentou::Graphics::DecodeError) { Png.decode("not a png") }
     assert_raise(Obentou::Graphics::DecodeError) { Png.decode(encode(2, 2, "\0")) }

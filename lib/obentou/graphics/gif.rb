@@ -15,6 +15,10 @@ module Obentou
       INTERLACE = [[0, 8], [4, 8], [2, 4], [1, 2]].freeze
 
       Control = Data.define(:disposal, :delay, :transparent)
+      # Some encoders write 4 to restore what was under the frame.
+      RESTORE = [3, 4].freeze
+      BLACK = 0xFF
+      CLEAR = "\0\0\0\0".b.freeze
       NO_CONTROL = Control.new(disposal: 0, delay: DEFAULT_DELAY, transparent: nil)
 
       def self.decode(data) = new(data).decode
@@ -29,12 +33,9 @@ module Obentou
 
         @offset = 6
         @width, @height, flags = read("vvCCC", 7)
-        # Some encoders write no size. Like in browsers, the first frame has it.
-        @sized = @width.positive? && @height.positive?
-        Graphics.check_size!(@width, @height) if @sized
         @colors = read_colors(flags)
-        @canvas = Array.new(@width * @height, 0)
         @frames = []
+        @area = 0
         @control = NO_CONTROL
         @plays = 1
         nil while read_block
@@ -53,12 +54,13 @@ module Obentou
         values.unpack(format)
       end
 
-      # Colors are kept as big endian RGBA integers.
+      # Colors are kept as big endian RGBA integers. All 256 have one.
       def read_colors(flags)
         return unless flags.anybits?(0x80)
 
         count = 2 << (flags & 7)
         read("C*", count * 3).each_slice(3).map { |red, green, blue| (Color.rgb(red, green, blue) << 8) | 0xFF }
+                             .fill(BLACK, count...256)
       end
 
       # A damaged file still shows the frames before the damage. Some encoders
@@ -81,6 +83,8 @@ module Obentou
         return read_application if label == 0xFF
 
         data = read_sub_blocks
+        # A control is only for the next picture, and text is one too.
+        @control = NO_CONTROL if label == 0x01
         if label == 0xF9 && data.bytesize >= 4
           flags, delay, transparent = data.unpack("CvC")
           delay *= 10
@@ -108,6 +112,22 @@ module Obentou
         data
       end
 
+      # When the file ends too early, there is nothing to show but this part.
+      def read_picture_data
+        start = @offset
+        read_sub_blocks
+      rescue DecodeError
+        raise if @frames.any?
+
+        @offset = start
+        data = "".b
+        while (size = @data.getbyte(@offset))
+          data << @data.byteslice(@offset + 1, size)
+          @offset += size + 1
+        end
+        data.empty? ? raise : data
+      end
+
       # Returns nil at the end of the list.
       def read_sub_block
         size = read("C", 1).first
@@ -118,32 +138,41 @@ module Obentou
         _, x, y, width, height, flags = read("CvvvvC", 10)
         colors = read_colors(flags) || @colors or raise DecodeError, "the GIF has no colors"
         Graphics.check_size!(width, height)
-        x, y = take_size(width, height) unless @sized
+        x, y = prepare_canvas(x, y, width, height) if @frames.empty?
+        count_pixels(width, height)
         code_size = read("C", 1).first
-        indexes = decompress(read_sub_blocks, code_size, width * height)
-        check_total_size!
+        raise DecodeError, "damaged GIF data" unless code_size.between?(1, 8)
 
-        before = @canvas.dup if @control.disposal == 3
+        indexes = decompress(read_picture_data, code_size, width * height)
+
+        before = @canvas.dup if RESTORE.include?(@control.disposal)
         draw(indexes, colors, x, y, width, row_order(height, flags.anybits?(0x40)))
-        @frames << Frame.new(pixels: @canvas.pack("N*"), delay: @control.delay)
+        @frames << Frame.new(pixels: @canvas.join, delay: @control.delay)
         dispose(before, x, y, width, height)
         @control = NO_CONTROL
         true
       end
 
-      # The first frame fills the picture, wherever it says that it is.
-      def take_size(width, height)
-        @width = width
-        @height = height
-        @canvas = Array.new(width * height, 0)
-        @sized = true
-        [0, 0]
+      # Some encoders write no size, or a wrong one. As in browsers, a first
+      # frame that does not fit fills the picture, wherever it says that it is.
+      def prepare_canvas(x, y, width, height)
+        fits = width <= @width && height <= @height
+        unless fits
+          x = y = 0
+          @width = width
+          @height = height
+        end
+        Graphics.check_size!(@width, @height)
+        # Rows of RGBA bytes, which are replaced and never changed.
+        @canvas = Array.new(@height, CLEAR * @width)
+        [x, y]
       end
 
-      def check_total_size!
-        return if (@frames.size + 1) * @width * @height <= MAX_PIXELS
-
-        raise DecodeError, "the GIF animation is too large"
+      # A frame costs time for all its pixels, also for those outside of the
+      # picture, and memory for the whole picture.
+      def count_pixels(width, height)
+        @area += [@width * @height, width * height].max
+        raise DecodeError, "the GIF animation is too large" if @area > MAX_PIXELS
       end
 
       def row_order(height, interlaced)
@@ -153,19 +182,28 @@ module Obentou
       end
 
       def draw(indexes, colors, x, y, width, rows)
-        transparent = @control.transparent
         visible = [width, @width - x].min
+        return unless visible.positive?
+
         rows.each_with_index do |row, source|
-          target = y + row
-          next if target >= @height
+          next if y + row >= @height
 
-          visible.times do |column|
-            index = indexes[(source * width) + column]
-            next if index.nil? || index == transparent
-
-            @canvas[(target * @width) + x + column] = colors[index] || 0xFF
-          end
+          part = indexes.byteslice(source * width, visible) or break
+          paint(y + row, x, part, colors)
         end
+      end
+
+      def paint(y, x, indexes, colors)
+        transparent = @control.transparent
+        pixels = @canvas[y].unpack("N#{indexes.bytesize}", offset: x * 4)
+        indexes.each_byte.with_index { |index, column| pixels[column] = colors[index] unless index == transparent }
+        replace(y, x, pixels.pack("N*"))
+      end
+
+      def replace(y, x, pixels)
+        row = @canvas[y].dup
+        row[x * 4, pixels.bytesize] = pixels
+        @canvas[y] = row
       end
 
       def dispose(before, x, y, width, height)
@@ -174,17 +212,18 @@ module Obentou
           visible = [width, @width - x].min
           return unless visible.positive?
 
-          y.upto([y + height, @height].min - 1) { |row| @canvas.fill(0, (row * @width) + x, visible) }
-        when 3 then @canvas = before
+          y.upto([y + height, @height].min - 1) { |row| replace(row, x, CLEAR * visible) }
+        when *RESTORE then @canvas = before
         end
       end
 
+      # Every code stands for a string of color indexes. The first ones are one
+      # color each, and the two after them are the clear code and the end.
       def decompress(data, code_size, limit)
-        raise DecodeError, "damaged GIF data" unless code_size.between?(1, 11)
-
+        parts = []
         clear = 1 << code_size
-        output = []
-        table = nil
+        first_codes = Array.new(clear) { |index| [index].pack("C") }.push(nil, nil).freeze
+        table = first_codes.dup
         previous = nil
         width = code_size + 1
         buffer = bits = 0
@@ -196,24 +235,24 @@ module Obentou
             buffer >>= width
             bits -= width
             if code == clear
-              table = Array.new(clear) { |index| [index] }.push(nil, nil)
+              table = first_codes.dup
               width = code_size + 1
               previous = nil
               next
             end
-            return output if code == clear + 1 || output.size >= limit
+            return parts.join if code == clear + 1 || limit <= 0
 
-            table ||= Array.new(clear) { |index| [index] }.push(nil, nil)
-            entry = table[code] || (previous && (previous + [previous[0]])) or return output
-            output.concat(entry)
+            entry = table[code] || (previous && (previous + previous[0])) or return parts.join
+            parts << entry
+            limit -= entry.bytesize
             if previous && table.size < MAX_CODE
-              table << (previous + [entry[0]])
+              table << (previous + entry[0])
               width += 1 if table.size == (1 << width) && width < 12
             end
             previous = entry
           end
         end
-        output
+        parts.join
       end
     end
   end

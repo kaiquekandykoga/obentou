@@ -86,7 +86,8 @@ module Obentou
 
       def inflate
         expected = expected_size
-        output = Graphics.inflate(@chunks["IDAT"], limit: expected + EXCESS_LIMIT)
+        # A picture with all its pixels can still have a damaged checksum.
+        output = Graphics.inflate(@chunks["IDAT"], limit: expected + EXCESS_LIMIT, strict: false)
         raise DecodeError, "PNG data is incomplete" if output.bytesize < expected
 
         output

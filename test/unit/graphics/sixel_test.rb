@@ -51,6 +51,33 @@ class SixelTest < Test::Unit::TestCase
     assert_equal CLEAR, pixel(image, 1, 0)
   end
 
+  # DEC: the raster attributes do not limit the size of the image.
+  test "draws bands below the raster attributes" do
+    image = decode("\"1;1;3;4#1;2;100;0;0#1~~~-~~~-@")
+    assert_equal [3, 13], [image.width, image.height]
+    assert_equal RED, pixel(image, 0, 12)
+    assert_equal 10, decode("\"1;1;3;10~~~-~~~").height
+  end
+
+  test "draws with color register 3 until a color is selected" do
+    assert_equal [51, 204, 51, 255], pixel(decode("~"), 0, 0)
+  end
+
+  test "repeating zero times draws once" do
+    assert_equal 2, decode("!0~!0~").width
+  end
+
+  test "ignores line breaks and spaces inside commands" do
+    image = decode("#1;2;\r\n100;0;0#1!\n1 2~\n-~")
+    assert_equal [12, 12], [image.width, image.height]
+    assert_equal RED, pixel(image, 11, 0)
+  end
+
+  data("nothing" => 0, "more" => 3)
+  test "only selects a register when the color system is unknown" do |system|
+    assert_equal pixel(decode("#1~"), 0, 0), pixel(decode("#1;#{system};100;0;0~"), 0, 0)
+  end
+
   # Blank columns make the image wide without the cost of drawing it.
   test "stops drawing as soon as there are too many pixels" do
     decoder = Obentou::Graphics::Sixel.new("0;1", "!16384?#{"-@" * 2000}")
@@ -64,6 +91,14 @@ class SixelTest < Test::Unit::TestCase
 
   test "counts the pixels of the raster attributes" do
     assert_raise(Obentou::Graphics::DecodeError) { decode("\"1;1;16384;1025@") }
+  end
+
+  test "reads numbers with many digits quickly" do
+    digits = "9" * 1_000_000
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    image = decode("\"1;1;#{digits};1##{digits};2;#{digits};#{digits};#{digits}!#{digits}~", "0;#{digits}")
+    assert_equal Obentou::Graphics::MAX_SIDE, image.width
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1
   end
 
   test "limits its size" do
