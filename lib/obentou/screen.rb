@@ -320,19 +320,29 @@ module Obentou
       reflow = Reflow.new(all, cols)
       lines = reflow.lines
       top = full ? [lines.size - rows, 0].max : reflow.locate(older, 0).first
-      top = [top, reflow.locate(cursor, next_x).first - rows + 1].max
+      cursor_row = reflow.locate(cursor, next_x).first
+      top = top.clamp(cursor_row - rows + 1, cursor_row)
+      keep_view(top - reflow.locate(older - @scroll_offset, 0).first)
       relocate_placements(reflow, first, all.size)
       split_at(lines, top, cols, rows)
-      @base = first + top
       positions.map do |x, y|
         row, x = reflow.locate(older + y, x)
         [x, row - top]
       end
     end
 
+    # The user goes on reading the same text. At the bottom, the view stays there.
+    def keep_view(offset)
+      @scroll_offset = [offset, 0].max if @scroll_offset.positive?
+    end
+
+    # As in xterm, what is below the last row of a smaller screen is lost.
     def split_at(lines, top, cols, rows)
+      @base += top - @history.size
+      @placements.reject! { |placement| placement.row >= @base + rows }
       @history = lines.first(top)
       @lines = lines[top, rows] || []
+      @lines.last&.unwrap if lines.size > top + rows
       @lines << Line.new(cols) while @lines.size < rows
     end
 

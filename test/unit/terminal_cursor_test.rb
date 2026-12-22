@@ -49,4 +49,21 @@ class TerminalCursorTest < Test::Unit::TestCase
     feed("#{mode}0123456789\e[1;10H\u0301")
     assert_equal "012345678\u03019", screen_text(@terminal)[0]
   end
+
+  data("inside the scroll region" => ["\e[1;2r\e[1;1H\e[3e", 3],
+       "without a count" => ["\e[2;1H\e[e", 2],
+       "past the last row" => ["\e[1;2r\e[9e", 3],
+       "in origin mode" => ["\e[2;3r\e[?6h\e[9e", 2],
+       "in origin mode by one row" => ["\e[2;4r\e[?6h\e[e", 2])
+  test "the relative row ignores the scroll region" do |(input, row)|
+    feed(input)
+    assert_equal [0, row], cursor(@terminal)
+  end
+
+  test "highlight mouse tracking does not scroll" do
+    feed("a\e[1;1;1;1;4T")
+    assert_equal "a", screen_text(@terminal)[0]
+    feed("\e[1T")
+    assert_equal ["", "a"], screen_text(@terminal).first(2)
+  end
 end

@@ -33,7 +33,7 @@ module Obentou
       private
 
       def change_title(text)
-        text = text[0, TITLE_LIMIT]
+        text = text[0, TITLE_LIMIT].gsub(/\p{Cc}+/, " ")
         return if text == @title
 
         @title = text
@@ -42,8 +42,7 @@ module Obentou
 
       def palette_colors(text)
         text.split(";").each_slice(2) do |index, spec|
-          index = index.to_i
-          next unless spec && index.between?(0, 255)
+          next unless spec && (index = color_index(index))
 
           if spec == "?" then reply("\e]4;#{index};#{Color.to_x11(@palette[index])}#{terminator}")
           elsif (color = Color.try_parse(spec)) then @palette[index] = color
@@ -54,7 +53,13 @@ module Obentou
       def reset_palette(text)
         return @palette.reset_indexed if text.empty?
 
-        text.split(";").map(&:to_i).each { |index| @palette.reset(index) if index.between?(0, 255) }
+        text.split(";").filter_map { |index| color_index(index) }.each { |index| @palette.reset(index) }
+      end
+
+      # nil when +text+ is not the number of a color.
+      def color_index(text)
+        index = text.to_i if text.match?(/\A\d{1,3}\z/)
+        index if index&.between?(0, 255)
       end
 
       # One command can carry the values of consecutive codes.

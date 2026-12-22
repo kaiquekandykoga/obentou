@@ -11,6 +11,9 @@ class TerminalFuzzTest < Test::Unit::TestCase
     "\e[I", "\e[?1000h", "\e[?1003l", "\e(0", "\e(B_", "\e]8;;http://a.b\a", "\e]2;title\e\\", "\e]11;?\u009C",
     "\u{D7B0}", "ก", "\u0E49", "\u0E33", "a\uFE0F",
     "❤", "\uFE0F", "\u200D", "🇧", "\u0600",
+    "\u261D", "\u{1F3FD}", "\uFF76", "\uFF9E", "\u0915\u094D", "\u0937", "\xFF", "\xE0\x80", "\xE5",
+    "\e[?47h", "\e[?47l", "\e[?1047l", "\e[2e", "\e[1;2T", "\eZ", "\u009A", "\e[22;1t", "\e[23t", "\e]2;a\nb\a",
+    "\e]4;foo;red\a", "\e]104;\a", "\e]12;Dark Green\a", "\e[?1;3S",
     "\u0301" * 40, "e#{"\u0301" * 40}"
   ].freeze
 

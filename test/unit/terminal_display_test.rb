@@ -63,4 +63,47 @@ class TerminalDisplayTest < Test::Unit::TestCase
     feed("\e]2;x\a\e]11;?\a")
     assert_match(/\A\e\]11;[^\a\e]*\e\\\e\]11;[^\a\e]*\a\z/, @replies)
   end
+
+  test "starts with the default style and gives the style of the program back" do
+    feed("\e[31ma")
+    @terminal.display("b\e[1mc\e[0m")
+    feed("d")
+    assert_equal([1, nil, nil, 1], (0..3).map { |x| style_at(@terminal, x, 0).fg })
+    assert_equal([false, false, true, false], (0..3).map { |x| style_at(@terminal, x, 0).bold? })
+  end
+
+  test "keeps the character sets of the program out of the text and the other way around" do
+    feed("\e(0q")
+    @terminal.display("lqk\e(B\x0E")
+    feed("q")
+    assert_equal "─lqk─", screen_text(@terminal)[0]
+    feed("\e)0\x0E")
+    @terminal.display("q\x0F")
+    feed("q")
+    assert_equal "─lqk─q─", screen_text(@terminal)[0]
+  end
+
+  test "the program repeats its own last character" do
+    feed("x")
+    @terminal.display("yz")
+    feed("\e[2b")
+    assert_equal "xyzxx", screen_text(@terminal)[0]
+  end
+
+  test "gives the state of the program back when it raises" do
+    @terminal.on_event { raise "broken script" }
+    feed("\e[31m\e(0")
+    assert_raise(RuntimeError) { @terminal.display("\e[32m\e(B\a") }
+    feed("q")
+    assert_equal "─", screen_text(@terminal)[0]
+    assert_equal 1, style_at(@terminal, 0, 0).fg
+  end
+
+  test "a full reset in the text also resets the program" do
+    feed("x\e[31m\e(0")
+    @terminal.display("\ec")
+    feed("\e[2bq")
+    assert_equal "q", screen_text(@terminal)[0]
+    assert_equal Obentou::Style::DEFAULT, style_at(@terminal, 0, 0)
+  end
 end

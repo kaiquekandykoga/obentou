@@ -53,4 +53,41 @@ class TerminalOscTest < Test::Unit::TestCase
     remembered = @terminal.instance_variable_get(:@style_cache).values.sum(&:size)
     assert_operator remembered, :<=, limit
   end
+
+  data("missing" => %w[22 23 A], "zero" => %w[22;0 23;0 A], "window" => %w[22;2 23;2 A],
+       "icon" => %w[22;1 23;1 B], "only the icon restored" => %w[22 23;1 B])
+  test "the title stack is about the window with a parameter that is" do |(save, restore, expected)|
+    feed("\e]2;A\a\e[#{save}t\e]2;B\a\e[#{restore}t")
+    assert_equal expected, @terminal.title
+  end
+
+  data("a word" => "4;foo;#ffffff", "nothing" => "4;;#ffffff", "a number and more" => "4;0x;#ffffff",
+       "too high" => "4;256;#ffffff", "a word to reset" => "104;foo", "nothing to reset" => "104;;")
+  test "ignores a color index that is" do |command|
+    @terminal.palette[0] = 0x123456
+    feed("\e]#{command}\a")
+    assert_equal 0x123456, @terminal.palette[0]
+  end
+
+  data("no index" => "104", "an empty index" => "104;", "its index" => "104;7;0")
+  test "resets a color with" do |command|
+    original = @terminal.palette[0]
+    feed("\e]4;0;#123456\a")
+    assert_equal 0x123456, @terminal.palette[0]
+    feed("\e]#{command}\a")
+    assert_equal original, @terminal.palette[0]
+  end
+
+  test "a title has no control characters" do
+    feed("\e]2;a\nb\r\n\tc\u0085\u007Fd\a")
+    assert_equal "a b c d", @terminal.title
+    assert_equal [[:title, "a b c d"]], @events
+  end
+
+  test "accepts the names of colors" do
+    feed("\e]12;red\a\e]11;Dark Green\a\e]4;1;GREY\a\e]10;blurple\a")
+    palette = @terminal.palette
+    assert_equal [0xFF0000, 0x006400, 0xBEBEBE], [palette.cursor, palette.background, palette[1]]
+    assert_equal palette.theme.foreground, palette.foreground
+  end
 end

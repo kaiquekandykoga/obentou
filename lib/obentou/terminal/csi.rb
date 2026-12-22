@@ -11,8 +11,9 @@ module Obentou
         "I" => :tabs, "J" => :erase_display, "K" => :erase_line, "L" => :insert_lines, "M" => :delete_lines,
         "P" => :delete_chars, "S" => :scroll_up, "T" => :scroll_down, "X" => :erase_chars, "Z" => :back_tabs,
         "`" => :cursor_column, "a" => :cursor_right, "b" => :repeat, "c" => :primary_attributes,
-        "d" => :cursor_row, "e" => :cursor_down, "f" => :cursor_position, "g" => :clear_tabs, "h" => :enable_modes,
-        "l" => :disable_modes, "n" => :status_report, "r" => :scroll_region, "s" => :save_cursor_sequence,
+        "d" => :cursor_row, "e" => :cursor_row_forward, "f" => :cursor_position, "g" => :clear_tabs,
+        "h" => :enable_modes, "l" => :disable_modes, "n" => :status_report, "r" => :scroll_region,
+        "s" => :save_cursor_sequence,
         "t" => :window_operation, "u" => :restore_cursor_sequence, "?h" => :enable_private_modes,
         "?l" => :disable_private_modes, "?n" => :private_status_report, "?J" => :erase_display,
         "?K" => :erase_line, "?S" => :graphics_attributes, "?$p" => :report_private_mode,
@@ -44,6 +45,9 @@ module Obentou
       def cursor_column(params) = @screen.move_to(count(params) - 1, @screen.y)
       def cursor_row(params) = move_cursor(@screen.x, count(params) - 1)
       def cursor_position(params) = move_cursor([params[1].to_i, 1].max - 1, count(params) - 1)
+
+      # Like in xterm, this sets the row, so the scroll region does not stop it.
+      def cursor_row_forward(params) = move_cursor(@screen.x, reported_row + count(params))
 
       def cursor_next_line(params)
         cursor_down(params)
@@ -77,7 +81,11 @@ module Obentou
       def insert_lines(params) = @screen.insert_lines(count(params), @style.erased)
       def delete_lines(params) = @screen.delete_lines(count(params), @style.erased)
       def scroll_up(params) = @screen.scroll_up(count(params), @style.erased)
-      def scroll_down(params) = @screen.scroll_down(count(params), @style.erased)
+
+      # With more parameters, it starts the highlight mouse tracking of xterm.
+      def scroll_down(params)
+        @screen.scroll_down(count(params), @style.erased) if params.size <= 1
+      end
 
       def erase_line(params)
         mode = params[0].to_i
@@ -127,21 +135,26 @@ module Obentou
         when :origin then move_cursor(0, 0)
         when :autowrap then [@primary, @alternate].each { |screen| screen.autowrap = enabled }
         when :saved_cursor then enabled ? save_cursor : restore_cursor
-        when :alternate, :alternate_clear, :alternate_saved then switch_screen(name, enabled)
+        when *Modes::ALTERNATE_SCREEN
+          enabled ? @modes.merge(Modes::ALTERNATE_SCREEN) : @modes.subtract(Modes::ALTERNATE_SCREEN)
+          switch_screen(name, enabled)
         end
       end
 
+      # Like in xterm, mode 1049 also does the rest when the screen is already shown.
       def switch_screen(name, alternate)
-        return if alternate == alternate?
+        with_cursor = name == :alternate_saved
+        save_cursor if with_cursor && alternate
+        show_screen(alternate, clear: name != :alternate) if alternate != alternate? || (with_cursor && alternate)
+        restore_cursor if with_cursor && !alternate
+      end
 
-        save_cursor if alternate && name == :alternate_saved
+      def show_screen(alternate, clear:)
         x = @screen.x
         y = @screen.y
         @screen = alternate ? @alternate : @primary
-        @alternate.erase_display(2, Style::DEFAULT) unless name == :alternate
-        if !alternate && name == :alternate_saved then restore_cursor
-        else @screen.move_to(x, y)
-        end
+        @alternate.erase_display(2, Style::DEFAULT) if clear
+        @screen.move_to(x, y)
       end
 
       def report_mode(params) = reply_mode("", params[0].to_i, Modes::ANSI)
@@ -172,29 +185,44 @@ module Obentou
         reply("\e[?#{cursor_report}R") if params[0] == 6
       end
 
-      def cursor_report
-        y = mode?(:origin) ? @screen.y - @screen.top : @screen.y
-        "#{y + 1};#{@screen.x + 1}"
-      end
+      def cursor_report = "#{reported_row + 1};#{@screen.x + 1}"
+
+      # The row as programs count it: see #move_cursor.
+      def reported_row = mode?(:origin) ? @screen.y - @screen.top : @screen.y
 
       def window_operation(params)
         case params[0]
         when 14 then reply("\e[4;#{rows * @cell_height};#{cols * @cell_width}t")
         when 16 then reply("\e[6;#{@cell_height};#{@cell_width}t")
         when 18 then reply("\e[8;#{rows};#{cols}t")
-        when 22 then @title_stack = [*@title_stack, @title].last(10)
-        when 23 then change_title(@title_stack.pop || @title)
+        when 22 then @title_stack = [*@title_stack, @title].last(10) if window_title?(params)
+        when 23 then change_title(@title_stack.pop || @title) if window_title?(params)
         end
       end
 
+      # 0 means both titles, 1 only that of the icon, and 2 only that of the window.
+      def window_title?(params) = [0, 2].include?(params[1].to_i)
+
       # Tells programs how many colors and pixels a sixel image can have.
       def graphics_attributes(params)
-        item, action = params
+        item = params[0].to_i
         value = case item
                 when 1 then Graphics::Sixel::COLOR_REGISTERS
                 when 2 then "#{cols * @cell_width};#{rows * @cell_height}"
                 end
-        reply(value && [1, 4].include?(action) ? "\e[?#{item};0;#{value}S" : "\e[?#{item};1;0S")
+        status = value ? graphics_status(item, params[1]) : 1
+        reply("\e[?#{item};#{status};#{status.zero? ? value : 0}S")
+      end
+
+      # As in xterm: 0 is success, 2 an unknown action, and 3 a failure. The
+      # number of colors is fixed, so resetting it succeeds.
+      def graphics_status(item, action)
+        case action
+        when 1, 4 then 0
+        when 2 then item == 1 ? 0 : 3
+        when 3 then 3
+        else 2
+        end
       end
 
       def select_cursor(params)
@@ -209,9 +237,7 @@ module Obentou
       def soft_reset(_params)
         kept = Modes::KEPT_BY_SOFT_RESET
         @modes = (Modes.defaults - kept) | (@modes & kept)
-        @style = Style::DEFAULT
-        @charsets = %i[ascii ascii]
-        @charset = 0
+        reset_text_state
         @saved_cursors.delete(@screen)
         toggle_mode(:autowrap, true)
         @screen.set_region(0, rows - 1)

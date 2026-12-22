@@ -140,4 +140,61 @@ class TerminalResizeTest < Test::Unit::TestCase
     stops = Array.new(5) { terminal.feed("\t").then { cursor(terminal)[0] } }
     assert_equal [13, 16, 24, 29, 29], stops
   end
+
+  PIXEL = "\e_Ga=T,s=1,v=1,q=2;AAAAAA==\e\\"
+
+  test "the line of the cursor stays on a smaller screen" do
+    terminal = build_terminal(cols: 10, rows: 10)
+    terminal.feed("#{(1..10).map { |number| "l#{number}" }.join("\r\n")}\e[3;1H")
+    terminal.resize(10, 5)
+    assert_equal %w[l3 l4 l5 l6 l7], screen_text(terminal)
+    assert_equal [0, 0], cursor(terminal)
+    assert_equal 2, terminal.screen.history.size
+  end
+
+  test "a smaller screen forgets the images and the wrap below it" do
+    terminal = build_terminal(cols: 5, rows: 6)
+    terminal.feed("a\r\nb\r\nabcdefgh\r\nc\r\n#{PIXEL}\e[1;1H")
+    terminal.resize(5, 3)
+    assert_equal %w[a b abcde], screen_text(terminal)
+    assert_empty terminal.screen.placements
+    assert_false terminal.screen.lines.last.wrapped
+  end
+
+  def first_visible(terminal) = terminal.screen.visible_lines.first.text.rstrip
+
+  def read_history(lines, scrolled:)
+    build_terminal(cols: 10, rows: 3).tap do |terminal|
+      lines.times { |index| terminal.feed("line#{index}-abcdefghijk\r\n") }
+      terminal.screen.scroll_viewport(scrolled)
+    end
+  end
+
+  test "a resize keeps the view of the history on its text" do
+    terminal = read_history(6, scrolled: 100)
+    assert_equal "line0-abcd", first_visible(terminal)
+    terminal.resize(7, 3)
+    assert_equal "line0-a", first_visible(terminal)
+    terminal.resize(20, 3)
+    assert_equal "line0-abcdefghijk", first_visible(terminal)
+    terminal.resize(20, 2)
+    assert_equal "line0-abcdefghijk", first_visible(terminal)
+  end
+
+  test "a view that starts inside a line shows the row with its start" do
+    terminal = read_history(6, scrolled: 4)
+    assert_equal "line3-abcd", first_visible(terminal)
+    terminal.screen.scroll_viewport(-1)
+    assert_equal "efghijk", first_visible(terminal)
+    terminal.resize(8, 3)
+    assert_equal "cdefghij", first_visible(terminal)
+  end
+
+  test "a resize leaves the view at the bottom" do
+    terminal = read_history(6, scrolled: 0)
+    [[7, 3], [20, 2], [5, 6]].each do |size|
+      terminal.resize(*size)
+      assert_equal 0, terminal.screen.scroll_offset
+    end
+  end
 end

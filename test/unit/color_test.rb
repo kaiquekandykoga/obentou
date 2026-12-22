@@ -22,6 +22,18 @@ class ColorTest < Test::Unit::TestCase
     [0, 1, 2, 4, 5, 7, 8, 10, 11, 13, 15].each { |size| assert_nil Obentou::Color.try_parse("##{"a" * size}") }
   end
 
+  data("float" => 1.5, "whole float" => 1.0, "negative" => -1, "too high" => 0x1000000, "nil" => nil, "symbol" => :red)
+  test "rejects a value that is not a color" do |value|
+    assert_nil Obentou::Color.try_parse(value)
+  end
+
+  data("white" => 0xFFFFFF, "black" => 0, "green" => 0x00FF00, "gray" => 0xBEBEBE, "grey" => 0xBEBEBE,
+       "purple" => 0xA020F0, "brown" => 0xA52A2A, "pink" => 0xFFC0CB, "DarkGreen" => 0x006400,
+       "Light Blue" => 0xADD8E6)
+  test "knows the X11 color" do |expected|
+    assert_equal expected, Obentou::Color.parse(data_label)
+  end
+
   test "formats a color for an OSC reply" do
     assert_equal "rgb:1212/abab/ffff", Obentou::Color.to_x11(0x12abff)
   end

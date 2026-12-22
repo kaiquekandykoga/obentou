@@ -56,14 +56,20 @@ module Obentou
 
     # Shows text that does not come from the program, whose output can have
     # ended inside a sequence, a character or a cluster. Callbacks can use it.
+    # The program does not know about it, so its style and charsets come back.
     def display(text)
       interrupted = @active_parser
+      screen = @primary
+      state = [@style, @charsets, @charset, @last_char]
       @active_parser = Parser.new(self)
       @tail = nil
+      reset_text_state
       @active_parser.feed(text)
     ensure
       @active_parser = interrupted
       @tail = nil
+      # Only a full reset replaces the screen, and it also resets the program.
+      @style, @charsets, @charset, @last_char = state if @primary.equal?(screen)
     end
 
     def resize(cols, rows)
@@ -145,6 +151,7 @@ module Obentou
       when "E" then next_line
       when "H" then @tab_stops |= [@screen.x]
       when "M" then @screen.reverse_linefeed(@style.erased)
+      when "Z" then primary_attributes([])
       when "c" then full_reset
       when "=" then @modes.add(:app_keypad)
       when ">" then @modes.delete(:app_keypad)
@@ -241,9 +248,7 @@ module Obentou
 
     def reset_state
       @modes = Modes.defaults
-      @style = Style::DEFAULT
-      @charsets = %i[ascii ascii]
-      @charset = 0
+      reset_text_state
       @last_char = nil
       @saved_cursors = {}.compare_by_identity
       @tab_stops = default_tab_stops
@@ -251,6 +256,13 @@ module Obentou
       @tail = nil # The last cluster, while text can still continue it.
       @kitty_command = nil
       reset_cursor_shape
+    end
+
+    # How the next characters look.
+    def reset_text_state
+      @style = Style::DEFAULT
+      @charsets = %i[ascii ascii]
+      @charset = 0
     end
 
     def full_reset
@@ -287,9 +299,7 @@ module Obentou
     end
 
     def reset_cursor
-      @style = Style::DEFAULT
-      @charsets = %i[ascii ascii]
-      @charset = 0
+      reset_text_state
       @modes.delete(:origin)
       @screen.move_to(0, 0)
     end

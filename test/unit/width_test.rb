@@ -69,4 +69,31 @@ class WidthTest < Test::Unit::TestCase
   test "the vowel am takes one more cell" do |(cluster, expected)|
     assert_equal expected, Obentou::Width.of(cluster)
   end
+
+  data(
+    "pointing hand" => ["\u{261D}\u{1F3FD}", 2],
+    "detective" => ["\u{1F575}\u{1F3FD}", 2],
+    "person with a ball" => ["\u{26F9}\u{1F3FD}", 2],
+    "victory hand" => ["\u{270C}\u{1F3FD}", 2],
+    "detective in a sequence" => ["\u{1F575}\u{1F3FD}\u200D\u2642", 2],
+    "hand without a skin tone" => ["\u{261D}", 1]
+  )
+  test "a skin tone gives emoji presentation" do |(cluster, expected)|
+    assert_equal expected, Obentou::Width.of(cluster)
+  end
+
+  data(
+    "conjunct" => ["क्ष", 2],
+    "conjunct of three" => ["क्ष्म", 2],
+    "conjunct with a vowel sign" => ["क्षा", 2],
+    "consonant with a spacing vowel sign" => ["का", 1],
+    "Tamil" => ["கி", 1],
+    "voiced kana" => ["\uFF76\uFF9E", 2],
+    "semi-voiced kana" => ["\uFF8A\uFF9F", 2],
+    "voicing mark alone" => ["\uFF9E", 1],
+    "wide kana with a narrow voicing mark" => ["カ\uFF9E", 2]
+  )
+  test "every letter of a cluster takes its cells, up to two" do |(cluster, expected)|
+    assert_equal expected, Obentou::Width.of(cluster)
+  end
 end

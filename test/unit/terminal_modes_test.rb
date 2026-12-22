@@ -44,4 +44,44 @@ class TerminalModesTest < Test::Unit::TestCase
     assert_equal([false] * 5, %i[app_cursor origin app_keypad insert newline].map { |name| @terminal.mode?(name) })
     assert_true @terminal.cursor_visible?
   end
+
+  ALTERNATE_MODES = [47, 1047, 1049].freeze
+
+  data(ALTERNATE_MODES.product(ALTERNATE_MODES).to_h { |pair| [pair.join(" and "), pair] })
+  test "every mode of the alternate screen tells whether it is shown" do |(on, off)|
+    query = ALTERNATE_MODES.map { |code| "\e[?#{code}$p" }.join
+    answers = [1, 2].map { |state| ALTERNATE_MODES.map { |code| "\e[?#{code};#{state}$y" }.join }
+    feed("\e[?#{on}h#{query}\e[?#{off}l#{query}")
+    assert_equal answers.join, @replies
+  end
+
+  test "mode 1049 saves the cursor and clears the alternate screen that is already shown" do
+    feed("\e[?1049habc\e[31m\e[?1049h")
+    assert_equal ["", "", "", ""], screen_text(@terminal)
+    assert_equal [3, 0], cursor(@terminal)
+    feed("\e[m\e[3;1H\e8x")
+    assert_equal "   x", screen_text(@terminal)[0]
+    assert_equal 1, style_at(@terminal, 3, 0).fg
+  end
+
+  test "mode 1049 restores the cursor of the primary screen that is already shown" do
+    feed("ab\e[31m\e7\e[m\e[3;3H\e[?1049lx")
+    assert_equal "abx", screen_text(@terminal)[0]
+    assert_equal 1, style_at(@terminal, 2, 0).fg
+  end
+
+  test "mode 1049 resets a cursor that was never saved" do
+    feed("\e[31mab\e[3;3H\e[?1049lx")
+    assert_equal "xb", screen_text(@terminal)[0]
+    assert_equal Obentou::Style::DEFAULT, style_at(@terminal, 0, 0)
+  end
+
+  data("mode 47" => 47, "mode 1047" => 1047)
+  test "nothing happens to the screen that is already shown in" do |code|
+    feed("ab\e7\e[2;3H\e[?#{code}l")
+    assert_equal [2, 1], cursor(@terminal)
+    feed("\e[?#{code}hcd\e[?#{code}h")
+    assert_equal "  cd", screen_text(@terminal)[1]
+    assert_equal [4, 1], cursor(@terminal)
+  end
 end

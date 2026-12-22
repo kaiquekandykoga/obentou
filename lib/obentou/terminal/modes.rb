@@ -17,10 +17,12 @@ module Obentou
       # One setting with several values: at most one of them is active.
       MOUSE_TRACKING = %i[mouse_motion mouse_drag mouse_click mouse_press].freeze
 
+      # Three ways to show one screen: as in xterm, each tells whether it is shown.
+      ALTERNATE_SCREEN = %i[alternate alternate_clear alternate_saved].freeze
+
       # What a soft reset leaves alone, as in xterm.
       KEPT_BY_SOFT_RESET = [
-        *MOUSE_TRACKING, :mouse_sgr, :focus_events, :alternate_scroll, :bracketed_paste,
-        :alternate, :alternate_clear, :alternate_saved
+        *MOUSE_TRACKING, *ALTERNATE_SCREEN, :mouse_sgr, :focus_events, :alternate_scroll, :bracketed_paste
       ].freeze
 
       def self.defaults = Set[:autowrap, :cursor_visible, :alternate_scroll]

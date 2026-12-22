@@ -156,4 +156,24 @@ class ParserTest < Test::Unit::TestCase
       assert_equal expected, @parser.terminator
     end
   end
+
+  data("FF" => ["\xFF", 1], "C0" => ["\xC0", 1], "F8" => ["\xF8", 1], "F5" => ["\xF5", 1],
+       "E0 80" => ["\xE0\x80", 2], "ED A0" => ["\xED\xA0", 2], "F0 80" => ["\xF0\x80", 2],
+       "F4 90" => ["\xF4\x90", 2], "continuation" => ["\x80", 1])
+  test "shows at once bytes that cannot become a character" do |(bytes, count)|
+    assert_equal [[:print, "a#{"\uFFFD" * count}"]], parse("a#{bytes}")
+    assert_calls([[:print, "a#{"\uFFFD" * count}b"]], "a#{bytes}b")
+  end
+
+  data("2 bytes" => "é\u07FF", "3 bytes" => "\u0800\u1000\uD7FF\uE000\uFFFD",
+       "4 bytes" => "\u{10000}\u{40000}\u{10FFFF}")
+  test "waits for the rest of a character of" do |text|
+    text.each_char do |char|
+      (1...char.bytesize).each do |size|
+        @recorder.calls.clear
+        assert_empty parse(char.byteslice(0, size))
+        assert_equal [[:print, char]], parse(char.byteslice(size..))
+      end
+    end
+  end
 end

@@ -19,6 +19,17 @@ module Obentou
     STRING_KINDS = { "]" => :osc, "P" => :dcs, "_" => :apc, "^" => :ignored, "X" => :ignored }.freeze
     STRING_LIMIT = 64 * 1024 * 1024
 
+    # The start of a character at the end of the input. Bytes that no character
+    # contains in this place are invalid, whatever follows.
+    INCOMPLETE = /
+      (?: [\xC2-\xDF]
+        | \xE0 [\xA0-\xBF]? | \xED [\x80-\x9F]? | [\xE1-\xEC\xEE\xEF] [\x80-\xBF]?
+        | \xF0 (?: [\x90-\xBF] [\x80-\xBF]? )? | \xF4 (?: [\x80-\x8F] [\x80-\xBF]? )?
+        | [\xF1-\xF3] [\x80-\xBF]{0,2}
+      )\z
+    /nx
+    INCOMPLETE_LIMIT = 3 # Bytes.
+
     CSI_FRAME = "\e[m".bytesize
     ESCAPE = "\e"
     BELL = "\a"
@@ -27,7 +38,8 @@ module Obentou
     C1_CONTROLS = (0x80..0x9F)
     C1_OFFSET = 0x40
     CANCEL = /\A[\x18\x1A]/
-    private_constant :CSI_FRAME, :ESCAPE, :BELL, :STRING_TERMINATOR, :C1_CONTROLS, :C1_OFFSET, :CANCEL
+    private_constant :CSI_FRAME, :ESCAPE, :BELL, :STRING_TERMINATOR, :C1_CONTROLS, :C1_OFFSET, :CANCEL,
+                     :INCOMPLETE, :INCOMPLETE_LIMIT
 
     # How the last string ended: BEL or ST. A reply to it ends in the same way.
     attr_reader :terminator
@@ -59,18 +71,8 @@ module Obentou
     end
 
     def incomplete_bytes(text)
-      1.upto([3, text.bytesize].min) do |count|
-        byte = text.getbyte(-count)
-        return 0 if byte < 0x80
-        next if byte < 0xC0
-
-        length = if byte >= 0xF0 then 4
-                 else
-                   byte >= 0xE0 ? 3 : 2
-                 end
-        return length > count ? count : 0
-      end
-      0
+      last = text.byteslice([text.bytesize - INCOMPLETE_LIMIT, 0].max, INCOMPLETE_LIMIT).b
+      last[INCOMPLETE].to_s.bytesize
     end
 
     def ground(scanner)

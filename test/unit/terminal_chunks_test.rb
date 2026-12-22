@@ -8,7 +8,8 @@ class TerminalChunksTest < Test::Unit::TestCase
 
   CHARACTERS = ["a", "1", " ", "弁", "👩", "👩", "💻", "❤", "❤", "\u200D", "\u200D", "\uFE0F", "\uFE0F", "🇧", "🇷",
                 "\u{1F3FD}", "\u0301", "\u0600", "\u0661", "\u200B", "\u1112", "\u1161", "\u{D7B0}", "\u{D7CB}",
-                "ก", "\u0E49", "\u0E33", "\u0EB3"].freeze
+                "ก", "\u0E49", "\u0E33", "\u0EB3",
+                "\u261D", "\uFF76", "\uFF9E", "\u0915", "\u094D", "\u0937"].freeze
   MODES = ["", "\e[?7l", "\e[4h", "\e[?7l\e[4h"].freeze
 
   def grid(terminal)
@@ -91,6 +92,17 @@ class TerminalChunksTest < Test::Unit::TestCase
       chunks = Array.new(random.rand(2..25)) { CHARACTERS.sample(random:) }
       before += "\e[1;#{random.rand(1..6)}H#{MODES.sample(random:)}"
       assert_same_grid(chunks, before:, cols: random.rand(2..9), rows: 3)
+    end
+  end
+
+  data("alone" => [%W[\uFF76 \uFF9E |], 3], "after a wide character" => [%W[漢 \uFF76 \uFF9E |], 5],
+       "semi-voiced" => [%W[漢 \uFF8A \uFF9F |], 5], "conjunct" => [%W[\u0915 \u094D \u0937 |], 3])
+  test "a cluster of several letters takes the cells that programs count" do |(pieces, expected)|
+    assert_same_grid(pieces)
+    [pieces, [pieces.join]].each do |chunks|
+      terminal = build_terminal
+      chunks.each { |chunk| terminal.feed(chunk) }
+      assert_equal [expected, 0], cursor(terminal)
     end
   end
 end

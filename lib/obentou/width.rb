@@ -8,20 +8,24 @@ module Obentou
     ZERO = /\A[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF\u{D7B0}-\u{D7FF}]/
     EMOJI = /\A\p{Emoji}/
     EMOJI_PRESENTATION = "\uFE0F"
-    # Thai and Lao. They join the consonant before them, but wcwidth, and so
-    # every program, counts a cell for them.
-    AM_VOWELS = "\u0E33\u0EB3"
+    # A skin tone after a character that can have one (UTS #51).
+    SKIN_TONE = /\p{Emoji_Modifier_Base}\p{Emoji_Modifier}/
+    LETTER = /\p{L}/
+    # The vowel am of Thai and Lao, and the voicing marks of narrow kana. They
+    # are one cell wide, but join the letter before them.
+    JOINING_LETTERS = "\u0E33\u0EB3\uFF9E\uFF9F"
     REGIONAL_INDICATORS = (0x1F1E6..0x1F1FF)
 
     # Characters that need segmentation or are not exactly one cell wide.
     COMPLEX = begin
       wide = WIDE_RANGES.map { |range| format("\\u{%<first>X}-\\u{%<last>X}", first: range.begin, last: range.end) }
       joining = '\p{M}\p{Cf}\u1160-\u11FF\u{D7B0}-\u{D7FF}\u{1F1E6}-\u{1F1FF}'
-      Regexp.new("[#{joining}#{AM_VOWELS}[#{wide.join}&&[^#{joining}]]]")
+      Regexp.new("[#{joining}#{JOINING_LETTERS}[#{wide.join}&&[^#{joining}]]]")
     end
     private_constant :COMPLEX
 
     @codepoints = {}
+    @letters = {}
 
     class << self
       # True when every character of +text+ is one cell wide and stands alone.
@@ -37,8 +41,7 @@ module Obentou
         return 0 unless first
         return 2 if REGIONAL_INDICATORS.cover?(first) || emoji_presentation?(cluster, first)
 
-        vowels = cluster.count(AM_VOWELS)
-        vowels.zero? ? of_codepoint(first) : width_with_vowels(first, vowels)
+        width_of_letters(cluster).clamp(of_codepoint(first), 2)
       end
 
       def of_codepoint(codepoint)
@@ -50,12 +53,19 @@ module Obentou
       private
 
       def emoji_presentation?(cluster, first)
+        return true if cluster.match?(SKIN_TONE)
+
         cluster.include?(EMOJI_PRESENTATION) && first.chr(Encoding::UTF_8).match?(EMOJI)
       end
 
-      def width_with_vowels(first, vowels)
-        vowels += of_codepoint(first) unless AM_VOWELS.include?(first.chr(Encoding::UTF_8))
-        [vowels, 2].min
+      # A cluster can have several letters, as in an Indic conjunct. wcwidth, and
+      # so every program, counts the cells of each. A character has at most two.
+      def width_of_letters(cluster)
+        cluster.codepoints.sum { |code| @letters[code] ||= measure_letter(code) }
+      end
+
+      def measure_letter(codepoint)
+        codepoint.chr(Encoding::UTF_8).match?(LETTER) ? of_codepoint(codepoint) : 0
       end
 
       def measure(codepoint)
