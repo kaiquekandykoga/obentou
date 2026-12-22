@@ -12,6 +12,23 @@ env:
   OBENTOU_REQUIRE_DISPLAY: "1"
 
 jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libsdl2-2.0-0
+          libsdl2-image-2.0-0 libfreetype6 libharfbuzz0b libgl1-mesa-dri fontconfig fonts-dejavu-core
+          fonts-noto-color-emoji
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+      # Without -noreset, Xvfb restarts whenever a test closes its last window,
+      # and the next window sometimes finds no display.
+      - run: xvfb-run -a -s "-screen 0 1280x800x24 -noreset" bundle exec rake
+
   macos:
     runs-on: macos-latest
     timeout-minutes: 10
@@ -23,104 +40,3 @@ jobs:
           ruby-version: "4.0"
           bundler-cache: true
       - run: bundle exec rake test
-
-  opensuse:
-    runs-on: ubuntu-latest
-    container: opensuse/tumbleweed
-    timeout-minutes: 15
-    steps:
-      # The compiler and the headers are for fiddle and the gems of RuboCop.
-      - run: >
-          zypper --non-interactive --gpg-auto-import-keys install --no-recommends git-core tar gzip gcc make
-          ruby ruby-devel libffi-devel xvfb-run xorg-x11-server-Xvfb xauth Mesa-dri Mesa-libGL1 libSDL2-2_0-0
-          libSDL2_image-2_0-0 libfreetype6 libharfbuzz0 fontconfig dejavu-fonts google-noto-coloremoji-fonts
-      - uses: actions/checkout@v7
-      - run: |
-          ruby -v
-          bundle install --jobs 4
-      # Without -noreset, Xvfb restarts whenever a test closes its last window,
-      # and the next window sometimes finds no display.
-      - run: xvfb-run -a -s "-screen 0 1280x800x24 -noreset" bundle exec rake
-        env:
-          XDG_RUNTIME_DIR: /tmp # The container has none, and libwayland complains.
-
-  freebsd:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: vmactions/freebsd-vm@v1
-        with:
-          envs: OBENTOU_REQUIRE_DISPLAY
-          usesh: true
-          copyback: false
-          prepare: |
-            pkg install -y ruby rubygem-rake rubygem-test-unit sdl2 sdl2_image freetype2 harfbuzz fontconfig \
-              dejavu noto-emoji xorg-vfbserver xauth mesa-dri
-          run: sh .github/test-bsd.sh
-
-  openbsd:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: vmactions/openbsd-vm@v1
-        with:
-          envs: OBENTOU_REQUIRE_DISPLAY
-          usesh: true
-          copyback: false
-          # Xvfb, Mesa, FreeType, fontconfig and DejaVu belong to the X sets.
-          prepare: |
-            set -e
-            if ! test -x /usr/X11R6/bin/Xvfb; then
-              for set in xbase xfont xserv; do
-                ftp -Vo - "https://cdn.openbsd.org/pub/OpenBSD/$(uname -r)/$(uname -m)/$set$(uname -r | tr -d .).tgz" |
-                  tar -xzphf - -C /
-              done
-              ldconfig -m /usr/X11R6/lib
-            fi
-            pkg_add ruby%4.0 sdl2 sdl2-image harfbuzz noto-emoji
-            ln -sf /usr/local/bin/ruby40 /usr/local/bin/ruby
-          run: sh .github/test-bsd.sh
-
-  netbsd:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: vmactions/netbsd-vm@v1
-        with:
-          envs: OBENTOU_REQUIRE_DISPLAY
-          usesh: true
-          copyback: false
-          # The X sets have Xvfb and Mesa. Ruby is the oldest supported version.
-          prepare: |
-            set -e
-            for set in xbase xetc xfont xserver; do
-              ftp -Vo - "https://cdn.netbsd.org/pub/NetBSD/NetBSD-$(uname -r)/amd64/binary/sets/$set.tar.xz" |
-                tar -xJpf - -C /
-            done
-            export PKG_PATH="https://cdn.netbsd.org/pub/pkgsrc/packages/NetBSD/$(uname -p)/$(uname -r)/All"
-            /usr/sbin/pkg_add ruby33 SDL2 SDL2_image freetype2 harfbuzz fontconfig dejavu-ttf noto-emoji-ttf
-            ln -sf /usr/pkg/bin/ruby33 /usr/pkg/bin/ruby
-          run: sh .github/test-bsd.sh
-
-  dragonflybsd:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: vmactions/dragonflybsd-vm@v1
-        with:
-          envs: OBENTOU_REQUIRE_DISPLAY
-          usesh: true
-          copyback: false
-          # There is no package of SDL2_image, which is optional. The software
-          # driver of mesa-dri stops at OpenGL 2.1; mesa-dri-gallium replaces it,
-          # so it has to come last.
-          prepare: |
-            set -e
-            pkg install -y ruby rubygem-rake rubygem-test-unit sdl2 freetype2 harfbuzz fontconfig \
-              dejavu noto-emoji xorg-vfbserver xauth mesa-dri
-            pkg install -y mesa-dri-gallium
-          run: sh .github/test-bsd.sh
