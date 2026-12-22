@@ -32,6 +32,15 @@ class KeyEncoderTest < Test::Unit::TestCase
     assert_equal expected, encode(data_label)
   end
 
+  # Not every system reports the text of a key while Ctrl is held.
+  data(
+    "ctrl+1" => "1", "ctrl+9" => "9", "ctrl+0" => "0", "ctrl+=" => "=", "ctrl+;" => ";", "ctrl+," => ",",
+    "ctrl+shift+1" => "!", "ctrl+shift+=" => "+", "ctrl+shift+é" => "É", "ctrl+alt+." => "\e."
+  )
+  test "ctrl changes nothing about a key without a control character" do |expected|
+    assert_equal expected, encode(data_label)
+  end
+
   test "honours application cursor keys" do
     assert_equal "\eOA", encode("up", :app_cursor)
     assert_equal "\eOH", encode("home", :app_cursor)
@@ -42,6 +51,10 @@ class KeyEncoderTest < Test::Unit::TestCase
     assert_equal "\r\n", encode("return", :newline)
     assert_equal "\e\r\n", encode("alt+return", :newline)
     assert_equal "\t", encode("tab", :newline)
+  end
+
+  test "a letter without a capital stays one letter" do
+    assert_equal "\eß", encode("alt+shift+ß")
   end
 
   test "leaves printable keys to text input" do

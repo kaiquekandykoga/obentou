@@ -42,8 +42,9 @@ module Obentou
         # Ruby looks for a relative name among its own files first.
         Kernel.load(File.expand_path(path)) if path
         @current
-      rescue StandardError, ScriptError => e
-        raise Invalid, "#{location(e, path)}: #{e.message}"
+      rescue StandardError, ScriptError, SystemStackError => e
+        message = e.message.dup.force_encoding(Encoding::UTF_8).scrub
+        raise Invalid, "#{location(e, path)}: #{message}"
       ensure
         @current = nil
       end
@@ -92,7 +93,10 @@ module Obentou
     # -- Settings ----------------------------------------------------------
 
     def font(family, size: 14, line_height: 1.0, ligatures: true)
-      @font_family = family
+      raise ArgumentError, "the name of a font is text, not #{family.inspect}" unless
+        [NilClass, String, Symbol].include?(family.class)
+
+      @font_family = family&.to_s
       @font_size = number(size, Api::FONT_SIZES)
       @line_height = number(line_height, 0.5..3.0)
       @ligatures = ligatures
@@ -105,10 +109,7 @@ module Obentou
     # Changes colors of the theme by name: foreground, red, bright_red...
     def colors(**changes)
       changes.each do |name, color|
-        known = Palette::SPECIAL.include?(name) || COLOR_NAMES.include?(name)
-        raise ArgumentError, "unknown color name: #{name}" unless known
-
-        @color_changes[name] = Color.parse(color)
+        @color_changes[known("color name", name, Palette::SPECIAL + COLOR_NAMES)] = Color.parse(color)
       end
     end
 
@@ -120,9 +121,9 @@ module Obentou
     end
 
     def window(columns: 100, rows: 30, padding: 8)
-      @columns = number(columns, 2..1000)
-      @rows = number(rows, 1..1000)
-      @padding = number(padding, 0..200)
+      @columns = whole_number(columns, 2..1000)
+      @rows = whole_number(rows, 1..1000)
+      @padding = whole_number(padding, 0..200)
     end
 
     def cursor(shape, blink: true)
@@ -131,7 +132,7 @@ module Obentou
     end
 
     def scrollback(lines)
-      @history_limit = number(lines, 0..10_000_000)
+      @history_limit = whole_number(lines, 0..10_000_000)
     end
 
     # The program to run instead of the login shell. The first word can be an
@@ -170,7 +171,17 @@ module Obentou
     end
 
     def unbind(chord) = @bindings.delete(Input::KeyPress.parse(chord))
-    def binding_for(press) = @bindings[press]
+
+    # A chord can have the sign that Shift gives, as "ctrl+?" does. "+" has
+    # bindings of its own for both keys, so that each can be removed.
+    def binding_for(press)
+      press = press.with(right_alt: false)
+      sign = press.character
+      return @bindings[press] if @bindings.key?(press) || [press.key, "+"].include?(sign)
+
+      with_sign = press.with(key: sign)
+      @bindings[with_sign] || @bindings[with_sign.with(modifiers: press.modifiers ^ Input::KeyPress::SHIFT)]
+    end
 
     # Runs a block with the terminal, and what happened, on every event.
     def on(event, &block)
@@ -204,6 +215,14 @@ module Obentou
       return value if value.is_a?(Numeric) && range.cover?(value)
 
       raise ArgumentError, "#{value.inspect} is not a number in #{range}"
+    end
+
+    # Programs are told these numbers, and they are the size of arrays.
+    def whole_number(value, range)
+      whole = number(value, range).to_i
+      return whole if whole == value
+
+      raise ArgumentError, "#{value.inspect} is not a whole number in #{range}"
     end
   end
 end

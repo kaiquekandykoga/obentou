@@ -11,10 +11,13 @@ module Obentou
       ENDINGS = "\u2500-\u259F\u3000-\u3002\u3008-\u3011\u3014-\u301B\u301D-\u301F" \
                 "\uFF08\uFF09\uFF0C\uFF3B\uFF3D\uFF5B\uFF5D\uFF5F-\uFF64"
       ADDRESS = %r{(?:https?|ftp)://[^\s<>"'`#{ENDINGS}]+}i
-      PUNCTUATION = ".,;:!?*\uFF01\uFF0E\uFF1A\uFF1B\uFF1F"
+      # Quotes are here too, as some languages end with what others begin with.
+      PUNCTUATION = ".,;:!?*\u2026\uFF01\uFF0E\uFF1A\uFF1B\uFF1F\u00AB\u00BB\u2018\u2019\u201C\u201D\u2039\u203A"
       BRACKETS = { ")" => "(", "]" => "[", "}" => "{" }.freeze
       # In each direction: a program can write one line without an end.
       JOINED_ROWS = 32
+      # The beginning of an address, and something after it.
+      COMPLETE = %r{://.}
 
       # +x+ and +y+ are visible cells.
       def self.find(screen, x, y)
@@ -31,7 +34,8 @@ module Obentou
         offset = 0
         while (match = ADDRESS.match(text, offset))
           address = without_trailing(match[0])
-          return address if index.between?(match.begin(0), match.begin(0) + address.length - 1)
+          last = match.begin(0) + address.length - 1
+          return address[COMPLETE] && address if index.between?(match.begin(0), last)
 
           offset = match.end(0)
         end

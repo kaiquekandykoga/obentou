@@ -58,6 +58,14 @@ class CliTest < Test::Unit::TestCase
     def run = 0
   end
 
+  test "needs a command after -e" do
+    [["-e"], ["-e", "--"]].each do |arguments|
+      errors = StringIO.new
+      assert_equal 2, Obentou::Cli.new(["--no-config", *arguments], errors:, app: FakeApp).run
+      assert_equal "obentou: missing argument: -e\n", errors.string
+    end
+  end
+
   test "applies its options again when the configuration is read again" do
     Dir.mktmpdir do |directory|
       path = File.join(directory, "config.rb")
@@ -102,5 +110,23 @@ class CliTest < Test::Unit::TestCase
       assert_equal 1, run_cli("icat", File.join(directory, "missing.png"))
       assert_match(/missing\.png/, @errors.string)
     end
+  end
+
+  test "shows the other images when one is missing" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "a.png")
+      File.binwrite(path, Obentou::Graphics::Png.encode(1, 1, "\0" * 4))
+      assert_equal 1, run_cli("icat", File.join(directory, "missing.png"), directory, path)
+      assert_equal 1, @output.string.scan("File=inline=1").size
+      assert_match(/\A.*missing\.png\n.*directory.*\n\z/i, @errors.string)
+    end
+  end
+
+  test "icat has help, and files with the name of an option" do
+    assert_equal 0, run_cli("icat", "--help")
+    assert_match(/Usage: obentou icat FILE/, @output.string)
+    assert_equal 2, run_cli("icat", "--nope")
+    assert_equal 1, run_cli("icat", "--", "--help")
+    assert_match(/No such file.*--help/, @errors.string)
   end
 end

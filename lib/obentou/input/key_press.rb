@@ -3,8 +3,9 @@
 module Obentou
   module Input
     # A key with its modifiers. +key+ is a symbol for named keys and a string
-    # with the unshifted character for the others.
-    KeyPress = Data.define(:key, :modifiers)
+    # with the unshifted character for the others. +right_alt+ says that the Alt
+    # among the modifiers can be AltGr, which chooses another character.
+    KeyPress = Data.define(:key, :modifiers, :right_alt)
 
     class KeyPress
       # The values are the ones that escape sequences use.
@@ -48,6 +49,9 @@ module Obentou
       }.freeze
       # Signs such as "´" and "§" are on keyboards with Latin letters too.
       OTHER_SCRIPT = /[^\p{Latin}\p{Common}]/
+      # The other half of the keys on a US keyboard.
+      SHIFTED = "`1234567890-=[]\\;',./".chars.zip("~!@\#$%^&*()_+{}|:\"<>?".chars).to_h.freeze
+      SDL_RIGHT_ALT = 0x200
       SDL_MODIFIERS = { 0x003 => SHIFT, 0x0C0 => CTRL, 0x300 => ALT, 0xC00 => SUPER }.freeze
 
       class << self
@@ -73,7 +77,7 @@ module Obentou
                   SDL_CHARACTERS[symbol] || (symbol.chr(Encoding::UTF_8) if symbol.between?(32, 0x10FFFF))
                 end
           key = US_CHARACTERS.fetch(scancode, key) if modifiers.anybits?(CTRL | SUPER) && key.to_s.match?(OTHER_SCRIPT)
-          new(key:, modifiers:) if key
+          new(key:, modifiers:, right_alt: platform != :macos && state.anybits?(SDL_RIGHT_ALT)) if key
         end
 
         def modifiers_from_sdl(state)
@@ -86,6 +90,16 @@ module Obentou
           keys = !num_lock && SDL_KEYPAD_MOVES.key?(scancode) ? SDL_KEYPAD_MOVES : SDL_SCANCODES
           keys[scancode]
         end
+      end
+
+      def initialize(key:, modifiers:, right_alt: false) = super
+
+      # What the key types on a US keyboard, if it is no named key. The capital
+      # of "ß" would be two letters.
+      def character
+        return key unless shift? && key.is_a?(String)
+
+        SHIFTED[key] || key.upcase.then { |capital| capital.length == 1 ? capital : key }
       end
 
       def shift? = modifiers.anybits?(SHIFT)

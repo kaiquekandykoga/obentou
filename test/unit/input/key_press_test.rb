@@ -36,6 +36,14 @@ class KeyPressTest < Test::Unit::TestCase
     assert_nil KeyPress.from_sdl((1 << 30) | 224, 0x40)
   end
 
+  test "tells the right Alt, which chooses characters on many keyboards, but not on a Mac" do
+    press = ->(state, platform) { KeyPress.from_sdl("q".ord, state, platform:) }
+    assert_true press.call(0x200, :linux).right_alt
+    assert_true press.call(0x300, :bsd).right_alt
+    assert_equal [false, false], [press.call(0x100, :linux).right_alt, press.call(0x200, :macos).right_alt]
+    assert_equal KeyPress::ALT, press.call(0x200, :linux).modifiers
+  end
+
   test "translates the keypad" do
     scancodes = [*84..87, *89..99, 103]
     keys = scancodes.map { |scancode| KeyPress.from_sdl((1 << 30) | scancode, NUM_LOCK)&.key }

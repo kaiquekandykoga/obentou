@@ -26,7 +26,14 @@ module Obentou
       # a key is always among them: later text belongs to something else.
       def start_batch = @ignore_text = false
 
+      # Called after them: a key that still waits for its text has none.
+      def end_batch
+        bytes = take_waiting
+        send_input(bytes) if bytes
+      end
+
       def key(press)
+        end_batch
         # SDL also reports the text of a key; ignore it when the key was used.
         @ignore_text = true
         return if @preedit # The input method is using the key.
@@ -34,11 +41,16 @@ module Obentou
 
         bytes = encoder.encode(press, terminal_modes)
         return @ignore_text = false unless bytes || press.super?
+        return @waiting = bytes if bytes && chooses_character?(press)
 
         send_input(bytes) if bytes
       end
 
       def text(text)
+        bytes = take_waiting
+        # Another text than the one of the key: this was AltGr and not Alt.
+        return send_input(bytes.casecmp?("\e#{text}") ? bytes : text) if bytes
+
         ignored = @ignore_text && @preedit.nil?
         @preedit = nil
         send_input(text) unless ignored
@@ -47,7 +59,9 @@ module Obentou
       def preedit=(text)
         # The finished text can arrive after the input method cleared this.
         @ignore_text = false
+        @waiting = nil unless text.empty?
         @preedit = text.empty? ? nil : text
+        show_cursor if @preedit
         @app.redraw
       end
 
@@ -100,10 +114,17 @@ module Obentou
 
       def send_input(bytes)
         @selection = nil
-        terminal.screen.scroll_viewport(-terminal.screen.scroll_offset)
+        show_cursor
         @app.send_bytes(bytes)
         @app.redraw
       end
+
+      def take_waiting = @waiting.tap { @waiting = nil }
+
+      # Ctrl makes a control character of the key in any case.
+      def chooses_character?(press) = press.right_alt && !press.ctrl? && press.key.is_a?(String)
+
+      def show_cursor = terminal.screen.scroll_viewport(-terminal.screen.scroll_offset)
 
       def cell_at(x, y)
         [(x / terminal.cell_width).floor.clamp(0, terminal.cols - 1),
@@ -148,6 +169,8 @@ module Obentou
 
       def report(action, button, cell, modifiers)
         x, y = cell
+        # The mouse did not move since the window became smaller.
+        x = x.clamp(0, terminal.cols - 1)
         # A button can be held while the history is shown.
         y = (y - terminal.screen.scroll_offset).clamp(0, terminal.rows - 1)
         bytes = MouseEncoder.encode(action, button, x, y, tracking: terminal.mouse_tracking,

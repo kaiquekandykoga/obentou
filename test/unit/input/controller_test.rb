@@ -310,4 +310,53 @@ class ControllerTest < Test::Unit::TestCase
     @input.mouse_down(:left, 15, 5, 1, link_modifier)
     assert_equal ["https://a.b/c"], @app.api.calls
   end
+
+  # On Linux and BSD, the right Alt is AltGr on many keyboards.
+  data(
+    "a German @" => ["q", 0x200, "@", "@"], "a Polish ą" => ["a", 0x200, "ą", "ą"],
+    "a US keyboard" => ["q", 0x200, "q", "\eq"], "with Shift" => ["7", 0x201, "&", "\e&"],
+    "with Caps Lock" => ["q", 0x200, "Q", "\eq"], "no text" => ["q", 0x200, nil, "\eq"]
+  )
+  test "the right Alt chooses a character when the keyboard has one" do |(key, state, text, sent)|
+    @input.start_batch
+    @input.key(KeyPress.from_sdl(key.ord, state, platform: :linux))
+    @input.text(text) if text
+    @input.end_batch
+    type("x", "x")
+    assert_equal "#{sent}x", @app.sent
+  end
+
+  test "keys that arrive together keep their order" do
+    2.times { @input.key(KeyPress.from_sdl("b".ord, 0x200, platform: :linux)) }
+    type("return")
+    @input.end_batch
+    assert_equal "\eb\eb\r", @app.sent
+  end
+
+  test "the right Alt works in bindings" do
+    @config.bind("alt+q", :copy)
+    @input.key(KeyPress.from_sdl("q".ord, 0x200, platform: :linux))
+    @input.text("@")
+    @input.end_batch
+    assert_equal [:copy], @app.bound
+    assert_empty @app.sent
+  end
+
+  test "composing goes back to the end of the screen, where the text appears" do
+    @terminal.feed("1\r\n2\r\n3\r\n4\r\n5\r\n6")
+    @terminal.screen.scroll_viewport(2)
+    @input.preedit = ""
+    assert_equal 2, @terminal.screen.scroll_offset
+    @input.preedit = "か"
+    assert_equal 0, @terminal.screen.scroll_offset
+  end
+
+  test "never reports a cell outside of a screen that became smaller" do
+    @terminal.feed("\e[?1000h\e[?1006h")
+    @input.mouse_down(:left, 195, 75, 1, 0)
+    @app.sent.clear
+    @terminal.resize(10, 2)
+    @input.wheel(1, 0)
+    assert_equal "\e[<64;10;2M", @app.sent
+  end
 end

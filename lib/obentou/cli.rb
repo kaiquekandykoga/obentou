@@ -55,6 +55,7 @@ module Obentou
     def parse_options
       rest = parser.order(@arguments)
       @command = rest if rest.any?
+      raise OptionParser::MissingArgument, "-e" if @execute && rest.empty? && !@finished
     end
 
     def parser
@@ -68,7 +69,7 @@ module Obentou
         options.on("--font-size SIZE", OptionParser::DecimalNumeric, "font size in points") do |size|
           @font_size = font_size(size)
         end
-        options.on("-e", "run the command that follows") { nil }
+        options.on("-e", "run the command that follows") { @execute = true }
         options.on("-v", "--version", "show the version") { finish("obentou #{VERSION}") }
         options.on("-h", "--help", "show this help") { finish(options.to_s) }
       end
@@ -85,16 +86,33 @@ module Obentou
       @finished = true
     end
 
-    def show_images(paths)
+    # As with cat, a file that cannot be read does not hide the others.
+    def show_images(arguments)
+      paths = image_parser.permute(arguments)
+      return 0 if @finished
       raise Error, "icat needs at least one file" if paths.empty?
 
-      paths.each do |path|
-        data = File.binread(path)
-        @output.print "\e]1337;File=inline=1;size=#{data.bytesize}:#{[data].pack("m0")}\a\n"
-      rescue SystemCallError => e
-        raise Error, e.message
+      paths.map { |path| show_image(path) }.all? ? 0 : 1
+    end
+
+    def image_parser
+      OptionParser.new do |options|
+        options.banner = "Usage: obentou icat FILE...    show images in the terminal"
+        options.on("-h", "--help", "show this help") { finish(options.to_s) }
       end
-      0
+    end
+
+    def show_image(path)
+      data = read_image(path) or return false
+      @output.print "\e]1337;File=inline=1;size=#{data.bytesize}:#{[data].pack("m0")}\a\n"
+      true
+    end
+
+    def read_image(path)
+      File.binread(path)
+    rescue SystemCallError => e
+      @errors.puts "obentou: #{e.message}"
+      nil
     end
   end
 end

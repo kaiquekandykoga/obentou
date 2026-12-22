@@ -81,6 +81,13 @@ class ApiTest < Test::Unit::TestCase
     assert_not_equal Obentou::Style::DEFAULT.fg, @terminal.screen.lines.first.styles[5].fg
   end
 
+  data("nothing" => "", "control characters" => "\e\0")
+  test "pastes nothing when the clipboard has no text" do |text|
+    @terminal.feed("\e[?2004h")
+    @api.paste(text)
+    assert_empty @app.sent
+  end
+
   test "pastes the path of a file for a shell" do
     @api.paste_path("/tmp/my café.txt")
     assert_equal "/tmp/my\\ caf\\é.txt ", @app.sent
@@ -115,6 +122,15 @@ class ApiTest < Test::Unit::TestCase
   test "warns about an address that cannot be opened" do
     errors = capture_errors { @api.open_link("https://a.b/\0c") }
     assert_match(/cannot open .*null byte/, errors)
+  end
+
+  # The terminal that started this one can be closed.
+  test "a warning that nobody can read is no error" do
+    original = $stderr
+    $stderr = Object.new.tap { |errors| errors.define_singleton_method(:write) { |*| raise Errno::EIO } }
+    assert_nothing_raised { @api.open_link("https://a.b/\0c") }
+  ensure
+    $stderr = original
   end
 
   test "copies the selection" do

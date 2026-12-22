@@ -4,6 +4,7 @@ require "test_helper"
 require "pty"
 require "rbconfig"
 require "timeout"
+require "tmpdir"
 
 class SessionTest < Test::Unit::TestCase
   def start(*command, **)
@@ -28,6 +29,33 @@ class SessionTest < Test::Unit::TestCase
   test "runs a program on a terminal of the right size" do
     start("/bin/sh", "-c", "sleep 0.2; stty size; echo $TERM $COLORTERM")
     assert_match(/10 40\r\nxterm-256color truecolor/, read_until(/truecolor/))
+  end
+
+  # Setting up the terminal can take longer than a small program needs.
+  data("the size" => ["stty size", "10 40\r\n"], "the output" => ["echo lunch", "lunch\r\n"])
+  test "a program that is quicker than our preparations loses nothing" do |(command, expected)|
+    slow = Class.new(Obentou::Session) do
+      private
+
+      def expect_utf8
+        sleep 0.3
+        super
+      end
+    end
+    @woken = Queue.new
+    @session = slow.new(command: ["/bin/sh", "-c", command], cols: 40, rows: 10) { @woken << true }
+    assert_equal expected, read_until(/never/)
+  end
+
+  test "the path of a program can have spaces" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "my (own) shell")
+      File.write(path, "#!/bin/sh\necho \"<$0>\"\n", perm: 0o700)
+      start(path)
+      assert_match(/<.*my \(own\) shell>/, read_until(/never/))
+    end
+    start("echo lunch; echo bento")
+    assert_match(/lunch\r\nbento/, read_until(/never/))
   end
 
   test "sends input and size changes" do
@@ -63,6 +91,26 @@ class SessionTest < Test::Unit::TestCase
     assert_match(/500000/, read_until(/500000/))
   end
 
+  # Any output can ask questions, and "cat" does not read the answers.
+  test "answers for a program that does not read them have a limit" do
+    start("/bin/sh", "-c", "stty raw -echo; echo ready; sleep 20")
+    read_until(/ready/)
+    answer = ("x" * 1_000_000).freeze
+    count = (Obentou::Session::INPUT_LIMIT / answer.bytesize) + 20
+    count.times { @session.write(answer) }
+    waiting = @session.instance_variable_get(:@waiting).bytesize
+    assert_operator waiting, :<=, Obentou::Session::INPUT_LIMIT
+    assert_operator waiting, :>, Obentou::Session::INPUT_LIMIT / 2
+  end
+
+  test "input that has to wait keeps its order" do
+    letters = "print STDIN.read(600_000).squeeze"
+    start("/bin/sh", "-c", "stty raw -echo; echo ready; sleep 0.3; '#{RbConfig.ruby}' -e '#{letters}'")
+    read_until(/ready/)
+    %w[a b c].each { |character| @session.write(character * 200_000) }
+    assert_match(/abc/, read_until(/abc/))
+  end
+
   test "passes the environment and the directory" do
     start("/bin/sh", "-c", "echo $BENTO; pwd", env: { "BENTO" => "lunch" }, directory: "/")
     assert_match(%r{lunch\r\n/\r\n}, read_until(/never/))
@@ -94,7 +142,9 @@ class SessionTest < Test::Unit::TestCase
   test "the variables of another terminal do not reach the program" do
     foreign = %w[TMUX TMUX_PANE STY WINDOW WINDOWID VTE_VERSION KITTY_WINDOW_ID KITTY_PID KITTY_PUBLIC_KEY
                  KITTY_LISTEN_ON ITERM_SESSION_ID ITERM_PROFILE LC_TERMINAL LC_TERMINAL_VERSION TERM_SESSION_ID
-                 WEZTERM_PANE WEZTERM_UNIX_SOCKET ALACRITTY_WINDOW_ID ALACRITTY_SOCKET GHOSTTY_RESOURCES_DIR TERMCAP]
+                 WEZTERM_PANE WEZTERM_UNIX_SOCKET ALACRITTY_WINDOW_ID ALACRITTY_SOCKET GHOSTTY_RESOURCES_DIR TERMCAP
+                 KONSOLE_VERSION XTERM_VERSION GNOME_TERMINAL_SCREEN GNOME_TERMINAL_SERVICE COLORFGBG ZELLIJ
+                 INSIDE_EMACS NVIM VIM_TERMINAL WT_SESSION TILIX_ID TERMINATOR_UUID]
     variables = variables_of_program({ "BENTO" => "lunch", **foreign.to_h { |name| [name, "x"] } })
     assert_equal({ "BENTO" => "lunch" }, variables)
     start("/bin/sh", "-c", "echo $TMUX", env: { "TMUX" => "mine" })

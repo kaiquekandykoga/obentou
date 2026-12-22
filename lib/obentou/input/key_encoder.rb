@@ -17,8 +17,6 @@ module Obentou
         "\\" => "\x1C", "5" => "\x1D", "]" => "\x1D", "6" => "\x1E", "^" => "\x1E", "7" => "\x1F", "/" => "\x1F",
         "-" => "\x1F", "_" => "\x1F", "8" => "\x7F", "?" => "\x7F"
       }.freeze
-      # The other half of the keys on a US keyboard, for Shift with Alt or Ctrl.
-      SHIFTED = "`1234567890-=[]\\;',./".chars.zip("~!@\#$%^&*()_+{}|:\"<>?".chars).to_h.freeze
 
       # Without +alt_sends_escape+, Alt only composes characters.
       def initialize(alt_sends_escape: true)
@@ -60,20 +58,17 @@ module Obentou
 
       def encode_character(press)
         alt = press.alt? && @alt_sends_escape
-        if press.ctrl?
-          code = control_code(press) or return
-          return alt ? "\e#{code}" : code
-        end
-        return unless alt
+        return unless alt || press.ctrl?
 
-        "\e#{press.shift? ? SHIFTED.fetch(press.key) { press.key.upcase } : press.key}"
+        code = (control_code(press) if press.ctrl?) || press.character
+        alt ? "\e#{code}" : code
       end
 
       def control_code(press)
         key = press.key
         return (key.ord & 0x1F).chr if key.match?(/\A[a-z]\z/)
 
-        (CONTROLS[SHIFTED[key]] if press.shift?) || CONTROLS[key]
+        CONTROLS[press.character] || CONTROLS[key]
       end
     end
   end

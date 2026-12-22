@@ -12,12 +12,17 @@ module Obentou
     READ_SIZE = 16 * 1024
     # When this many reads wait to be handled, the program has to wait too.
     BACKLOG = 64
+    # Bytes that can wait for a program that does not read its input. Output
+    # can ask for answers without an end.
+    INPUT_LIMIT = 64 * 1024 * 1024
     # Programs would take us for another terminal or multiplexer, or prefer the
     # size of another terminal to ours.
     FOREIGN_VARIABLES = %w[
       COLUMNS LINES TERMCAP WINDOWID TMUX TMUX_PANE STY WINDOW VTE_VERSION KITTY_WINDOW_ID KITTY_PID KITTY_PUBLIC_KEY
       KITTY_LISTEN_ON ITERM_SESSION_ID ITERM_PROFILE LC_TERMINAL LC_TERMINAL_VERSION TERM_SESSION_ID WEZTERM_PANE
-      WEZTERM_UNIX_SOCKET ALACRITTY_WINDOW_ID ALACRITTY_SOCKET GHOSTTY_RESOURCES_DIR
+      WEZTERM_UNIX_SOCKET ALACRITTY_WINDOW_ID ALACRITTY_SOCKET GHOSTTY_RESOURCES_DIR KONSOLE_VERSION XTERM_VERSION
+      GNOME_TERMINAL_SCREEN GNOME_TERMINAL_SERVICE WT_SESSION TILIX_ID TERMINATOR_UUID ZELLIJ INSIDE_EMACS NVIM
+      VIM_TERMINAL COLORFGBG
     ].freeze
     # The flags for the input are the first member of every struct termios.
     TERMIOS_SIZE = 256
@@ -31,19 +36,31 @@ module Obentou
         shell = "/bin/sh" if shell.nil? || shell.empty?
         [[shell, "-#{File.basename(shell)}"]]
       end
+
+      # The functions that read and change the settings of a terminal, or nil.
+      def terminal_functions
+        @terminal_functions ||= begin
+          library = Fiddle.dlopen(nil)
+          int = Fiddle::TYPE_INT
+          [Fiddle::Function.new(library["tcgetattr"], [int, Fiddle::TYPE_VOIDP], int),
+           Fiddle::Function.new(library["tcsetattr"], [int, int, Fiddle::TYPE_VOIDP], int)]
+        end
+      rescue Fiddle::DLError
+        nil # Lines can still be edited, byte by byte.
+      end
     end
 
     # The block is called, from another thread, when there is something new.
     def initialize(cols:, rows:, command: nil, env: {}, directory: nil, pixels: [0, 0], &notify)
       @notify = notify
       @output = Thread::SizedQueue.new(BACKLOG)
-      @input = Thread::Queue.new
+      @waiting = "".b
+      @more_input = Thread::ConditionVariable.new
       @lock = Thread::Mutex.new
       @writing = false
       @notified = false
       @closed = false
-      spawn(command || self.class.login_shell, environment.merge(env), directory)
-      resize(cols, rows, pixels:)
+      spawn(command || self.class.login_shell, environment.merge(env), directory) { resize(cols, rows, pixels:) }
       @reader = Thread.new { read_output }
       @writer = Thread.new { write_input }
     end
@@ -67,17 +84,19 @@ module Obentou
       status.exitstatus || (128 + status.termsig)
     end
 
-    # Writes now if possible; the rest is written in the background.
+    # Writes now if possible; the rest is written in the background, and what
+    # is too much is lost.
     def write(bytes)
       return if @closed
 
       bytes = bytes.b
       @lock.synchronize do
         bytes = write_directly(bytes) unless @writing
-        return if bytes.empty?
+        return if bytes.empty? || (@waiting.bytesize + bytes.bytesize > INPUT_LIMIT && !@waiting.empty?)
 
         @writing = true
-        @input << bytes
+        @waiting << bytes
+        @more_input.signal
       end
     rescue SystemCallError, IOError
       nil # The program is gone; the reader will notice.
@@ -110,30 +129,38 @@ module Obentou
 
     def spawn(command, env, directory)
       options = directory ? { chdir: directory } : {}
-      start = -> { PTY.spawn(env, *command, **options) }
+      self.class.terminal_functions # Looking for them takes time, and then every moment counts.
+      start = lambda do
+        @reading, @writing_end, @pid = PTY.spawn(env, *words(command), **options)
+        yield # The size: a quick program asks for it at once.
+        expect_utf8
+      end
       # Bundler's settings are for this program, not for the ones it runs.
-      @reading, @writing_end, @pid = defined?(Bundler) ? Bundler.with_unbundled_env(&start) : start.call
-      expect_utf8
+      defined?(Bundler) ? Bundler.with_unbundled_env(&start) : start.call
       @waiter = Process.detach(@pid)
     rescue SystemCallError, ArgumentError, TypeError => e
       raise Error, "cannot run #{Array(command.first).first}: #{e.message}"
+    end
+
+    # Ruby gives one word to a shell, which would split a path with spaces.
+    def words(command)
+      program = command.first
+      command.one? && program.is_a?(String) && File.file?(program) ? [[program, program]] : command
     end
 
     # The system edits lines for simple programs: backspace has to delete a
     # whole character. This comes long before the program changes the terminal
     # itself, and systems that do not know the flag ignore it.
     def expect_utf8
-      library = Fiddle.dlopen(nil)
-      int = Fiddle::TYPE_INT
-      get = Fiddle::Function.new(library["tcgetattr"], [int, Fiddle::TYPE_VOIDP], int)
-      set = Fiddle::Function.new(library["tcsetattr"], [int, int, Fiddle::TYPE_VOIDP], int)
+      get, set = self.class.terminal_functions
+      # macOS drops what a program has written when the settings change.
+      return if get.nil? || @reading.wait_readable(0)
+
       settings = "\0".b * TERMIOS_SIZE
       return unless get.call(@reading.fileno, settings).zero?
 
       settings[0, 4] = [settings.unpack1("I") | UTF8_INPUT].pack("I")
       set.call(@reading.fileno, APPLY_NOW, settings)
-    rescue Fiddle::DLError
-      nil # Lines can still be edited, byte by byte.
     end
 
     def read_output
@@ -175,11 +202,19 @@ module Obentou
 
     def write_input
       loop do
-        @writing_end.write(@input.pop)
-        @lock.synchronize { @writing = false if @input.empty? }
+        @writing_end.write(next_input)
       end
     rescue SystemCallError, IOError
       nil # The program is gone.
+    end
+
+    # Called when everything before it is written.
+    def next_input
+      @lock.synchronize do
+        @writing = false if @waiting.empty?
+        @more_input.wait(@lock) while @waiting.empty?
+        @waiting.tap { @waiting = "".b }
+      end
     end
   end
 end

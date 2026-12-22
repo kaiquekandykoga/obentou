@@ -9,6 +9,9 @@ module Obentou
     BLINK_INTERVAL = 0.53
     # A program that forgets to end a synchronized update must not freeze us.
     SYNCHRONIZED_LIMIT = 0.15
+    # The size of the window changes its scale by a little, when a point is no
+    # whole number of pixels.
+    SCALE_ERROR = 0.01
     SYNCHRONIZED_END = "\e[?2026l".b.freeze
 
     Timer = Struct.new(:time, :interval, :block)
@@ -26,6 +29,7 @@ module Obentou
       @font_size = config.font_size
       @focused = true
       @blink = true
+      @blinking = true
       @dirty = true
       @next_frame = @next_blink = @drawn_blink = 0
     end
@@ -167,7 +171,7 @@ module Obentou
     # Gives the terminal as many cells as fit in the window.
     def fit_grid
       # The window can move to another display.
-      use_fonts(open_fonts(@config, @font_size)) if @window.scale != @scale
+      use_fonts(open_fonts(@config, @font_size)) if (@window.scale - @scale).abs > SCALE_ERROR
       width, height = @window.pixel_size
       cols = (width - (padding * 2)) / @fonts.cell_width
       rows = (height - (padding * 2)) / @fonts.cell_height
@@ -203,6 +207,7 @@ module Obentou
       events = @window.wait_events(timeout)
       @input.start_batch
       events.each { |event| handle_event(event) }
+      @input.end_batch
       read_output
       run_timers
       update_blink
@@ -245,6 +250,7 @@ module Obentou
 
     def change_focus(focused)
       @focused = focused
+      @blinking = false
       send_bytes(focused ? "\e[I" : "\e[O") if @terminal.mode?(:focus_events)
       run_hooks(focused ? :focus : :blur)
       redraw
@@ -329,9 +335,12 @@ module Obentou
 
     def update_blink
       redraw if @next_picture && now >= @next_picture
-      return if !blinking? || now < @next_blink
+      before = @blinking
+      @blinking = blinking?
+      return if !@blinking || (before && now < @next_blink)
 
-      @blink = !@blink
+      # Something that begins to blink is visible first.
+      @blink = !before || !@blink
       @next_blink = now + BLINK_INTERVAL
       redraw
     end
@@ -349,7 +358,7 @@ module Obentou
       time = now
       due, @timers = @timers.partition { |timer| timer.time <= time }
       config = @config
-      due.each do |timer|
+      due.sort_by.with_index { |timer, index| [timer.time, index] }.each do |timer|
         # The one before it can have loaded another configuration.
         next if timer.interval && !@config.equal?(config)
 
@@ -370,11 +379,11 @@ module Obentou
     def guard(what)
       yield
     rescue StandardError, ScriptError, SystemStackError => e
-      warn "obentou: error in a #{what}: #{e.full_message(highlight: false)}"
+      Api.report "error in a #{what}: #{e.full_message(highlight: false)}"
     end
 
     def show_error(message)
-      @terminal.display("\r\n\e[31mobentou: #{message.gsub(/[[:cntrl:]]+/, " ")}\e[0m\r\n")
+      @terminal.display("\r\n\e[31mobentou: #{message.scrub.gsub(/[[:cntrl:]]+/, " ")}\e[0m\r\n")
       redraw
     end
   end

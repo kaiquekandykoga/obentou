@@ -109,6 +109,58 @@ class ConfigTest < Test::Unit::TestCase
     assert_equal :bar, config.cursor_shape
   end
 
+  test "columns, rows, padding and lines of the history are whole numbers" do
+    config = Obentou::Config.new
+    config.window columns: 90.0, rows: 30.0, padding: 4.0
+    config.scrollback 1e3
+    [[90, config.columns], [30, config.rows], [4, config.padding], [1000, config.history_limit]].each do |size, value|
+      assert_same size, value
+    end
+    error = assert_raise(ArgumentError) { config.window columns: 90.5 }
+    assert_equal "90.5 is not a whole number in 2..1000", error.message
+  end
+
+  test "the names of colors can be strings" do
+    config = Obentou::Config.new
+    config.colors "background" => "#101112", "bright_blue" => "#0000ff"
+    assert_equal [0x101112, 0x0000ff], [config.color_theme.background, config.color_theme.ansi[12]]
+  end
+
+  test "the name of a font can be a symbol" do
+    config = Obentou::Config.new
+    config.font :Menlo
+    assert_equal "Menlo", config.font_family
+  end
+
+  data(
+    "a sign" => ["ctrl+?", "ctrl+shift+/"], "a sign with shift" => ["shift+!", "shift+1"],
+    "both" => ["ctrl+alt+shift+_", "ctrl+alt+shift+-"]
+  )
+  test "a sign above another one is a key too" do |(chord, pressed)|
+    config = Obentou::Config.new
+    config.bind(chord, :copy)
+    assert_equal :copy, config.binding_for(Obentou::Input::KeyPress.parse(pressed))
+    config.bind(pressed, :paste)
+    assert_equal :paste, config.binding_for(Obentou::Input::KeyPress.parse(pressed))
+  end
+
+  test "a sign needs shift, and the other modifiers of its chord" do
+    config = Obentou::Config.new
+    config.bind("ctrl+?", :copy)
+    ["ctrl+/", "shift+/", "ctrl+alt+shift+/"].each do |chord|
+      assert_nil config.binding_for(Obentou::Input::KeyPress.parse(chord)), chord
+    end
+    assert_equal :copy, config.binding_for(Obentou::Input::KeyPress.parse("ctrl+?"))
+  end
+
+  test "shift makes another chord of a key without a sign" do
+    config = Obentou::Config.new
+    %w[f1 ctrl+space ctrl+x].each { |chord| config.bind(chord, :copy) }
+    %w[shift+f1 ctrl+shift+space ctrl+shift+x].each do |chord|
+      assert_nil config.binding_for(Obentou::Input::KeyPress.parse(chord)), chord
+    end
+  end
+
   test "registers hooks and timers" do
     config = Obentou::Config.new
     config.on(:title) { |_, title| title }
@@ -125,7 +177,9 @@ class ConfigTest < Test::Unit::TestCase
     "negative timer" => "config.every(0) { }", "typo" => "config.fnot 1",
     "unknown action as text" => 'config.bind "f1", "explode"', "no action" => 'config.bind "f1", 5',
     "endless timer" => "config.every(Float::INFINITY) { }", "no timer" => "config.every(Float::NAN) { }",
-    "hook without a block" => "config.on :title", "timer without a block" => "config.every 5"
+    "hook without a block" => "config.on :title", "timer without a block" => "config.every 5",
+    "font without a name" => "config.font 14", "half a column" => "config.window columns: 90.5",
+    "endless recursion" => "again = -> { again.call }; again.call"
   )
   test "explains mistakes and where they are" do |line|
     error = assert_raise(Obentou::Config::Invalid) { load_config("Obentou.configure do |config|\n  #{line}\nend\n") }
@@ -134,6 +188,15 @@ class ConfigTest < Test::Unit::TestCase
 
   test "reports syntax errors" do
     assert_raise(Obentou::Config::Invalid) { load_config("Obentou.configure do |") }
+  end
+
+  test "a message can have any bytes" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "弁当.rb")
+      File.write(path, 'raise "caf\xE9".b')
+      error = assert_raise(Obentou::Config::Invalid) { Obentou::Config.load(path) }
+      assert_equal "#{path}:1: caf\uFFFD", error.message
+    end
   end
 
   test "reports a file that is missing" do

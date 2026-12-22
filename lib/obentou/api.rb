@@ -13,6 +13,13 @@ module Obentou
     ].freeze
     FONT_SIZES = (4..200)
 
+    # Nobody can read a warning when the terminal that started us is closed.
+    def self.report(message)
+      warn "obentou: #{message}"
+    rescue SystemCallError, IOError
+      nil
+    end
+
     def initialize(app)
       @app = app
     end
@@ -31,7 +38,9 @@ module Obentou
       # Control characters could run commands; a real tab or line is fine.
       text = text.gsub(/\r\n?|\n/, "\r").delete("\0-\b\v\f\x0E-\x1F\x7F")
       text = text.delete("\u0080-\u009F") if text.encoding == Encoding::UTF_8
-      show_input unless text.empty?
+      return if text.empty?
+
+      show_input
       @app.send_bytes(@app.terminal.mode?(:bracketed_paste) ? "\e[200~#{text}\e[201~" : text)
     end
 
@@ -120,7 +129,7 @@ module Obentou
     def open_link(address)
       Process.detach(Process.spawn(Platform.opener, address, in: File::NULL, out: File::NULL, err: File::NULL))
     rescue SystemCallError, ArgumentError => e # A program can put a NUL byte into it.
-      warn "obentou: cannot open #{address}: #{e.message}"
+      Api.report "cannot open #{address}: #{e.message}"
     end
 
     def toggle_fullscreen = @app.toggle_fullscreen

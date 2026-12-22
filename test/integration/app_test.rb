@@ -192,6 +192,22 @@ class AppTest < Test::Unit::TestCase
     assert_match(/oops/, errors)
   end
 
+  # The terminal that started this one can be closed.
+  test "a mistake that nobody can read does not stop the terminal" do
+    text = nil
+    original = $stderr
+    reader, $stderr = IO.pipe
+    reader.close
+    $stderr.sync = true
+    run_app("/bin/sh", "-c", "sleep 0.1; echo fine") do |config|
+      config.on(:start) { raise "lunch" }
+      config.on(:exit) { |terminal| text = terminal.text }
+    end
+    assert_equal "fine", text.strip
+  ensure
+    $stderr = original
+  end
+
   test "a script can end the program" do
     assert_raise(SystemExit) { run_app("/bin/cat") { |config| config.on(:start) { exit } } }
   end
@@ -331,6 +347,53 @@ class AppTest < Test::Unit::TestCase
   end
 end
 
+# What the cursor and the keys do, which SDL reports together with their text.
+class AppInputTest < Test::Unit::TestCase
+  include AppHelpers
+
+  test "the cursor is there when it can blink again" do
+    cursors = []
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        output_at(0, "$ ")
+        record_cursors(cursors)
+        window.define_singleton_method(:wait_events) { |_| [[:focus, false]] }
+        output_at(0.1, "x")
+        window.define_singleton_method(:wait_events) { |_| [[:focus, true]] }
+        output_at(5, "y")
+        window.define_singleton_method(:wait_events) { |_| [] }
+        output_at(5.1, "\e[?25l")
+        output_at(9, "\e[?25h")
+        terminal.quit
+      end
+    end
+    assert_equal [true] * 4, cursors
+  end
+
+  test "a key that waits for its text is sent without one" do
+    text = nil
+    run_app("/bin/cat", "-v") do |config|
+      config.on(:start) do |terminal|
+        press = Obentou::Input::KeyPress.new(key: "q", modifiers: Obentou::Input::KeyPress::ALT, right_alt: true)
+        @app.config.option_as_alt(true)
+        deliver(key_event("a"), text_event("a"))
+        @batches << [[:key, press], [:text, "@"]] << [[:key, press]]
+        quit_when(terminal) { (text = terminal.text).include?("q") }
+      end
+    end
+    assert_equal "a@^[q", text.strip
+  end
+
+  private
+
+  def record_cursors(cursors)
+    @app.instance_variable_get(:@renderer).define_singleton_method(:draw) do |terminal, view|
+      cursors << view.cursor
+      super(terminal, view)
+    end
+  end
+end
+
 # What happens when the configuration or the size changes.
 class AppChangesTest < Test::Unit::TestCase
   include AppHelpers
@@ -405,6 +468,58 @@ class AppChangesTest < Test::Unit::TestCase
       end
     end
     assert_equal [:failed, true], applied
+  end
+
+  test "timers that are due together run in the order of their time" do
+    calls = []
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        terminal.after(0.03) { calls << :last }
+        terminal.after(0.02) { calls << :second }
+        terminal.after(0.02) { calls << :third }
+        terminal.after(0.01) { calls << :first }
+        terminal.after(0.04, &:quit)
+        sleep 0.05
+      end
+    end
+    assert_equal %i[first second third last], calls
+  end
+
+  test "an error message can have any bytes" do
+    text = nil
+    errors = capture_errors do
+      run_app("/bin/cat", load_config: -> { raise Obentou::Error, "caf\xE9\n弁当" }) do |config|
+        config.on(:start) do |terminal|
+          terminal.reload_config
+          text = terminal.text
+          terminal.quit
+        end
+      end
+    end
+    assert_empty errors
+    assert_equal "obentou: caf\uFFFD 弁当", text.strip
+  end
+
+  # With a scale of 1.25, 801 points are 1001 pixels.
+  test "keeps the fonts when only rounding changes the scale" do
+    loaded = []
+    count = 0
+    scale = 1.25
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        app = @app
+        window.define_singleton_method(:scale) { scale }
+        app.send(:fit_grid)
+        app.define_singleton_method(:open_fonts) { |*arguments| super(*arguments).tap { count += 1 } }
+        [1001.fdiv(801), 2.5].each do |changed|
+          scale = changed
+          app.send(:fit_grid)
+          loaded << count
+        end
+        terminal.quit
+      end
+    end
+    assert_equal [0, 1], loaded
   end
 
   test "an error message does not mix with a sequence of the program" do

@@ -44,6 +44,21 @@ class LinkFinderTest < Test::Unit::TestCase
     assert_equal address, link_at(text, 12)
   end
 
+  data(
+    "double" => ["see “https://e.com/a”, ok", "https://e.com/a"], "single" => ["see ‘https://e.com/a’.", "https://e.com/a"],
+    "French" => ["see «https://e.com/a»", "https://e.com/a"], "an ellipsis" => ["see https://e.com/a…", "https://e.com/a"],
+    "inside" => ["see https://e.com/it’s", "https://e.com/it’s"]
+  )
+  test "leaves out the closing quote" do |(text, address)|
+    assert_equal address, link_at(text, 12)
+  end
+
+  test "an address needs more than its beginning" do
+    assert_nil link_at("see http://... or", 6)
+    assert_nil link_at("(http://)", 3)
+    assert_equal "http://[::1]:80/", link_at("see http://[::1]:80/.", 6)
+  end
+
   test "ignores hyperlinks that would do more than open a page" do
     assert_nil link_at("\e]8;;file:///bin/sh\alink\e]8;;\a", 1)
     assert_nil link_at("\e]8;;javascript:x\alink\e]8;;\a", 1)
