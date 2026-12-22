@@ -62,6 +62,40 @@ class WindowEventTest < Test::Unit::TestCase
     assert_equal [:preedit, expected], event
   end
 
+  # An SDL_DropEvent.
+  def drop(type, address)
+    [type, 0, address].pack("L2J").ljust(Obentou::Window::EVENT_SIZE, "\0")
+  end
+
+  test "frees what is dropped on the window, also when it has no use" do
+    memory = Fiddle::Pointer["/tmp/a b\0"]
+    { 0x1000 => [:drop, "/tmp/a b"], 0x1001 => nil }.each do |type, expected|
+      event = :none
+      assert_equal([memory.to_i], freed { event = Translator.new.translate(drop(type, memory.to_i)) })
+      assert_equal expected, event
+    end
+    [0x1002, 0x1003].each { |type| assert_empty(freed { assert_nil Translator.new.translate(drop(type, 0)) }) }
+  end
+
+  # The text that a method of the window gives to a function of SDL.
+  def sent(function, method, text)
+    received = nil
+    sdl = Obentou::Native::Sdl
+    original = sdl.method(function) if sdl.respond_to?(function)
+    sdl.define_singleton_method(function) { |*arguments| received = arguments.last }
+    Translator.new.public_send(method, text)
+    received
+  ensure
+    original ? sdl.define_singleton_method(function, original) : sdl.singleton_class.remove_method(function)
+  end
+
+  data("plain" => ["a\0b", "ab"], "invalid" => ["a\xFFb\0", "a\uFFFDb"], "binary" => ["\xC3\xA9\0".b, "é"],
+       "other encoding" => ["é".encode("ISO-8859-1"), "é"])
+  test "sends valid text to SDL" do |(text, expected)|
+    assert_equal expected.b, sent(:set_clipboard_text, :clipboard=, text).b
+    assert_equal expected.b, sent(:set_window_title, :title=, text).b
+  end
+
   test "reads unfinished text of older versions of SDL" do
     event = [0x302, 0, 1, "にほ"].pack("L3a32").ljust(Obentou::Window::EVENT_SIZE, "\0")
     assert_equal [:preedit, "にほ"], Translator.new.translate(event)

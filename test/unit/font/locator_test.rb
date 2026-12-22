@@ -40,6 +40,14 @@ class LocatorTest < Test::Unit::TestCase
     assert_equal(["/f/Apple Braille.ttf"], locator.fallbacks.map(&:path))
   end
 
+  test "has the fonts of rare scripts too, but last" do
+    files = ["/f/NotoSansBamum-Regular.ttf", "/f/NotoSerifBalinese-Regular.ttf", "/f/NotoSans-Black.ttf",
+             "/f/NotoSansSymbols-Regular.ttf", "/f/Kefa.ttc", "/f/Geneva.ttf", "/f/Menlo.ttc"]
+    names = FakeLocator.new(*files).fallbacks.map { |source| File.basename(source.path) }
+    assert_equal ["Menlo.ttc", "NotoSansSymbols-Regular.ttf", "Kefa.ttc", "Geneva.ttf", "NotoSansBamum-Regular.ttf",
+                  "NotoSerifBalinese-Regular.ttf"], names
+  end
+
   # Has one family, with a file for every style.
   class FakeStyles < Obentou::Font::Locator
     def initialize(*styles)

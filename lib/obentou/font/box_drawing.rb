@@ -131,24 +131,34 @@ module Obentou
         end
       end
 
-      # A quarter of a circle between two edges, and a straight rest.
+      # A quarter of a circle as large as the cell allows, and straight rests.
       def draw_arc(side_x, side_y)
         line_x = center(@width, @light)
         line_y = center(@height, @light)
         middle_x = line_x + (@light / 2.0)
         middle_y = line_y + (@light / 2.0)
         edge_x = side_x.positive? ? @width : 0
-        radius = (edge_x - middle_x).abs
+        edge_y = side_y.positive? ? @height : 0
+        radius = [(edge_x - middle_x).abs, (edge_y - middle_y).abs].min
+        center_x = middle_x + (side_x * radius)
         center_y = middle_y + (side_y * radius)
         sample do |x, y|
-          (Math.hypot(x - edge_x, y - center_y) - radius).abs <= @light / 2.0 && (y - center_y) * side_y <= 0
+          (Math.hypot(x - center_x, y - center_y) - radius).abs <= @light / 2.0 &&
+            (x - center_x) * side_x <= 0 && (y - center_y) * side_y <= 0
         end
-        rest = center_y.round
-        side_y.positive? ? fill(line_x, rest, line_x + @light, @height) : fill(line_x, 0, line_x + @light, rest)
-        # The sampled end is blurred: make it equal to a straight line.
-        edge = side_x.positive? ? @width - 1 : 0
-        fill(edge, 0, edge + 1, @height, 0)
-        fill(edge, line_y, edge + 1, line_y + @light)
+        # The ends of the curve are blurred: at the edges, make them equal to a straight line.
+        clear_edges(side_x, side_y)
+        left, right = [center_x.round.clamp(1, @width - 1), edge_x].sort
+        top, bottom = [center_y.round.clamp(1, @height - 1), edge_y].sort
+        fill(left, line_y, right, line_y + @light)
+        fill(line_x, top, line_x + @light, bottom)
+      end
+
+      def clear_edges(side_x, side_y)
+        column = side_x.positive? ? @width - 1 : 0
+        row = side_y.positive? ? @height - 1 : 0
+        fill(column, 0, column + 1, @height, 0)
+        fill(0, row, @width, row + 1, 0)
       end
 
       # -- Areas -----------------------------------------------------------

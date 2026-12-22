@@ -235,9 +235,17 @@ module Obentou
         draw_quads(quads, [(row * @fonts.cell_height).to_f].pack("f") * count, view)
       end
 
-      # With the same z, the later one is on top. sort_by alone would mix them.
       def in_drawing_order(placements)
-        placements.each_with_index.sort_by { |placement, index| [placement.z, index] }.map(&:first)
+        placements.group_by(&:z).sort_by(&:first).flat_map { |_, same| order_by_id(same) }
+      end
+
+      # With the same z, the later one is on top. But in the Kitty protocol, the
+      # image with the higher id is, and other images have no id: they stay
+      # where they are. sort_by alone would mix the placements of one image.
+      def order_by_id(placements)
+        known = placements.select { |placement| placement.image.id }
+        known = known.each_with_index.sort_by { |placement, index| [placement.image.id, index] }.map(&:first)
+        placements.map { |placement| placement.image.id ? known.shift : placement }
       end
 
       # The images under the backgrounds, under the text and over the text.
@@ -320,25 +328,23 @@ module Obentou
         x = column * @fonts.cell_width
         height = @fonts.cell_height
         thickness = @fonts.line_thickness
-        return cursor_outline(x, width, height, thickness) unless focused
+        style = line.styles[column]
+        color, text_color = @builder.cursor_colors(style)
+        return cursor_outline(x, width, height, thickness, color) unless focused
 
         case shape
-        when :bar then @builder.rectangle(x, 0, thickness * 2, height, @palette.cursor)
-        when :underline then @builder.rectangle(x, height - (thickness * 2), width, thickness * 2, @palette.cursor)
+        when :bar then @builder.rectangle(x, 0, thickness * 2, height, color)
+        when :underline then @builder.rectangle(x, height - (thickness * 2), width, thickness * 2, color)
         else
-          block = @builder.rectangle(x, 0, width, height, @palette.cursor)
-          char = line.chars[column]
-          style = line.styles[column]
-          return block if style.hidden? || [Line::BLANK, Line::SPACER].include?(char)
-
-          block + @builder.character(char, style, @palette.background, x)
+          @builder.rectangle(x, 0, width, height, color) +
+            @builder.cell_text(line.chars[column], style, text_color, x, width)
         end
       end
 
-      def cursor_outline(x, width, height, thickness)
+      def cursor_outline(x, width, height, thickness, color)
         [[x, 0, width, thickness], [x, height - thickness, width, thickness],
          [x, 0, thickness, height], [x + width - thickness, 0, thickness, height]]
-          .map { |rectangle| @builder.rectangle(*rectangle, @palette.cursor) }.join
+          .map { |rectangle| @builder.rectangle(*rectangle, color) }.join
       end
 
       # Text that would leave the screen starts further to the left.

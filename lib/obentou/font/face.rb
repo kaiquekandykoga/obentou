@@ -14,12 +14,20 @@ module Obentou
         count = 1
         index = 0
         while index < count
-          face = load(Source.new(path:, index:)) or return
-          count = face.record.num_faces
-          yield face
-          face.close
+          with(Source.new(path:, index:)) do |face|
+            count = face.record.num_faces
+            yield face
+          end or return
           index += 1
         end
+      end
+
+      # Yields a face and closes it. Returns nil when the file cannot be used.
+      def self.with(source)
+        face = load(source) or return
+        yield face
+        face.close
+        true
       end
 
       # Returns nil when the file cannot be used.
@@ -46,6 +54,8 @@ module Obentou
       def italic? = @record.style_flags.anybits?(Native::FreeType::STYLE_ITALIC)
       def scalable? = @record.face_flags.anybits?(Native::FreeType::FACE_SCALABLE)
 
+      def color? = @record.face_flags.anybits?(Native::FreeType::FACE_COLOR)
+
       # Fonts made of pictures come in a few sizes only: take the closest one.
       def resize(pixels)
         return Native::FreeType.set_pixel_sizes(@pointer, 0, pixels) if scalable?
@@ -58,17 +68,33 @@ module Obentou
         Native::FreeType.select_size(@pointer, best) if best
       end
 
+      # The styles inside of a variable font, such as "Bold". FreeType tells how
+      # many there are, and takes their number, in the upper halves of its fields.
+      def instances
+        Array.new((@record.style_flags >> 16) & 0x7FFF) do |number|
+          @source.with(index: (@source.index & 0xFFFF) | ((number + 1) << 16))
+        end
+      end
+
       # Distances in pixels, as floats.
       def metrics
         size = Records::SizeRecord.new(@record.size)
         { ascender: size.ascender / 64.0, descender: size.descender / 64.0, height: size.height / 64.0 }
       end
 
+      # The height of the letter M in pixels: what resize asked for, or the closest one that is there.
+      def pixel_size = Records::SizeRecord.new(@record.size).y_ppem
+
       def advance(codepoint)
         return unless Native::FreeType.load_glyph(@pointer, glyph_index(codepoint), LOAD_FLAGS).zero?
 
         # FreeType fills in the exact advance of outlines only.
         scalable? ? slot.linear_advance / 65_536.0 : slot.advance / 64.0
+      end
+
+      # The rounded distance in pixels from a glyph to the next one.
+      def advance_of(index)
+        Native::FreeType.load_glyph(@pointer, index, LOAD_FLAGS).zero? ? slot.advance / 64.0 : 0.0
       end
 
       def glyph_index(codepoint) = @indexes[codepoint] ||= Native::FreeType.char_index(@pointer, codepoint)

@@ -13,6 +13,7 @@ module Obentou
 
       FACE_SCALABLE = 1 << 0
       FACE_FIXED_SIZES = 1 << 1
+      FACE_COLOR = 1 << 14
       STYLE_ITALIC = 1 << 0
       STYLE_BOLD = 1 << 1
       LOAD_COLOR = 1 << 20

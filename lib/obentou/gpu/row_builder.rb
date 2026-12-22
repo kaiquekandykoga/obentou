@@ -37,12 +37,38 @@ module Obentou
         Row.new(version:, backgrounds: pack(@backgrounds), glyphs: pack(@glyphs), blinking: @blinking)
       end
 
-      # Draws one character in the given color, for the cursor.
+      # Draws one character in the given color, for text that is not finished.
       def character(char, style, color, x)
         @glyphs = []
         @color_tint = color_tint(style)
         add_character(char, variant(style), rgba(color), 0, x)
         pack(@glyphs)
+      end
+
+      # Draws what a cell shows in one color, for the cursor on top of it. What
+      # leaves the cell is left out: there, it would hide the text itself.
+      def cell_text(char, style, color, x, width)
+        return "" if style.hidden?
+
+        @glyphs = []
+        @color_tint = color_tint(style)
+        unless [Line::BLANK, Line::SPACER].include?(char)
+          @fonts.glyphs(char, variant(style)).each do |glyph|
+            part = clip(glyph, width, @fonts.cell_height)
+            add_glyph(part, rgba(color), 0, x) if part
+          end
+        end
+        add_decorations(x, width / @fonts.cell_width, style.with(underline_color: nil), color, 0) if style.decorated?
+        pack(@glyphs)
+      end
+
+      # The colors of the cursor on a cell, and of the text in a block cursor. A
+      # program or a theme can choose the color that the cell has already.
+      def cursor_colors(style)
+        foreground, background = colors(style)
+        background ||= @palette.background
+        cursor = @palette.cursor == background ? foreground : @palette.cursor
+        [cursor, @palette.background == cursor ? background : @palette.background]
       end
 
       def rectangle(x, y, width, height, color, alpha = 255)
@@ -138,6 +164,16 @@ module Obentou
         height = glyph.height
         @glyphs.push(x + glyph.x, glyph.y, width, height, glyph.u, glyph.v, width, height,
                      glyph.color ? @color_tint : color, (glyph.color ? COLOR : MASK) | blink)
+      end
+
+      # The part of a glyph that is inside of its cell, or nil.
+      def clip(glyph, width, height)
+        left, right = [glyph.x, glyph.x + glyph.width].map { |x| x.clamp(0, width) }
+        top, bottom = [glyph.y, glyph.y + glyph.height].map { |y| y.clamp(0, height) }
+        return if left == right || top == bottom
+
+        glyph.with(x: left, y: top, width: right - left, height: bottom - top, u: glyph.u + left - glyph.x,
+                   v: glyph.v + top - glyph.y)
       end
 
       # -- Lines over and under text ---------------------------------------

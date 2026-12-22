@@ -105,6 +105,33 @@ class FontIntegrationTest < Test::Unit::TestCase
     assert_equal([true], @fonts.glyphs(char.length == 1 ? char.ord : char, 0).map(&:color))
   end
 
+  data("no such sequence" => ["👩\u200D🍱", 2], "no such family" => ["👩\u200D🍱\u200D🚀", 3])
+  test "draws the pictures of an unknown emoji sequence next to each other" do |(char, count)|
+    omit("other systems can have another emoji font") unless Obentou::Platform.macos?
+    glyphs = @fonts.glyphs(char, 0)
+    assert_equal count, glyphs.size
+    glyphs.each_cons(2) { |a, b| assert_operator a.x + a.width, :<=, b.x }
+    assert_operator glyphs.last.x + glyphs.last.width, :<=, @fonts.cell_width * 2
+  end
+
+  data("digit" => "1\uFE0F", "number sign" => "#\uFE0F", "flag of no country" => "\u{1F1FD}\u{1F1FD}")
+  test "draws every text that is an emoji by its codepoints" do |char|
+    assert_not_empty @fonts.glyphs(char, 0)
+  end
+
+  data("accent on a wide letter" => "\u{FB00}\u0301", "vowel before a letter" => "नि", "vowel around a letter" => "ਸਿ",
+       "accent beside a letter" => "語\u3099")
+  test "a letter with marks from another font stays in its cells" do |char|
+    omit("other systems have other fonts") unless Obentou::Platform.macos?
+    glyphs = @fonts.glyphs(char, 0)
+    assert_operator glyphs.size, :>, 1
+    room = Obentou::Width.of(char) * @fonts.cell_width
+    glyphs.each do |glyph|
+      assert_operator glyph.x, :>=, 0
+      assert_operator glyph.x + glyph.width, :<=, room + 1
+    end
+  end
+
   test "leaves out a mark that no font has" do
     omit("other systems can have a font with it") unless Obentou::Platform.macos?
     assert_equal 1, @fonts.glyphs("a\u1AB0", 0).size
@@ -118,6 +145,33 @@ class FontIntegrationTest < Test::Unit::TestCase
     assert_equal pictures[0], pictures[1]
     assert_equal pictures[2], pictures[3]
     assert_not_equal pictures[0], pictures[2]
+  end
+
+  data("Khmer" => "ក", "Sinhala" => "ක", "Ethiopic" => "አ", "Myanmar" => "က", "Cherokee" => "Ꭰ", "Yi" => "ꀀ",
+       "Inuktitut" => "ᐁ", "N'Ko" => "ߊ", "Balinese" => "ᬅ", "Javanese" => "ꦄ", "Thaana" => "ހ", "Syriac" => "ܐ",
+       "Mongolian" => "ᠠ", "Tifinagh" => "ⴰ")
+  test "finds the letters of other scripts" do |letter|
+    omit("the fonts are part of macOS") unless Obentou::Platform.macos?
+    faces = Obentou::Font::Locator.new.fallbacks.lazy.filter_map { |source| Obentou::Font::Face.load(source) }
+    found = faces.any? { |face| face.covers?(letter.ord).tap { face.close } }
+    assert_true found
+  end
+
+  test "finds the styles inside of a variable font" do
+    locator = Obentou::Font::Locator.new(platform: :macos)
+    begin
+      sources = locator.family(".SF NS Mono")
+    rescue Obentou::Font::NotFound
+      omit("the font is part of macOS")
+    end
+    styles = sources.map do |source|
+      face = Obentou::Font::Face.load(source) if source
+      face&.style_name.tap { face&.close }
+    end
+    assert_equal ["Regular", "Bold", "Regular Italic", "Bold Italic"], styles
+    @fonts.close
+    @fonts = Obentou::Font::Collection.new(size: 28, family: ".SF NS Mono")
+    assert_equal 4, variants("R", @fonts.mask_atlas).map(&:last).uniq.size
   end
 
   test "reports a font that does not exist" do
@@ -161,11 +215,13 @@ class BitmapFontTest < Test::Unit::TestCase
     FileUtils.remove_entry(@directory)
   end
 
-  # Writes a font with 8x8 glyphs, each a list of rows in hexadecimal.
-  def write_font(name, glyphs)
+  # Writes a font with 8x8 glyphs, each a list of rows in hexadecimal. They start +left+ pixels after their origin.
+  # +marks+ have no width of their own: they are drawn over the character before them.
+  def write_font(name, glyphs, left: 0, marks: "")
     characters = glyphs.map do |char, rows|
-      ["STARTCHAR #{char.ord}", "ENCODING #{char.ord}", "SWIDTH 1000 0", "DWIDTH 8 0", "BBX 8 8 0 0", "BITMAP", *rows,
-       "ENDCHAR"]
+      advance, start = marks.include?(char) ? [0, -8] : [8, left]
+      ["STARTCHAR #{char.ord}", "ENCODING #{char.ord}", "SWIDTH #{advance * 125} 0", "DWIDTH #{advance} 0",
+       rows.empty? ? "BBX 0 0 0 0" : "BBX 8 8 #{start} 0", "BITMAP", *rows, "ENDCHAR"]
     end
     path = File.join(@directory, "#{name}.bdf")
     File.write(path, [<<~HEADER, *characters, "ENDFONT", ""].flatten.join("\n"))
@@ -220,6 +276,43 @@ class BitmapFontTest < Test::Unit::TestCase
   test "measures the cells of a font made of bitmaps" do
     collection(main: write_font("main", { "0" => LETTER_A }))
     assert_equal [8, 8], [@fonts.cell_width, @fonts.cell_height]
+  end
+
+  data("normal size" => [8, 1], "larger" => [56, 1], "much larger" => [400, 1])
+  test "lines fit in the cells of a font that has only small bitmaps" do |(size, expected)|
+    main = write_font("main", { "0" => LETTER_A })
+    locator = Fonts.new(main:, bold: nil, italic: nil, fallbacks: [], emoji: nil)
+    @fonts = Font::Collection.new(size:, ligatures: false, locator:)
+    assert_equal [8, expected], [@fonts.cell_height, @fonts.line_thickness]
+    assert_true @fonts.underline_y.between?(0, 7)
+  end
+
+  data("right" => 5, "left" => -3)
+  test "a character from another font stays in its cell" do |left|
+    main = write_font("main", { "0" => LETTER_A, "m" => LETTER_A }, left:)
+    collection(main:, fallbacks: [write_font("other", { "x" => TEXT }, left:)])
+    assert_equal([0], @fonts.glyphs("x".ord, 0).map(&:x))
+    assert_equal([left], @fonts.glyphs("m".ord, 0).map(&:x), "the main font may leave the cell")
+  end
+
+  test "takes an emoji that the emoji font cannot draw from another font" do
+    main = write_font("main", { "0" => LETTER_A, "1" => LETTER_A })
+    emoji = write_font("emoji", { "1" => [], "⌚" => [], "⌛" => [], "a" => EMOJI })
+    collection(main:, emoji:, fallbacks: [emoji, write_font("text", { "⌚" => TEXT })])
+    assert_equal [LETTER_A], drawn("1\uFE0F")
+    assert_equal [TEXT], drawn("⌚")
+    assert_equal [LETTER_A], drawn("⌛"), "the first glyph stands for a missing one"
+  end
+
+  test "forgets the oldest of too many characters" do
+    collection(main: write_font("main", { "0" => LETTER_A, " " => [] }))
+    selectors = [*0xFE00..0xFE0F, *0xE0100..0xE01EF]
+    texts = selectors.product(selectors).first(Font::Collection::GLYPH_LIMIT).map { |codes| [32, *codes].pack("U*") }
+    first = @fonts.glyphs(texts.first, 0)
+    texts.each { |text| @fonts.glyphs(text, 0) }
+    assert_same first, @fonts.glyphs(texts.first, 0)
+    @fonts.glyphs("0".ord, 0)
+    assert_not_same first, @fonts.glyphs(texts.first, 0)
   end
 
   test "takes the text form of an emoji from another font" do
@@ -286,6 +379,14 @@ class BitmapFontTest < Test::Unit::TestCase
       assert_equal [LETTER_A, MARK], drawn("a\u0301"), "the main font comes first"
       assert_equal [LETTER_A], drawn("a\u{E0100}"), "a selector is not a mark"
     end
+  end
+
+  data(HARFBUZZ)
+  test "draws marks over their character and not over the one before it" do |available|
+    marks = "\u20D0\u20E3"
+    glyphs = { "0" => LETTER_A, "a" => LETTER_A, "\u20D0" => MARK, "\u20E3" => MARK }
+    collection(main: write_font("main", glyphs, marks:))
+    with_harfbuzz(available) { assert_equal([0, 0, 0], @fonts.glyphs("a\u20D0\u20E3", 0).map(&:x)) }
   end
 
   data(HARFBUZZ)

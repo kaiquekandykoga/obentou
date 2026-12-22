@@ -330,6 +330,76 @@ class RendererTest < Test::Unit::TestCase
   end
 end
 
+class RendererCursorTest < Test::Unit::TestCase
+  include RendererHelpers
+
+  def draw_cursor(text, focused: true)
+    @terminal.feed("\e[?25h\e[2J\e[H#{text}\e[H")
+    draw(cursor: true, focused:)
+  end
+
+  data("underline" => ["4", :underline_y], "strike" => ["9", nil], "overline" => ["53", 0], "curly" => ["4:3", nil],
+       "colored" => ["4;58:5:1", :underline_y])
+  test "the block cursor shows the lines of its cell" do |(params, y)|
+    @terminal.palette.cursor = 0x00ff00
+    draw_cursor(" ")
+    assert_equal [0x00ff00], cell_colors(0, 0).uniq
+    draw_cursor("\e[#{params}m \e[0m")
+    assert_operator cell_colors(0, 0).uniq.size, :>, 1
+    y = @fonts.public_send(y) if y.is_a?(Symbol)
+    assert_equal @terminal.palette.background, pixel(0, y) if y
+  end
+
+  test "the block cursor shows the lines under all of a wide character" do
+    draw_cursor("\e[4m弁")
+    row = (0...(@fonts.cell_width * 2)).map { |x| pixel(x, @fonts.underline_y) }
+    assert_equal [@terminal.palette.background], row.uniq
+  end
+
+  data("block" => [2, true], "underline" => [4, true], "bar" => [6, true], "outline" => [2, false])
+  test "the cursor is visible on a background of its own color" do |(shape, focused)|
+    @terminal.palette.cursor = @terminal.palette.foreground
+    @terminal.feed("\e[#{shape} q")
+    draw_cursor("\e[7mX ", focused:)
+    with_cursor = cell_colors(0, 0)
+    draw(cursor: false)
+    assert_not_equal with_cursor, cell_colors(0, 0)
+    corners = with_cursor.values_at(0, -1)
+    assert_include corners, @terminal.palette.background
+  end
+
+  test "the character under a cursor in the color of the window is visible" do
+    @terminal.palette.cursor = @terminal.palette.background
+    draw_cursor("\e[48;2;0;0;255mX")
+    colors = cell_colors(0, 0)
+    assert_include colors, @terminal.palette.background
+    assert_include colors, 0x0000ff
+  end
+
+  # The font draws a character that is wider and higher than its cell.
+  def with_large_glyph
+    fonts = @fonts
+    width = fonts.cell_width
+    height = fonts.cell_height
+    large = fonts.glyphs("█".ord, 0).first
+    glyphs = [large.with(x: width / 2), large.with(y: height / 2)]
+    @fonts = fonts.dup
+    @fonts.define_singleton_method(:glyphs) { |char, variant| char == "W".ord ? glyphs : super(char, variant) }
+    yield
+  ensure
+    @fonts = fonts
+  end
+
+  test "the block cursor leaves the parts of a character outside of its cell as they are" do
+    with_large_glyph do
+      draw_cursor("W")
+      assert_equal @terminal.palette.background, cell(0, 0)
+      assert_equal @terminal.palette.foreground, pixel(@fonts.cell_width + 1, 1)
+      assert_equal @terminal.palette.foreground, pixel(1, @fonts.cell_height + 1)
+    end
+  end
+end
+
 class RendererImageTest < Test::Unit::TestCase
   include RendererHelpers
 
@@ -448,6 +518,25 @@ class RendererImageTest < Test::Unit::TestCase
     @terminal.place_image(solid(0, 0, 255), **size, z:, move: :stay)
     draw
     assert_equal [expected, 0x0000ff], [cell(0, 0), cell(1, 0)]
+  end
+
+  # Places images of one color, without an id where it is nil. Each has another size, since it would replace the last.
+  def stack(ids)
+    ids.each_with_index.map do |id, index|
+      color = [index + 1, 0, id.to_i]
+      image = solid(*color)
+      image.id = id
+      @terminal.place_image(image, width: @fonts.cell_width * (index + 1), height: 40, move: :stay)
+      Obentou::Color.rgb(*color)
+    end
+  end
+
+  data("ids" => [[2, 1], 0], "same id" => [[1, 1], 1], "between ids" => [[9, nil, 5], 0],
+       "after ids" => [[9, 5, nil], 2], "no ids" => [[nil, nil], 1])
+  test "of images with the same z, the one with the highest id is on top" do |(ids, top)|
+    colors = stack(ids)
+    draw
+    assert_equal colors[top], pixel(1, 1)
   end
 
   def animation(plays:)

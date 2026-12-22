@@ -94,6 +94,32 @@ class WindowTest < Test::Unit::TestCase
     assert_equal %w[1 true], output.split
   end
 
+  # The class of a window, by which desktops group windows and find their icon,
+  # is the name of the program: without a hint, that is "ruby".
+  WINDOW_CLASS = <<~'RUBY'
+    require "obentou"
+    begin
+      window = Obentou::Window.new(width: 100, height: 100, title: "test", hidden: true)
+    rescue Obentou::Error => e
+      puts "no display: #{e.message}"
+      exit
+    end
+    pointer = Fiddle::TYPE_VOIDP
+    hint = Fiddle::Function.new(Obentou::Native::Sdl::LIBRARY.open["SDL_GetHint"], [pointer], pointer)
+    %w[SDL_VIDEO_X11_WMCLASS SDL_VIDEO_WAYLAND_WMCLASS].each do |name|
+      value = hint.call(name)
+      puts value.null? ? "none" : value.to_s
+    end
+    window.close
+  RUBY
+
+  test "gives its windows the name of the program on X11 and Wayland" do
+    output, status = run_child(WINDOW_CLASS)
+    omit(output) if output.start_with?("no display") && !ENV["OBENTOU_REQUIRE_DISPLAY"]
+    assert_not_nil status, "the window froze"
+    assert_equal %w[obentou obentou], output.split
+  end
+
   private
 
   # Returns the output and the status, which is nil when the child had to be killed.

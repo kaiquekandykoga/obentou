@@ -16,6 +16,8 @@ module Obentou
       TOLERANCE = 1.05
       # How many texts without a ligature to remember, for each variant.
       PLAIN_TEXT_LIMIT = 4096
+      # How many characters to remember, for each variant. Those that draw nothing never fill the atlas.
+      GLYPH_LIMIT = 16_384
       # Stands for a decoration that does not fit on the atlas.
       NOTHING = Glyph.new(x: 0, y: 0, width: 0, height: 0, u: 0, v: 0, color: false)
 
@@ -57,7 +59,11 @@ module Obentou
 
       # +char+ is a codepoint or a string with several of them.
       def glyphs(char, variant)
-        @glyphs[variant][char] ||= all_or([]) { load_glyphs(char, variant) }.freeze
+        known = @glyphs[variant]
+        known[char] || begin
+          known.shift if known.size >= GLYPH_LIMIT
+          known[char] = all_or([]) { load_glyphs(char, variant) }.freeze
+        end
       end
 
       # Returns nil when the font shows the characters of +text+ separately.
@@ -90,7 +96,8 @@ module Obentou
         @cell_height = [(natural * @line_height).ceil, 1].max
         space = @cell_height - (metrics[:ascender] - metrics[:descender])
         @baseline = ((space / 2) + metrics[:ascender]).round
-        @line_thickness = [(@size / 14.0).round, 1].max
+        # Fonts made of pictures can be much smaller than what was asked for.
+        @line_thickness = ([@size, face.pixel_size].min / 14.0).round.clamp(1, @cell_height)
         @underline_y = (@baseline + @line_thickness).clamp(0, @cell_height - @line_thickness)
         @boxes = BoxDrawing.new(@cell_width, @cell_height)
       end
@@ -132,24 +139,27 @@ module Obentou
 
       # Better the letter from another font than without its mark. +forms+ are
       # different ways to write the same text (see forms_of).
-      def face_for(text, forms, variant)
-        if text.match?(EMOJI)
-          face = open_face(emoji_source)
-          return [face, {}] if face&.covers?(forms.first.first)
-        end
+      def face_for(forms, variant, except)
+        find_face(variant, except) { |face| forms.any? { |codes| codes.all? { |code| face.covers?(code) } } } ||
+          find_face(variant, except) { |face| forms.any? { |codes| face.covers?(codes.first) } } ||
+          variant_face(variant)
+      end
 
-        find_face(variant) { |face| forms.any? { |codes| codes.all? { |code| face.covers?(code) } } } ||
-          find_face(variant) { |face| forms.any? { |codes| face.covers?(codes.first) } } || variant_face(variant)
+      # The emoji font, for texts that ask for it.
+      def emoji_face(text, forms)
+        face = open_face(emoji_source) if text.match?(EMOJI)
+        face if face&.covers?(forms.first.first)
       end
 
       # Returns the first face that the block accepts, or nil. Fallbacks are only
       # looked for and opened when needed, as both are slow.
-      def find_face(variant, &accepted)
+      def find_face(variant, except, &accepted)
         main = variant_face(variant)
         return main if accepted.call(main.first)
 
         face = [open_face(@sources[REGULAR])].compact.find(&accepted) ||
-               fallbacks.lazy.filter_map { |source| open_face(source) }.find(&accepted)
+               fallbacks.lazy.filter_map { |source| open_face(source) }.reject { |other| other.equal?(except) }
+                        .find(&accepted)
         [face, imitation(variant)] if face
       end
 
@@ -190,13 +200,56 @@ module Obentou
         forms = forms_of(text)
         return [] if forms.first.empty?
 
-        face, imitation = face_for(text, forms, variant)
-        cells = Width.of(text)
-        if text.length > 1 && forms.any? { |codes| face.covers?(codes.first) }
-          return load_cluster(text, forms, face, imitation, cells)
-        end
+        # An emoji font has digits that are empty without a keycap, for example.
+        emoji = emoji_face(text, forms)
+        pictures = emoji ? load_text(text, forms, emoji, {}) : []
+        pictures.any? ? pictures : load_text(text, forms, *face_for(forms, variant, emoji))
+      end
 
-        [place_glyph(face, face.glyph_index(forms.first.first), imitation, cells)].compact
+      def load_text(text, forms, face, imitation)
+        cells = Width.of(text)
+        parts = [[face.glyph_index(forms.first.first), 0, 0]]
+        parts = parts_of(text, forms, face) if text.length > 1 && forms.any? { |codes| face.covers?(codes.first) }
+        pictures, letters = parts.partition { |index, _| face.color? && face.render(index)&.color }
+        glyphs = place_pictures(pictures.map { |index, _| face.render(index) }.reject(&:empty?), cells)
+        # The parts of an emoji are no letter with its marks: each one has the size of an emoji.
+        groups = face.source == emoji_source ? letters.map { |part| [part] } : [letters]
+        glyphs + groups.flat_map do |group|
+          scale, shift = own?(face) ? [1, 0] : fit_text(face, group, cells)
+          group.filter_map { |index, x, y| place_glyph(face, index, imitation, x:, y:, scale:, shift:) }
+        end
+      end
+
+      # Color glyphs fill their cells. An emoji sequence that the font does not
+      # have is several of them, next to each other.
+      def place_pictures(pictures, cells)
+        return [] if pictures.empty?
+
+        width = [[cells, 1].max * @cell_width / pictures.size, 1].max
+        pictures.each_with_index.map do |bitmap, index|
+          bitmap = bitmap.fit(width, @cell_height)
+          place(bitmap, (index * width) + ((width - bitmap.width) / 2), (@cell_height - bitmap.height) / 2)
+        end
+      end
+
+      # How to scale and move text from another font, so that it stays in its
+      # cells. An imitated style may leave them, as in the main font: it is not
+      # part of the size, or italic text would be smaller.
+      def fit_text(face, parts, cells)
+        boxes = parts.filter_map do |index, x, y|
+          bitmap = face.render(index)
+          [x + bitmap.left, bitmap.width, bitmap.top + y, bitmap.height] unless bitmap.nil? || bitmap.empty?
+        end
+        return [1, 0] if boxes.empty?
+
+        room = [cells, 1].max * @cell_width
+        left = boxes.map(&:first).min
+        width = boxes.map { |start, size| start + size }.max - left
+        height = boxes.map { |_, _, top| top }.max - boxes.map { |_, _, top, size| top - size }.min
+        scale = width > room * TOLERANCE ? [room / width.to_f, @cell_height / height.to_f, 1].min : 1
+        left *= scale
+        # A mark without a letter has no cell of its own.
+        [scale, cells.zero? ? 0 : left.clamp(0, [room - (width * scale), 0].max) - left]
       end
 
       # The visible codepoints of a text, as they are and composed: a font can
@@ -208,23 +261,33 @@ module Obentou
         [visible.codepoints, visible.unicode_normalize(:nfc).codepoints].uniq
       end
 
-      # HarfBuzz joins emoji sequences and positions marks. Without it, the
-      # characters are drawn on top of each other. Leaves out missing marks.
-      def load_cluster(text, forms, face, imitation, cells)
+      # The glyphs of a cluster and their positions in pixels. HarfBuzz joins
+      # emoji sequences and positions marks. Without it, the characters are
+      # drawn on top of each other. Leaves out missing marks.
+      def parts_of(text, forms, face)
         shaped = face.shape(text)
         unless shaped
           codes = forms.max_by { |form| form.count { |code| face.covers?(code) }.fdiv(form.size) }
-          indexes = codes.map { |code| face.glyph_index(code) } - [MISSING]
-          return indexes.filter_map { |index| place_glyph(face, index, imitation, cells) }
+          return overlay(face, codes.map { |code| face.glyph_index(code) } - [MISSING])
         end
 
         pen = 0
         shaped.filter_map do |item|
           x = (pen + item.offset_x) / 64.0
           pen += item.advance
-          next if item.index == MISSING
+          [item.index, x, item.offset_y / 64.0] unless item.index == MISSING
+        end
+      end
 
-          place_glyph(face, item.index, imitation, cells, x:, y: item.offset_y / 64.0)
+      # Marks without a width of their own are made to follow their letter.
+      def overlay(face, indexes)
+        pen = 0
+        indexes.map do |index|
+          advance = face.advance_of(index)
+          next [index, pen, 0] if advance.zero?
+
+          pen = advance
+          [index, 0, 0]
         end
       end
 
@@ -237,35 +300,19 @@ module Obentou
         shaped.each_with_index.filter_map do |item, index|
           cell = aligned ? index : item.cluster
           x = (cell * @cell_width) + (item.offset_x / 64.0)
-          place_glyph(face, item.index, imitation, nil, x:, y: item.offset_y / 64.0)
+          place_glyph(face, item.index, imitation, x:, y: item.offset_y / 64.0)
         end
       end
 
-      # +cells+ limits the width of glyphs that come from another font.
-      def place_glyph(face, index, imitation, cells, x: 0, y: 0)
+      def place_glyph(face, index, imitation, x: 0, y: 0, scale: 1, shift: 0)
         bitmap = face.render(index, **imitation)
         return if bitmap.nil? || bitmap.empty?
 
-        room = cells && ([cells, 1].max * @cell_width)
-        return place_centered(bitmap.fit(room, @cell_height), room) if bitmap.color && room
-
-        bitmap = shrink(bitmap, room + widening(face, index, imitation, bitmap)) if room && !own?(face)
-        place(bitmap, (x + bitmap.left).round, (@baseline - bitmap.top - y).round)
+        small = scale < 1 ? bitmap.fit(bitmap.width * scale, bitmap.height * scale) : bitmap
+        place(small, (((x + bitmap.left) * scale) + shift).round, (@baseline - ((bitmap.top + y) * scale)).round)
       end
 
       def own?(face) = @sources.include?(face.source)
-
-      def shrink(bitmap, room) = bitmap.width > room * TOLERANCE ? bitmap.fit(room, @cell_height) : bitmap
-
-      # How much wider an imitated style makes a glyph. It may leave the cell by
-      # that, as in the main font: otherwise italic text would be smaller.
-      def widening(face, index, imitation, bitmap)
-        imitation.value?(true) ? bitmap.width - face.render(index).width : 0
-      end
-
-      def place_centered(bitmap, room)
-        place(bitmap, (room - bitmap.width) / 2, (@cell_height - bitmap.height) / 2)
-      end
 
       def place(bitmap, x, y)
         atlas = bitmap.color ? @color_atlas : @mask_atlas

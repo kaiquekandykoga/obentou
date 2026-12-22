@@ -39,6 +39,23 @@ class BoxDrawingTest < Test::Unit::TestCase
     assert_equal draw("│").last, draw("└").first
   end
 
+  # Cells are about as wide as high with half of the usual line height.
+  test "rounded corners connect in cells of any shape" do
+    sizes = (6..24).step(2).flat_map { |width| [width].product(((width * 2 / 3)..40).to_a) }
+    sizes.each do |width, height|
+      box = Obentou::Font::BoxDrawing.new(width, height)
+      rows = ->(char) { box.draw(char.ord).pixels.bytes.each_slice(width).to_a }
+      across = rows.call("─").map(&:first)
+      down = rows.call("│").first
+      { "╭" => [-1, -1], "╮" => [-1, 0], "╯" => [0, 0], "╰" => [0, -1] }.each do |char, (row, column)|
+        corner = rows.call(char)
+        assert_equal [down, across], [corner[row], corner.map { |line| line[column] }], "#{char} in #{width}x#{height}"
+        line = corner.map(&:sum).drop_while(&:zero?).reverse.drop_while(&:zero?)
+        assert_operator line.min, :>=, 128, "a gap in #{char} in #{width}x#{height}"
+      end
+    end
+  end
+
   test "draws blocks" do
     assert_equal [255] * WIDTH * HEIGHT, draw("█").flatten
     assert_equal ([[0] * WIDTH] * 8) + ([[255] * WIDTH] * 8), draw("▄")

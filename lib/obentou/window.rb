@@ -18,6 +18,7 @@ module Obentou
     MOUSE_UP = 0x402
     MOUSE_WHEEL = 0x403
     DROP_FILE = 0x1000
+    DROP_TEXT = 0x1001
     WAKE_UP = 0x8000
 
     WINDOW_EVENTS = { 3 => [:redraw], 6 => [:resize], 12 => [:focus, true], 13 => [:focus, false] }.freeze
@@ -27,6 +28,7 @@ module Obentou
     HINTS = {
       "SDL_IME_SHOW_UI" => "1", "SDL_IME_SUPPORT_EXTENDED_TEXT" => "1",
       "SDL_VIDEO_ALLOW_SCREENSAVER" => "1", "SDL_APP_NAME" => "obentou",
+      "SDL_VIDEO_X11_WMCLASS" => "obentou", "SDL_VIDEO_WAYLAND_WMCLASS" => "obentou",
       "SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR" => "0", "SDL_NO_SIGNAL_HANDLERS" => "1"
     }.freeze
 
@@ -58,7 +60,7 @@ module Obentou
     end
 
     def title=(title)
-      Sdl.set_window_title(@window, title.delete("\0"))
+      Sdl.set_window_title(@window, to_c(title))
     end
 
     # Whether swap waits for the screen.
@@ -91,7 +93,7 @@ module Obentou
     end
 
     def clipboard=(text)
-      Sdl.set_clipboard_text(text.delete("\0"))
+      Sdl.set_clipboard_text(to_c(text))
     end
 
     def modifiers = Input::KeyPress.modifiers_from_sdl(Sdl.get_mod_state)
@@ -154,8 +156,15 @@ module Obentou
       when MOUSE_DOWN then mouse_event(:mouse_down, event)
       when MOUSE_UP then mouse_event(:mouse_up, event)
       when MOUSE_WHEEL then wheel_event(event)
-      when DROP_FILE then drop_event(event)
+      when DROP_FILE then [:drop, dropped_string(event)]
+      when DROP_TEXT then dropped_string(event) && nil # It has no use, but is ours to free.
       end
+    end
+
+    # SDL takes UTF-8 up to the first zero. Scripts can have text in any encoding.
+    def to_c(text)
+      text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+      text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub.delete("\0")
     end
 
     def text_of(event) = event.unpack1("Z32", offset: 12).force_encoding(Encoding::UTF_8).scrub
@@ -192,8 +201,6 @@ module Obentou
       [:wheel, steps]
     end
 
-    def drop_event(event)
-      [:drop, take_string(Fiddle::Pointer.new(event.unpack1("J", offset: 8)))]
-    end
+    def dropped_string(event) = take_string(Fiddle::Pointer.new(event.unpack1("J", offset: 8)))
   end
 end

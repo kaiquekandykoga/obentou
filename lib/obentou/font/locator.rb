@@ -19,7 +19,12 @@ module Obentou
       EMOJI_FAMILIES = { macos: "Apple Color Emoji", linux: "Noto Color Emoji", bsd: "Noto Color Emoji" }.freeze
       # Fonts that together cover most characters, by the start of the file name.
       MACOS_FALLBACKS = ["Menlo", "ヒラギノ角ゴシック W3", "Hiragino Sans GB", "AppleSDGothicNeo", "Apple Symbols",
-                         "Apple Braille", "STIXTwoMath", "Arial Unicode", "NotoSansSymbols"].freeze
+                         "Apple Braille", "STIXTwoMath", "Arial Unicode", "NotoSansSymbols",
+                         # Myanmar, Khmer, Sinhala, Ethiopic, Inuktitut, Cherokee, and Yi with Mongolian.
+                         "NotoSansMyanmar", "Khmer Sangam MN", "Sinhala Sangam MN", "Kefa", "EuphemiaCAS", "Geneva",
+                         "STHeiti Light"].freeze
+      # macOS has one of these for every other script.
+      RARE_SCRIPTS = /\ANoto(?:Sans|Serif)[^-]*-Regular\./
       # The names of the usual weights, the best one first. Plain italics have none.
       REGULAR_WEIGHTS = ["", "regular", "book", "roman", "normal", "medium"].freeze
       BOLD_WEIGHTS = %w[bold].freeze
@@ -108,10 +113,17 @@ module Obentou
         Face.each_in(path) do |face|
           next unless normalize(face.family) == wanted
 
-          found << Candidate.new(source: face.source, bold: face.bold?, italic: face.italic?,
-                                 style: face.style_name.downcase)
+          found << candidate(face)
+          face.instances.each { |source| Face.with(source) { |instance| found << candidate(instance) } }
         end
         found
+      end
+
+      # A style of a variable font has only a name: the flags are those of the whole font.
+      def candidate(face)
+        style = face.style_name.downcase
+        Candidate.new(source: face.source, bold: face.bold? || BOLD_WEIGHTS.include?(style.sub(SLANT, "")),
+                      italic: face.italic? || style.match?(SLANT), style:)
       end
 
       def choose_styles(candidates)
@@ -138,11 +150,12 @@ module Obentou
       end
 
       def macos_fallbacks
-        MACOS_FALLBACKS.filter_map do |name|
+        paths = MACOS_FALLBACKS.filter_map do |name|
           wanted = normalize(name)
-          path = font_files.select { |file| normalize(File.basename(file)).start_with?(wanted) }.min_by(&:length)
-          Source.new(path:, index: 0) if path
+          font_files.select { |file| normalize(File.basename(file)).start_with?(wanted) }.min_by(&:length)
         end
+        rare = font_files.select { |file| File.basename(file).scrub.match?(RARE_SCRIPTS) }
+        (paths | rare).map { |path| Source.new(path:, index: 0) }
       end
 
       # File names can have any bytes, and the encoding of the locale.
