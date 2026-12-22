@@ -174,7 +174,9 @@ module Obentou
     # -- Main loop ---------------------------------------------------------
 
     def step
-      @window.wait_events(timeout).each { |event| handle_event(event) }
+      events = @window.wait_events(timeout)
+      @input.start_batch
+      events.each { |event| handle_event(event) }
       read_output
       run_timers
       update_blink

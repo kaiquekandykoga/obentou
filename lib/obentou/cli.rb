@@ -49,8 +49,10 @@ module Obentou
       end
     end
 
+    # The first word that is not an option starts the command, which has
+    # options of its own.
     def parse_options
-      rest = parser.permute(@arguments)
+      rest = parser.order(@arguments)
       @command = rest if rest.any?
     end
 
@@ -62,11 +64,17 @@ module Obentou
         options.separator ""
         options.on("-c", "--config FILE", "read this configuration file") { |path| @config_path = path }
         options.on("--no-config", "do not read a configuration file") { @config_path = nil }
-        options.on("--font-size SIZE", Integer, "font size in points") { |size| @font_size = size }
+        options.on("--font-size SIZE", Integer, "font size in points") { |size| @font_size = font_size(size) }
         options.on("-e", "run the command that follows") { nil }
         options.on("-v", "--version", "show the version") { finish("obentou #{VERSION}") }
         options.on("-h", "--help", "show this help") { finish(options.to_s) }
       end
+    end
+
+    def font_size(size)
+      return size if Api::FONT_SIZES.cover?(size)
+
+      raise OptionParser::InvalidArgument.new(size.to_s, "(not in #{Api::FONT_SIZES})")
     end
 
     def finish(text)

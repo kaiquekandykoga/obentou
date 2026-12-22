@@ -29,4 +29,12 @@ class KeyPressTest < Test::Unit::TestCase
     assert_equal KeyPress.parse("f12"), KeyPress.from_sdl((1 << 30) | 69, 0)
     assert_nil KeyPress.from_sdl((1 << 30) | 224, 0x40)
   end
+
+  test "translates the keypad" do
+    scancodes = [*84..87, *89..99, 103]
+    keys = scancodes.map { |scancode| KeyPress.from_sdl((1 << 30) | scancode, 0)&.key }
+    assert_equal "/*-+1234567890.=".chars, keys
+    assert_equal KeyPress.parse("return"), KeyPress.from_sdl((1 << 30) | 88, 0)
+    assert_equal KeyPress.parse("ctrl+minus"), KeyPress.from_sdl((1 << 30) | 86, 0x40)
+  end
 end

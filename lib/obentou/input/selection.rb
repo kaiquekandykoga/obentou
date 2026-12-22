@@ -21,8 +21,11 @@ module Obentou
       end
 
       def empty? = !@extended
+      def on?(screen) = @screen.equal?(screen)
 
       def text
+        return "" if empty?
+
         first, last = bounds
         (first[0]..last[0]).map do |row|
           line = @screen.line_at(row) or next ""

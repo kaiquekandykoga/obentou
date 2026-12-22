@@ -64,6 +64,26 @@ class ControllerTest < Test::Unit::TestCase
     assert_equal "\x03\ebx", @app.sent
   end
 
+  test "only ignores text that arrives together with the key" do
+    @input.start_batch
+    type("return")
+    @input.start_batch
+    @input.text("5")
+    type("ctrl+c", "c")
+    assert_equal "\r5\x03", @app.sent
+  end
+
+  test "keypad keys send their text once and can be bound" do
+    @config.bind("ctrl+minus", :decrease_font_size)
+    @input.key(KeyPress.from_sdl((1 << 30) | 93, 0))
+    @input.text("5")
+    @input.key(KeyPress.from_sdl((1 << 30) | 93, 0x100))
+    @input.text("5")
+    @input.key(KeyPress.from_sdl((1 << 30) | 86, 0x40))
+    assert_equal "5\e5", @app.sent
+    assert_equal [:decrease_font_size], @app.bound
+  end
+
   test "a binding hides the key from the program" do
     @config.bind("ctrl+shift+c", :copy)
     type("ctrl+shift+c", "C")
@@ -100,6 +120,21 @@ class ControllerTest < Test::Unit::TestCase
     assert_equal [:copy], @app.api.calls
     @input.mouse_down(:left, 75, 5, 2, 0)
     assert_equal "world", @input.selection.text
+  end
+
+  data("the alternate screen" => "\e[?1049h", "a reset" => "\ec")
+  test "the selection stays behind when the screen changes" do |sequence|
+    @config.copy_on_select(true)
+    @terminal.feed("hello world")
+    @input.mouse_down(:left, 5, 5, 1, 0)
+    @input.mouse_move(45, 5, 0)
+    assert_not_nil @input.selection
+    @terminal.feed(sequence)
+    assert_nil @input.selection
+    @input.mouse_move(65, 5, 0)
+    @input.mouse_up(:left, 65, 5, 0)
+    assert_nil @input.selection
+    assert_empty @app.api.calls
   end
 
   test "gives the mouse to programs that want it unless shift is held" do

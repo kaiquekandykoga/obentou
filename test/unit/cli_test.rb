@@ -31,6 +31,28 @@ class CliTest < Test::Unit::TestCase
     assert_equal ["top"], Obentou::Cli.new(["--no-config", "-e", "top"]).config.command
   end
 
+  data(
+    "after -e" => [["-e", "ls", "-la"], ["ls", "-la"]], "without -e" => [["ruby", "-v"], ["ruby", "-v"]],
+    "after options" => [["--font-size", "18", "-e", "ls", "--help"], ["ls", "--help"]],
+    "a -- of its own" => [["-e", "git", "log", "--", "x"], ["git", "log", "--", "x"]]
+  )
+  test "leaves the options of the command alone" do |(arguments, command)|
+    output = StringIO.new
+    assert_equal command, Obentou::Cli.new(["--no-config", *arguments], output:).config.command
+    assert_empty output.string
+  end
+
+  data("small" => "1", "large" => "201")
+  test "rejects a font size out of range" do |size|
+    assert_equal 2, run_cli("--no-config", "--font-size", size)
+    assert_equal "obentou: invalid argument: --font-size #{size} (not in 4..200)\n", @errors.string
+  end
+
+  test "reports a configuration file that is missing" do
+    assert_equal 1, run_cli("--config", "/nope.rb")
+    assert_match(%r{\Aobentou: /nope\.rb: .*\n\z}, @errors.string)
+  end
+
   test "shows images with an escape sequence" do
     Dir.mktmpdir do |directory|
       path = File.join(directory, "a.png")

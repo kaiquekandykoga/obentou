@@ -39,7 +39,8 @@ module Obentou
       # Reads a file. +path+ can be nil, for the defaults.
       def load(path)
         @current = new
-        Kernel.load(path) if path
+        # Ruby looks for a relative name among its own files first.
+        Kernel.load(File.expand_path(path)) if path
         @current
       rescue StandardError, ScriptError => e
         raise Invalid, "#{location(e, path)}: #{e.message}"
@@ -56,8 +57,11 @@ module Obentou
       private
 
       def location(error, path)
-        line = error.backtrace_locations&.find { |frame| frame.absolute_path == File.realpath(path) }
+        file = File.realpath(File.expand_path(path))
+        line = error.backtrace_locations&.find { |frame| frame.absolute_path == file }
         line ? "#{path}:#{line.lineno}" : path
+      rescue SystemCallError, ArgumentError # There is no such file.
+        path
       end
     end
 

@@ -29,7 +29,10 @@ module Obentou
       SDL_SCANCODES = {
         73 => :insert, 74 => :home, 75 => :page_up, 77 => :end, 78 => :page_down, 79 => :right, 80 => :left,
         81 => :down, 82 => :up, 88 => :return, **(1..12).to_h { |n| [57 + n, :"f#{n}"] },
-        **(13..24).to_h { |n| [91 + n, :"f#{n}"] }
+        **(13..24).to_h { |n| [91 + n, :"f#{n}"] },
+        # The keypad.
+        84 => "/", 85 => "*", 86 => "-", 87 => "+", **(1..9).to_h { |n| [88 + n, n.to_s] }, 98 => "0", 99 => ".",
+        103 => "="
       }.freeze
       SDL_MODIFIERS = { 0x003 => SHIFT, 0x0C0 => CTRL, 0x300 => ALT, 0xC00 => SUPER }.freeze
 

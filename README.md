@@ -47,6 +47,7 @@ exe/obentou
 ```sh
 obentou                      # your login shell
 obentou -e htop              # another program
+obentou -e ls -la            # everything after the program belongs to it
 obentou --config other.rb    # another configuration
 obentou icat picture.png     # show an image, inside the terminal
 ```

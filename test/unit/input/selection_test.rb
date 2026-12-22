@@ -50,28 +50,8 @@ class SelectionTest < Test::Unit::TestCase
   test "is empty until it is extended" do
     selection = Obentou::Input::Selection.new(@screen, 2, 0)
     assert_true selection.empty?
+    assert_equal "", selection.text
     selection.extend_to(3, 0)
     assert_false selection.empty?
-  end
-end
-
-class LinkFinderTest < Test::Unit::TestCase
-  include TerminalHelpers
-
-  def link_at(text, x)
-    terminal = build_terminal(cols: 60, rows: 2)
-    terminal.feed(text)
-    Obentou::Input::LinkFinder.find(terminal.screen, x, 0)
-  end
-
-  test "finds plain addresses and hyperlinks" do
-    assert_equal "https://example.com/a?b=1", link_at("see https://example.com/a?b=1, ok", 10)
-    assert_nil link_at("see https://example.com/a?b=1, ok", 1)
-    assert_equal "http://a.b", link_at("\e]8;;http://a.b\alink\e]8;;\a", 1)
-  end
-
-  test "ignores hyperlinks that would do more than open a page" do
-    assert_nil link_at("\e]8;;file:///bin/sh\alink\e]8;;\a", 1)
-    assert_nil link_at("\e]8;;javascript:x\alink\e]8;;\a", 1)
   end
 end

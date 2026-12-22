@@ -58,6 +58,14 @@ class ApiTest < Test::Unit::TestCase
     assert_equal "other", @app.clipboard
   end
 
+  test "a click that selects nothing leaves the clipboard alone" do
+    @terminal.feed("hello")
+    @app.clipboard = "kept"
+    @app.selection = Obentou::Input::Selection.new(@terminal.screen, 0, 0)
+    @api.copy
+    assert_equal "kept", @app.clipboard
+  end
+
   test "changes the font size within limits" do
     @api.increase_font_size
     assert_equal 15, @app.font_size

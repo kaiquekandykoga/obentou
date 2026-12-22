@@ -19,6 +19,10 @@ class AppTest < Test::Unit::TestCase
     omit(e.message)
   end
 
+  def push_event(type, layout, value)
+    Obentou::Native::Sdl.push_event([type, value].pack("L#{layout}").ljust(Obentou::Window::EVENT_SIZE, "\0"))
+  end
+
   test "shows the output of a program and ends with it" do
     text = title = nil
     run_app("/bin/sh", "-c", "printf '\\033]2;lunch\\007hello bento'; sleep 0.3") do |config|
@@ -41,6 +45,22 @@ class AppTest < Test::Unit::TestCase
       end
     end
     assert_equal "typed\ntyped", text.strip
+  end
+
+  # The keypad and the emoji picker can send text without a key that is known.
+  test "text that arrives without a key reaches the program after a key was used" do
+    text = nil
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        terminal.after(0.2) { push_event(Obentou::Window::KEY_DOWN, "@20l", 13) }
+        terminal.after(0.4) { push_event(Obentou::Window::TEXT_INPUT, "@12a*", "56") }
+        terminal.after(0.8) do
+          text = terminal.text
+          terminal.quit
+        end
+      end
+    end
+    assert_equal "56", text.strip
   end
 
   test "saves a screenshot" do

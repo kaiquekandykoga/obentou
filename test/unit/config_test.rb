@@ -2,6 +2,7 @@
 
 require "test_helper"
 require "tempfile"
+require "tmpdir"
 
 class ConfigTest < Test::Unit::TestCase
   def load_config(source)
@@ -93,6 +94,24 @@ class ConfigTest < Test::Unit::TestCase
 
   test "reports syntax errors" do
     assert_raise(Obentou::Config::Invalid) { load_config("Obentou.configure do |") }
+  end
+
+  test "reports a file that is missing" do
+    error = assert_raise(Obentou::Config::Invalid) { Obentou::Config.load("/nope.rb") }
+    assert_match(%r{\A/nope\.rb: }, error.message)
+  end
+
+  # Ruby has a file with this name too.
+  test "a relative name is a file of the current directory" do
+    Dir.mktmpdir do |directory|
+      Dir.chdir(directory) do
+        File.write("English.rb", "Obentou.configure do |config|\n  config.scrollback 7\nend\n")
+        assert_equal 7, Obentou::Config.load("English.rb").history_limit
+        File.write("English.rb", "\nraise 'oops'\n")
+        error = assert_raise(Obentou::Config::Invalid) { Obentou::Config.load("English.rb") }
+        assert_equal "English.rb:2: oops", error.message
+      end
+    end
   end
 
   test "a missing default file is not an error" do

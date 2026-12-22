@@ -8,7 +8,7 @@ module Obentou
       CLICK_MODES = { 1 => :cell, 2 => :word, 0 => :line }.freeze
       WHEEL_LINES = 3
 
-      attr_accessor :selection
+      attr_writer :selection
       attr_reader :preedit
 
       def initialize(app)
@@ -16,6 +16,13 @@ module Obentou
         @encoder = KeyEncoder.new(alt_sends_escape: app.config.alt_sends_escape)
         @wheel = 0.0
       end
+
+      # A program can switch to another screen, or start again with a new one.
+      def selection = (@selection if @selection&.on?(terminal.screen))
+
+      # Called before the events that arrived together are handled. The text of
+      # a key is always among them: later text belongs to something else.
+      def start_batch = @ignore_text = false
 
       def key(press)
         # SDL also reports the text of a key; ignore it when the key was used.
@@ -61,9 +68,9 @@ module Obentou
 
         @last_cell = cell
         return if report(:move, @button, cell, modifiers)
-        return unless @button == :left && @selection
+        return unless @button == :left && selection
 
-        @selection.extend_to(*cell)
+        selection.extend_to(*cell)
         @app.redraw
       end
 
@@ -71,7 +78,7 @@ module Obentou
         @button = nil
         return if report(:up, button, cell_at(x, y), modifiers)
 
-        @app.api.copy if button == :left && @app.config.copies_on_select && @selection && !@selection.empty?
+        @app.api.copy if button == :left && @app.config.copies_on_select && selection && !selection.empty?
       end
 
       # +steps+ can be a part of a step; positive values go up.
