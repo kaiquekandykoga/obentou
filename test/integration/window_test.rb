@@ -64,7 +64,9 @@ class WindowTest < Test::Unit::TestCase
     assert_equal "[1, 0, 1]", output.strip
   end
 
-  # Sends the event for long unfinished text, with text that belongs to SDL.
+  # Reads the event for long unfinished text, with text that belongs to SDL. It
+  # cannot go through the queue: sdl2-compat makes this event itself, from real
+  # input, and drops one that a program sends, as its number has another meaning in SDL3.
   LONG_PREEDIT = <<~'RUBY'
     require "obentou"
     begin
@@ -81,8 +83,7 @@ class WindowTest < Test::Unit::TestCase
     event = Obentou::Native::Sdl::Records::LongTextEditingEvent.malloc(Fiddle::RUBY_FREE)
     event.type = 0x305
     event.text = copy
-    Obentou::Native::Sdl.push_event(Fiddle::Pointer[event.to_ptr[0, event.class.size].ljust(64, "\0")])
-    preedit = window.wait_events(1000).find { |name, _| name == :preedit }
+    preedit = window.send(:translate, event.to_ptr[0, event.class.size].ljust(64, "\0"))
     window.close
     puts preedit == [:preedit, "x" * 1000]
   RUBY

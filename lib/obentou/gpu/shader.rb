@@ -51,19 +51,22 @@ module Obentou
         }
       GLSL
 
-      # Sizes on the image are in pixels.
+      # Sizes on the image are in pixels. The corners stay inside of +grid+ (left,
+      # top, right, bottom), and show the pixel that belongs there. A scissor would
+      # do the same, but with one, the software renderer of macOS can lose the image.
       IMAGE_VERTEX = <<~GLSL
         #version 330 core
         uniform vec2 viewport;
         uniform vec4 rectangle;
         uniform vec4 source;
+        uniform vec4 grid;
         out vec2 position_on_image;
 
         void main() {
           vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
-          vec2 position = rectangle.xy + corner * rectangle.zw;
+          vec2 position = clamp(rectangle.xy + corner * rectangle.zw, grid.xy, grid.zw);
           gl_Position = vec4(position / viewport * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
-          position_on_image = source.xy + corner * source.zw;
+          position_on_image = source.xy + (position - rectangle.xy) / rectangle.zw * source.zw;
         }
       GLSL
 

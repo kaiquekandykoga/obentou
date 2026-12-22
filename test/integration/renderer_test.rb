@@ -503,6 +503,31 @@ class RendererImageTest < Test::Unit::TestCase
                                     pixel(padding, bottom)]
   end
 
+  test "what is seen of an image does not change when the grid cuts the rest off" do
+    padding = 4
+    size = { width: (@fonts.cell_width * 20) + 50, height: (@fonts.cell_height * 6) + 10, move: :stay }
+    @terminal.place_image(stripes, **size)
+    @terminal.feed("\e[5;1H\n")
+    draw(padding:)
+    visible = pixels_of_grid(padding, padding)
+    # A larger grid shows all of it, two rows further down.
+    @terminal = Obentou::Terminal.new(cols: 26, rows: 8)
+    @terminal.set_cell_size(@fonts.cell_width, @fonts.cell_height)
+    @terminal.feed("\e[?25l\e[2;1H")
+    @terminal.place_image(stripes, **size)
+    draw
+    assert_operator visible.uniq.size, :>, 1000
+    pairs = visible.flatten.zip(pixels_of_grid(0, @fonts.cell_height * 2).flatten)
+    assert_operator pairs.map { |cut, whole| (cut - whole).abs }.max, :<=, 1, "the image has moved or changed its scale"
+  end
+
+  # The channels of the pixels of 20 columns and 5 rows.
+  def pixels_of_grid(left, top)
+    (0...(@fonts.cell_height * 5)).to_a.product((0...(@fonts.cell_width * 20)).to_a).map do |y, x|
+      @image.pixels.byteslice((((top + y) * WIDTH) + left + x) * 4, 3).bytes
+    end
+  end
+
   test "only images are cut off at the grid" do
     @terminal.place_image(solid(0, 0, 255), width: 10, height: 10, z: 1)
     draw(padding: 10)

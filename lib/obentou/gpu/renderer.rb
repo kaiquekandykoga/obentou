@@ -262,17 +262,14 @@ module Obentou
         @pictures.set(:image, 0)
         Gl.active_texture(Gl::TEXTURE0)
         Gl.bind_vertex_array(@empty_array)
-        inside_grid(screen, view) { placements.each { |placement| draw_placement(placement, screen, view) } }
+        @pictures.set(:grid, *grid(screen, view))
+        placements.each { |placement| draw_placement(placement, screen, view) }
       end
 
       # Images can be larger than the grid, or partly scrolled out of it.
-      def inside_grid(screen, view)
-        width = screen.cols * @fonts.cell_width
-        height = screen.rows * @fonts.cell_height
-        Gl.enable(Gl::SCISSOR_TEST)
-        Gl.scissor(view.padding, view.height - view.padding - height, width, height) # From the bottom.
-        yield
-        Gl.disable(Gl::SCISSOR_TEST)
+      def grid(screen, view)
+        edge = view.padding.to_f
+        [edge, edge, edge + (screen.cols * @fonts.cell_width), edge + (screen.rows * @fonts.cell_height)]
       end
 
       def draw_placement(placement, screen, view)
