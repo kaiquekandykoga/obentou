@@ -114,7 +114,8 @@ jobs:
           envs: OBENTOU_REQUIRE_DISPLAY
           usesh: true
           copyback: false
+          # There is no package of SDL2_image, which is optional.
           prepare: |
-            pkg install -y ruby rubygem-rake rubygem-test-unit sdl2 sdl2_image freetype2 harfbuzz fontconfig \
+            pkg install -y ruby rubygem-rake rubygem-test-unit sdl2 freetype2 harfbuzz fontconfig \
               dejavu noto-emoji xorg-vfbserver xauth mesa-dri
           run: sh .github/test-bsd.sh

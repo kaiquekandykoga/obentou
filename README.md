@@ -29,10 +29,10 @@ Ruby 3.3 or newer, and the system libraries:
 | FreeBSD          | `sudo pkg install sdl2 freetype2 harfbuzz sdl2_image`                             |
 | OpenBSD          | `doas pkg_add sdl2 harfbuzz sdl2-image`                                           |
 | NetBSD           | `sudo pkgin install SDL2 freetype2 harfbuzz SDL2_image`                           |
-| DragonFly BSD    | `sudo pkg install sdl2 freetype2 harfbuzz sdl2_image`                             |
+| DragonFly BSD    | `sudo pkg install sdl2 freetype2 harfbuzz`                                        |
 
-HarfBuzz (ligatures, joined emoji) and SDL2_image (JPEG, WebP and others) are optional. On Linux and BSD, fontconfig
-finds the fonts.
+HarfBuzz (ligatures, joined emoji) and SDL2_image (JPEG, WebP and others) are optional; DragonFly BSD has no
+package of SDL2_image. On Linux and BSD, fontconfig finds the fonts.
 
 ```sh
 git clone https://github.com/kaiquekandykoga/obentou.git
