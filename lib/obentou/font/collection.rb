@@ -6,23 +6,28 @@ module Obentou
     # are ready to draw, and remembers them.
     class Collection
       ATLAS_SIZE = 2048
-      EMOJI = /\A(?:\p{Emoji_Presentation}|.\uFE0F)/
+      # The selectors U+FE0E and U+FE0F ask for the text and the color form.
+      EMOJI = /\A(?:\p{Emoji_Presentation}(?!\uFE0E)|.\uFE0F)/
+      TEXT_FORM = /\A.\uFE0E/
       INVISIBLE = /[\p{Cf}\uFE00-\uFE0F]/
       # A fallback glyph may be this much wider than its cells before it shrinks.
       TOLERANCE = 1.05
+      # Stands for a decoration that does not fit on the atlas.
+      NOTHING = Glyph.new(x: 0, y: 0, width: 0, height: 0, u: 0, v: 0, color: false)
 
       attr_reader :cell_width, :cell_height, :underline_y, :line_thickness, :mask_atlas, :color_atlas, :generation
 
       # +size+ is in pixels. +generation+ changes when old glyphs become invalid.
-      def initialize(size:, family: nil, line_height: 1.0, ligatures: true, locator: Locator.new)
+      def initialize(size:, family: nil, line_height: 1.0, ligatures: true, locator: Locator.new,
+                     atlas_size: ATLAS_SIZE)
         @size = size
         @line_height = line_height
         @ligatures = ligatures && Native::HarfBuzz.load
         @locator = locator
         @sources = locator.family(family || locator.default_family)
         @faces = {}
-        @mask_atlas = Atlas.new(size: ATLAS_SIZE, channels: 1)
-        @color_atlas = Atlas.new(size: ATLAS_SIZE, channels: 4)
+        @mask_atlas = Atlas.new(size: atlas_size, channels: 1)
+        @color_atlas = Atlas.new(size: atlas_size, channels: 4)
         @generation = 0
         clear_glyphs
         measure
@@ -35,20 +40,31 @@ module Obentou
         @faces.clear
       end
 
+      # True when a glyph was left out because the atlas has no room for it.
+      def full? = @full
+
+      # Forgets all glyphs, to make room for the ones that are still in use.
+      def start_over
+        @mask_atlas.clear
+        @color_atlas.clear
+        clear_glyphs
+        @generation += 1
+      end
+
       # +char+ is a codepoint or a string with several of them.
       def glyphs(char, variant)
-        @glyphs[variant][char] ||= load_glyphs(char, variant).freeze
+        @glyphs[variant][char] ||= all_or([]) { load_glyphs(char, variant) }.freeze
       end
 
       # Returns nil when the font shows the characters of +text+ separately.
       def ligature(text, variant)
         known = @ligature_glyphs[variant]
-        known.fetch(text) { known[text] = load_ligature(text, variant)&.freeze }
+        known.fetch(text) { known[text] = all_or(nil) { load_ligature(text, variant) }.freeze }
       end
 
       # A part of an underline (see Decorations).
       def sprite(name)
-        @sprites[name] ||= begin
+        @sprites[name] ||= all_or(NOTHING) do
           bitmap = Decorations.new(@cell_width, @line_thickness).draw(name)
           place(bitmap, 0, [@underline_y, @cell_height - bitmap.height].min)
         end
@@ -73,6 +89,7 @@ module Obentou
         @glyphs = Array.new(4) { {} }
         @ligature_glyphs = Array.new(4) { {} }
         @sprites = {}
+        @full = false
       end
 
       # -- Faces -----------------------------------------------------------
@@ -100,19 +117,41 @@ module Obentou
       def face_for(text, variant)
         codepoint = text.ord
         if text.match?(EMOJI)
-          face = open_face(@emoji ||= @locator.emoji)
+          face = open_face(emoji_source)
           return [face, {}] if face&.covers?(codepoint)
         end
 
         face, imitation = variant_face(variant)
         return [face, imitation] if face.covers?(codepoint)
 
-        fallback = @locator.fallbacks.lazy.filter_map { |source| open_face(source) }
-                           .find { |candidate| candidate.covers?(codepoint) }
+        fallback = fallbacks_for(text).lazy.filter_map { |source| open_face(source) }
+                                      .find { |candidate| candidate.covers?(codepoint) }
         fallback ? [fallback, {}] : [face, imitation]
       end
 
+      # fontconfig can list the emoji font anywhere: the text form tries it last.
+      def fallbacks_for(text)
+        return @locator.fallbacks unless text.match?(TEXT_FORM)
+
+        [*(@locator.fallbacks - [emoji_source]), emoji_source].compact
+      end
+
+      # Remembers a missing font too, since looking for it is slow.
+      def emoji_source
+        return @emoji_source if defined?(@emoji_source)
+
+        @emoji_source = @locator.emoji
+      end
+
       # -- Glyphs ----------------------------------------------------------
+
+      # Part of a character would be wrong: without room for all of its glyphs,
+      # returns the replacement.
+      def all_or(replacement)
+        catch(:full) { return yield }
+        @full = true
+        replacement
+      end
 
       def load_glyphs(char, variant)
         return [place(@boxes.draw(char), 0, 0)] if char.is_a?(Integer) && BoxDrawing.covers?(char)
@@ -174,17 +213,8 @@ module Obentou
 
       def place(bitmap, x, y)
         atlas = bitmap.color ? @color_atlas : @mask_atlas
-        u, v = atlas.add(bitmap.width, bitmap.height, bitmap.pixels) || start_over(atlas, bitmap)
+        u, v = atlas.add(bitmap.width, bitmap.height, bitmap.pixels) || throw(:full)
         Glyph.new(x:, y:, width: bitmap.width, height: bitmap.height, u:, v:, color: bitmap.color)
-      end
-
-      # The atlas is full: forget all glyphs and let the renderer ask again.
-      def start_over(atlas, bitmap)
-        @mask_atlas.clear
-        @color_atlas.clear
-        clear_glyphs
-        @generation += 1
-        atlas.add(bitmap.width, bitmap.height, bitmap.pixels) or raise Error, "the font size is too large"
       end
     end
   end

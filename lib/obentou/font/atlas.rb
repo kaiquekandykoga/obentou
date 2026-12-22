@@ -23,9 +23,10 @@ module Obentou
 
       # Returns the position of the new bitmap, or nil when there is no room.
       def add(width, height, pixels)
-        start_shelf if @x + width > @size
-        return if width > @size || @y + height > @size
+        same_shelf = @x + width <= @size
+        return if width > @size || (same_shelf ? @y : @y + @shelf_height) + height > @size
 
+        start_shelf unless same_shelf
         position = [@x, @y]
         @uploads << [@x, @y, width, height, pixels]
         @x += width + PADDING

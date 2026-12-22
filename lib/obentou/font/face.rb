@@ -67,7 +67,8 @@ module Obentou
       def advance(codepoint)
         return unless Native::FreeType.load_glyph(@pointer, glyph_index(codepoint), LOAD_FLAGS).zero?
 
-        slot.linear_advance / 65_536.0
+        # FreeType fills in the exact advance of outlines only.
+        scalable? ? slot.linear_advance / 65_536.0 : slot.advance / 64.0
       end
 
       def glyph_index(codepoint) = @indexes[codepoint] ||= Native::FreeType.char_index(@pointer, codepoint)
@@ -98,27 +99,38 @@ module Obentou
 
       def slot = Records::SlotRecord.new(@record.glyph)
 
+      # Returns nil when the pixels have a format that no font here uses.
       def read_bitmap(slot)
         bitmap = slot.bitmap
-        color = bitmap.pixel_mode == Native::FreeType::PIXEL_BGRA
-        return unless color || bitmap.pixel_mode == Native::FreeType::PIXEL_GRAY
-
         width = bitmap.columns
-        height = bitmap.rows
-        pixels = if width.zero? || height.zero?
-                   ""
-                 else
-                   read_rows(bitmap, width * (color ? 4 : 1), height)
+        color = bitmap.pixel_mode == Native::FreeType::PIXEL_BGRA
+        pixels = case bitmap.pixel_mode
+                 when Native::FreeType::PIXEL_MONO then expand_bits(read_rows(bitmap, (width + 7) / 8), width)
+                 when Native::FreeType::PIXEL_GRAY then read_rows(bitmap, width)
+                 when Native::FreeType::PIXEL_BGRA then swap_red_and_blue(read_rows(bitmap, width * 4))
                  end
-        pixels = swap_red_and_blue(pixels) if color
-        Bitmap.new(width:, height:, left: slot.left, top: slot.top, pixels:, color:)
+        return unless pixels
+
+        Bitmap.new(width:, height: bitmap.rows, left: slot.left, top: slot.top, pixels:, color:)
       end
 
-      def read_rows(bitmap, stride, height)
-        bytes = bitmap.buffer[0, bitmap.pitch * height]
+      # Rows can end with unused bytes: leaves them out.
+      def read_rows(bitmap, stride)
+        return "" if stride.zero? || bitmap.rows.zero?
+
+        bytes = bitmap.buffer[0, bitmap.pitch * bitmap.rows]
         return bytes if bitmap.pitch == stride
 
-        Array.new(height) { |y| bytes.byteslice(y * bitmap.pitch, stride) }.join
+        Array.new(bitmap.rows) { |y| bytes.byteslice(y * bitmap.pitch, stride) }.join
+      end
+
+      # Turns bits, the highest one first, into coverage. Rows start at a byte.
+      def expand_bits(bytes, width)
+        return bytes if bytes.empty?
+
+        stride = (width + 7) / 8
+        row = "a#{width}x#{(stride * 8) - width}"
+        bytes.unpack1("B*").unpack(row * (bytes.bytesize / stride)).join.b.tr("01", "\0\xFF".b)
       end
 
       def swap_red_and_blue(pixels)

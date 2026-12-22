@@ -16,9 +16,6 @@ module Obentou
         [3, 1, Gl::UNSIGNED_INT, 0, 20]
       ].freeze
       ROW_ATTRIBUTE = 4
-      # A full atlas is cleared while rows are built; one more try is enough
-      # unless a single screen does not fit.
-      ATTEMPTS = 3
 
       attr_reader :fonts
 
@@ -54,7 +51,7 @@ module Obentou
 
       def draw(terminal, view)
         prepare(terminal)
-        rows = build_rows(terminal)
+        rows, cursor = build_frame(terminal, view)
         @blinking = rows.any?(&:blinking)
         upload_atlases
         placements = terminal.screen.visible_placements
@@ -67,7 +64,7 @@ module Obentou
         draw_selection(view)
         draw_rows(rows, :glyphs, view)
         draw_placements(above, terminal.screen, view)
-        draw_cursor(terminal, view)
+        draw_overlay(cursor, terminal.screen.y + terminal.screen.scroll_offset, view)
       end
 
       # Draws to an image instead of the window.
@@ -143,19 +140,31 @@ module Obentou
         @builder = RowBuilder.new(@fonts, @palette)
       end
 
-      def build_rows(terminal)
-        lines = terminal.screen.visible_lines
-        ATTEMPTS.times do
-          version = [@fonts.object_id, @fonts.generation, @palette.object_id, @palette.version]
-          rows = lines.map do |line|
-            cached = line.cache
-            next cached if cached && cached.version == version
+      # Returns the rows and the rectangles of the cursor. When the atlas is
+      # full, it starts over with only the glyphs of this frame. If even those
+      # do not fit, some are left out, until the frame changes.
+      def build_frame(terminal, view)
+        frame = [build_rows(terminal), build_cursor(terminal, view)]
+        return frame if !@fonts.full? || @crowded == contents(frame, view)
 
-            line.cache = @builder.build(line, version:)
-          end
-          return rows if version[1] == @fonts.generation
+        @fonts.start_over
+        frame = [build_rows(terminal), build_cursor(terminal, view)]
+        @crowded = @fonts.full? ? contents(frame, view) : nil
+        frame
+      end
+
+      # Identifies what needs glyphs. The cursor is not part of it, so that its
+      # blinking does not build a crowded screen again.
+      def contents((rows, _), view) = [rows.map(&:object_id), view.preedit]
+
+      def build_rows(terminal)
+        version = [@fonts.object_id, @fonts.generation, @palette.object_id, @palette.version]
+        terminal.screen.visible_lines.map do |line|
+          cached = line.cache
+          next cached if cached && cached.version == version
+
+          line.cache = @builder.build(line, version:)
         end
-        raise Error, "the font is too large for the glyph atlas"
       end
 
       def upload_atlases
@@ -253,19 +262,16 @@ module Obentou
         end
       end
 
-      def draw_cursor(terminal, view)
+      # Returns the rectangles of the cursor or of unfinished text.
+      def build_cursor(terminal, view)
         screen = terminal.screen
-        row = screen.y + screen.scroll_offset
-        return if row >= screen.rows
-        return draw_preedit(screen, row, view) if view.preedit
-
-        return unless view.cursor && terminal.cursor_visible?
+        return "" if screen.y + screen.scroll_offset >= screen.rows
+        return preedit_quads(screen, view.preedit) if view.preedit
+        return "" unless view.cursor && terminal.cursor_visible?
 
         line = screen.lines[screen.y]
         width = @fonts.cell_width * (line.chars[screen.x + 1] == Line::SPACER ? 2 : 1)
-        quads = cursor_quads(terminal.cursor_shape, line, screen.x, width, view.focused)
-        upload_atlases
-        draw_overlay(quads, row, view)
+        cursor_quads(terminal.cursor_shape, line, screen.x, width, view.focused)
       end
 
       def cursor_quads(shape, line, column, width, focused)
@@ -280,9 +286,10 @@ module Obentou
         else
           block = @builder.rectangle(x, 0, width, height, @palette.cursor)
           char = line.chars[column]
-          return block if [Line::BLANK, Line::SPACER].include?(char)
+          style = line.styles[column]
+          return block if style.hidden? || [Line::BLANK, Line::SPACER].include?(char)
 
-          block + @builder.character(char, line.styles[column], @palette.background, x)
+          block + @builder.character(char, style, @palette.background, x)
         end
       end
 
@@ -292,9 +299,9 @@ module Obentou
           .map { |rectangle| @builder.rectangle(*rectangle, @palette.cursor) }.join
       end
 
-      def draw_preedit(screen, row, view)
+      def preedit_quads(screen, preedit)
         x = screen.x * @fonts.cell_width
-        quads = view.preedit.each_grapheme_cluster.flat_map do |cluster|
+        preedit.each_grapheme_cluster.flat_map do |cluster|
           width = Width.of(cluster) * @fonts.cell_width
           char = cluster.length == 1 ? cluster.ord : cluster
           left = x
@@ -302,9 +309,7 @@ module Obentou
           [@builder.rectangle(left, 0, width, @fonts.cell_height, @palette.background),
            @builder.rectangle(left, @fonts.underline_y, width, @fonts.line_thickness, @palette.cursor),
            @builder.character(char, Style::DEFAULT, @palette.foreground, left)]
-        end
-        upload_atlases
-        draw_overlay(quads.join, row, view)
+        end.join
       end
     end
   end

@@ -23,4 +23,11 @@ class AtlasTest < Test::Unit::TestCase
     @atlas.clear
     assert_not_nil @atlas.add(6, 6, "x" * 36)
   end
+
+  test "keeps the room that is left when a bitmap does not fit" do
+    @atlas.add(6, 14, "x" * 84)
+    assert_nil @atlas.add(12, 6, "x" * 72)
+    assert_nil @atlas.add(17, 1, "x" * 17)
+    assert_equal [7, 0], @atlas.add(6, 6, "x" * 36)
+  end
 end

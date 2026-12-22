@@ -112,6 +112,18 @@ class RendererTest < Test::Unit::TestCase
     assert_equal @terminal.palette.background, cell(1, 0)
   end
 
+  test "hides secret text under the cursor too" do
+    @terminal.feed("\e[?25h")
+    draw(cursor: true)
+    empty = @image.pixels
+    @terminal.feed("\e[8mW\e[H")
+    draw(cursor: true)
+    assert_true empty == @image.pixels, "the hidden character is visible"
+    @terminal.feed("\e[0mW\e[H")
+    draw(cursor: true)
+    assert_false empty == @image.pixels
+  end
+
   test "highlights the selection" do
     @terminal.palette.selection = 0x334455
     draw(selection: [[1, 2, 3]])
@@ -137,6 +149,111 @@ class RendererTest < Test::Unit::TestCase
     assert_equal 100, self.class.renderer.next_frame_in
     draw(time: 1100)
     assert_equal 0x00ff00, cell(0, 0)
+  end
+
+  # Every character once, enough to fill the screen.
+  LETTERS = [*"A".."Z", *"a".."z", *"À".."Ö", *"Ø".."ö", *"ø".."ÿ"].first(100).join.freeze
+
+  # Uses an atlas with room for only a few glyphs.
+  def with_small_atlas(size: 20, atlas_size: 64)
+    fonts = @fonts
+    @fonts = Obentou::Font::Collection.new(size:, atlas_size:)
+    yield
+  ensure
+    @fonts.close
+    @fonts = fonts
+    @fonts.start_over # The small atlas has replaced its glyphs on the texture.
+  end
+
+  def cells_of_screen = (0...20).to_a.product((0...5).to_a).map { |col, row| cell_colors(col, row) }
+
+  test "leaves out the glyphs that do not fit on the atlas" do
+    @terminal.feed(LETTERS)
+    draw
+    expected = cells_of_screen
+    with_small_atlas { draw }
+    empty = [@terminal.palette.background]
+    missing, drawn = expected.zip(cells_of_screen).partition { |_, actual| actual.uniq == empty }
+    assert_not_empty missing
+    assert_operator drawn.size, :>, 5
+    assert_true drawn.all? { |wanted, actual| wanted == actual }, "a glyph is garbled"
+  end
+
+  test "is complete again after a screen that did not fit on the atlas" do
+    simple = "\e[H\e[2JABC\r\nxyz\r\nþÿ"
+    @terminal.feed(simple)
+    draw
+    expected = @image.pixels
+    with_small_atlas do
+      @terminal.feed("\e[H#{LETTERS}")
+      draw
+      @terminal.feed(simple)
+      draw
+      assert_true expected == @image.pixels, "the simple screen is incomplete"
+    end
+  end
+
+  test "is complete again when only some rows of a crowded screen change" do
+    crowded = "\e[H#{LETTERS[0, 88]}"
+    @terminal.feed("#{crowded}\e[H\e[4M")
+    draw
+    expected = @image.pixels
+    with_small_atlas do
+      @terminal.feed(crowded)
+      draw
+      @terminal.feed("\e[H\e[4M")
+      draw
+      assert_true expected == @image.pixels, "a row kept its missing glyphs"
+    end
+  end
+
+  test "starts over once when a screen does not fit on the atlas, and then waits for a change" do
+    with_small_atlas do
+      @terminal.feed("\e[?25h#{LETTERS}")
+      generation = @fonts.generation
+      draw
+      assert_equal generation + 1, @fonts.generation
+      rows = @terminal.screen.lines.map(&:cache)
+      draw(cursor: true)
+      draw(cursor: true, blink: false)
+      assert_equal generation + 1, @fonts.generation
+      assert_true(rows.zip(@terminal.screen.lines).all? { |row, line| row.equal?(line.cache) })
+    end
+  end
+
+  test "makes room on the atlas for text that is not finished" do
+    preedit = "stuvwxyz"
+    @terminal.feed("ab")
+    draw(preedit:)
+    expected = @image.pixels
+    with_small_atlas do
+      older = "ABCDEFGHIJKLMNOP"
+      (0..older.length).each do |count|
+        @fonts.start_over
+        older[0, count].each_char { |char| @fonts.glyphs(char.ord, 0) }
+        draw(preedit:)
+        assert_true expected == @image.pixels, "garbled after #{count} older glyphs"
+      end
+    end
+  end
+
+  test "makes room on the atlas for the character under the cursor" do
+    @terminal.feed("\e[?25h\e[4:3m==\e[0m\e[H")
+    draw(cursor: true)
+    expected = @image.pixels
+    with_small_atlas do
+      LETTERS.each_char { |char| @fonts.glyphs(char.ord, 0) }
+      draw(cursor: true)
+      assert_true expected == @image.pixels
+    end
+  end
+
+  test "draws text that is too large for the atlas" do
+    @terminal.feed("\e[?25h\e[4:3mW\e[H")
+    with_small_atlas(size: 100, atlas_size: 32) do
+      assert_nothing_raised { draw(cursor: true) }
+      assert_nothing_raised { draw(preedit: "W") }
+    end
   end
 
   test "reports no OpenGL errors" do

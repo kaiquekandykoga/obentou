@@ -18,6 +18,7 @@ module Obentou
       LOAD_COLOR = 1 << 20
       LOAD_TARGET_LIGHT = 1 << 16
       RENDER_NORMAL = 0
+      PIXEL_MONO = 1
       PIXEL_GRAY = 2
       PIXEL_BGRA = 7
 
