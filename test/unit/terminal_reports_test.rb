@@ -14,6 +14,14 @@ class TerminalReportsTest < Test::Unit::TestCase
     assert_equal "\e[?62;4;22c", @replies
   end
 
+  data("primary" => "c", "secondary" => ">c")
+  test "answers only the question for all attributes, the" do |request|
+    @terminal.feed("\e[#{request.sub("c", "1c")}")
+    assert_empty @replies
+    @terminal.feed("\e[#{request.sub("c", "0c")}")
+    assert_match(/c\z/, @replies)
+  end
+
   REGISTERS = Obentou::Graphics::Sixel::COLOR_REGISTERS
 
   data(

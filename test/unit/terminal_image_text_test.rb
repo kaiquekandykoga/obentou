@@ -72,6 +72,100 @@ class TerminalImageTextTest < Test::Unit::TestCase
     end
   end
 
+  data(
+    "the end of a row" => ["\e[2;3H\e[K", ["##", "####"]],
+    "the start of a row" => ["\e[2;3H\e[1K", ["   #", "####"]],
+    "a row" => ["\e[3;9H\e[2K", ["####", ""]],
+    "characters" => ["\e[2;2H\e[2X", ["#  #", "####"]],
+    "characters beside it" => ["\e[2;5H\e[2X", WHOLE],
+    "the display below its first row" => ["\e[3;1H\e[J", ["####", ""]],
+    "the display from the middle of its first row" => ["\e[2;3H\e[J", ["##", ""]],
+    "the display above its second row" => ["\e[2;10H\e[1J", ["", "####"]],
+    "the display up to the middle of its second row" => ["\e[3;2H\e[1J", ["", "  ##"]],
+    "the display" => ["\e[2J", ["", ""]],
+    "the display from the top" => ["\e[H\e[J", ["", ""]],
+    "the display with the alignment test" => ["\e#8", ["", ""]]
+  )
+  test "takes the cells that are erased with" do |(erase, expected)|
+    [SIXEL, ITERM].each do |image|
+      @terminal = build_image_terminal
+      feed("\e[2;1H#{image}#{erase}")
+      assert_equal ["", *expected, ""], covered
+    end
+  end
+
+  test "erasing the display keeps the part of an image that is in the history" do
+    @terminal = build_image_terminal(history_limit: 10)
+    feed("#{SIXEL}\e[4;1H\n\e[2J")
+    assert_equal([[0, 1]], placements.map { |placement| [placement.row, placement.rows] })
+  end
+
+  KITTY_STAYS = KITTY.sub("q=2", "q=2,C=1").freeze
+
+  data("from the start of its first row" => "\e[2;1H\e[J", "from its first row" => "\e[2;2H\e[J",
+       "from its second row" => "\e[3;1H\e[J", "up to its first row" => "\e[2;10H\e[1J",
+       "up to its second row" => "\e[3;1H\e[1J", "with the alignment test" => "\e#8")
+  test "a kitty image stays when the display is erased" do |erase|
+    feed("\e[2;1H#{KITTY_STAYS}#{erase}")
+    assert_equal ["", *WHOLE, ""], covered
+  end
+
+  data("all of it" => "\e[2J", "from the top" => "\e[H\e[J")
+  test "a kitty image goes when the display is erased" do |erase|
+    feed("\e[2;1H#{KITTY_STAYS}#{erase}")
+    assert_empty placements
+  end
+
+  IMAGES = { "sixel" => SIXEL, "iTerm2" => ITERM, "kitty" => KITTY_STAYS }.freeze
+
+  data(IMAGES)
+  test "a scroll region cuts the rows of an image that leave it" do |image|
+    @terminal = build_image_terminal(rows: 6)
+    feed("\e[2;5r\e[2;1H#{image}\e[S")
+    assert_equal ["", "####", "", "", "", ""], covered
+    assert_equal([6, 6], placements[0].source.values_at(1, 3).map(&:round)) unless image == KITTY_STAYS
+    feed("\e[3T")
+    assert_equal ["", "", "", "", "####", ""], covered
+    feed("\e[T")
+    assert_empty placements
+  end
+
+  data(IMAGES)
+  test "an image is cut at the lower margin" do |image|
+    @terminal = build_image_terminal(rows: 6)
+    feed("\e[2;5r\e[2;1H#{image}\e[3T")
+    assert_equal ["", "", "", "", "####", ""], covered
+  end
+
+  data(IMAGES)
+  test "inserted and deleted lines cut an image" do |image|
+    @terminal = build_image_terminal(rows: 6)
+    feed("\e[2;1H#{image}\e[2;1H\e[M")
+    assert_equal ["", "####", "", "", "", ""], covered
+    feed("\e[2;1H\e[4L")
+    assert_equal ["", "", "", "", "", "####"], covered
+  end
+
+  data("sixel" => [SIXEL, ["", "####", "", "####", ""]], "kitty" => [KITTY_STAYS, ["", *WHOLE, "", ""]])
+  test "an image that reaches into a scroll region moves with its text" do |(image, expected)|
+    @terminal = build_image_terminal(rows: 5)
+    feed("\e[2;1H#{image}\e[3;5r\e[T")
+    assert_equal expected, covered
+  end
+
+  test "the part of an image that is below a scroll region stays" do
+    @terminal = build_image_terminal(rows: 6)
+    feed("\e[3;1H#{SIXEL}\e[2;3r\e[T")
+    assert_equal ["", "", "", "####", "", ""], covered
+  end
+
+  data(IMAGES)
+  test "an image at the lower margin scrolls the region" do |image|
+    @terminal = build_image_terminal(rows: 5)
+    feed("\e[2;4r\e[4;1H#{image.sub(",C=1", "")}")
+    assert_equal ["", "", *WHOLE, ""], covered
+  end
+
   test "text that is inserted takes only its own cells" do
     feed("abc\e[H#{SIXEL}\e[4h\e[1;2Hx")
     assert_equal ["# ##", "####"], covered.first(2)

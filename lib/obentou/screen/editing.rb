@@ -19,14 +19,17 @@ module Obentou
 
       def erase_chars(count, style)
         @at_end = false
-        @lines[@y].erase(@x, count.clamp(0, @cols - @x), style)
-        @lines[@y].unwrap if @x + count >= @cols
+        count = count.clamp(0, @cols - @x)
+        cut_images(@x, count) unless @placements.empty?
+        @lines[@y].erase(@x, count, style)
+        @lines[@y].unwrap if @x + count == @cols
       end
 
       # +mode+: 0 erases after the cursor, 1 before it, 2 everything.
       def erase_line(mode, style)
         from = mode.zero? ? @x : 0
         to = mode == 1 ? @x : @cols - 1
+        cut_images(from, to - from + 1) unless @placements.empty?
         @lines[@y].erase(from, to - from + 1, style)
         if to == @cols - 1
           @lines[@y].unwrap
@@ -43,7 +46,7 @@ module Obentou
                when 1 then 0...(@x == @cols - 1 ? @y + 1 : @y)
                else 0...@rows
                end
-        erase_line(mode, style) unless mode == 2
+        mode == 2 ? @at_end = false : erase_line(mode, style)
         rows.each do |row|
           @lines[row].erase(0, @cols, style)
           @lines[row].unwrap
@@ -51,8 +54,7 @@ module Obentou
         return if rows.none?
 
         unwrap_above(rows.begin)
-        covered = ((@base + rows.min)..(@base + rows.max))
-        @placements.reject! { |placement| placement.covers?(covered) }
+        erase_images(rows, kitty: mode.positive? || rows.size == @rows)
       end
 
       # The alignment test (DECALN) shows the letter E everywhere.
@@ -62,6 +64,7 @@ module Obentou
           line.unwrap
         end
         unwrap_above(0)
+        erase_images(0...@rows, kitty: false)
         set_region(0, @rows - 1)
         move_to(0, 0)
       end

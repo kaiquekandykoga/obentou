@@ -78,7 +78,8 @@ module Obentou
       end
 
       def direct(values)
-        Color.direct(*values.map(&:to_i)) if values.length == 3
+        values = values.map(&:to_i)
+        Color.direct(*values) if values.length == 3 && values.all? { |value| value.between?(0, 255) }
       end
     end
   end

@@ -38,6 +38,12 @@ class WidthTest < Test::Unit::TestCase
     assert_equal expected, Obentou::Width.of(cluster)
   end
 
+  data("line separator" => "\u2028", "paragraph separator" => "\u2029")
+  test "takes no cell for a" do |separator|
+    assert_equal 0, Obentou::Width.of(separator)
+    assert_false Obentou::Width.simple?("a#{separator}")
+  end
+
   data(
     "letter" => ["a\uFE0F", 1],
     "letter with a mark" => ["e\u0301\uFE0F", 1],

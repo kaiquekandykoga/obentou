@@ -45,8 +45,10 @@ module Obentou
       @gap = false
     end
 
-    # A program can still write into the gap, and then it is text.
-    def gap? = @gap && @chars.last == BLANK && @styles.last.equal?(Style::DEFAULT)
+    def gap? = @gap
+
+    # What a program writes into the gap is text.
+    def fill_gap = @gap = false
 
     def size = @chars.size
 
@@ -65,9 +67,10 @@ module Obentou
     end
 
     # Puts back what a cell showed before.
-    def restore(x, char, style)
+    def restore(x, char, style, gap: @gap)
       @chars[x] = char
       @styles[x] = style
+      @gap = gap
       @cache = nil
     end
 
@@ -107,6 +110,7 @@ module Obentou
     def resize(cols)
       split_wide(cols) if cols < size
       missing = cols - size
+      @gap = false unless missing.zero?
       if missing.positive?
         @chars.concat([BLANK] * missing)
         @styles.concat([Style::DEFAULT] * missing)
@@ -143,6 +147,7 @@ module Obentou
       blank_styles = [style] * count
       @chars[x..] = blank_first ? blanks + chars : chars + blanks
       @styles[x..] = blank_first ? blank_styles + styles : styles + blank_styles
+      @gap = false
       @cache = nil
     end
 

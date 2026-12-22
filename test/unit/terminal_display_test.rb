@@ -99,6 +99,22 @@ class TerminalDisplayTest < Test::Unit::TestCase
     assert_equal 1, style_at(@terminal, 0, 0).fg
   end
 
+  test "does not insert or cut the text because the program does" do
+    feed("0123456789\r\e[4h\e[?7l")
+    @terminal.display("abcdefghijklmnopqrstuvwxyz")
+    assert_equal %w[abcdefghijklmnopqrst uvwxyz], screen_text(@terminal).first(2)
+    feed("\r_#{"-" * 30}|")
+    assert_equal "_#{"-" * 18}|", screen_text(@terminal)[1]
+    assert_true @terminal.mode?(:insert)
+    assert_false @terminal.mode?(:autowrap)
+  end
+
+  test "text can change the modes of the program" do
+    @terminal.display("\e[4h\e[?7l")
+    assert_true @terminal.mode?(:insert)
+    assert_false @terminal.mode?(:autowrap)
+  end
+
   test "a full reset in the text also resets the program" do
     feed("x\e[31m\e(0")
     @terminal.display("\ec")

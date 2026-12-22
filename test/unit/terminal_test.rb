@@ -75,6 +75,46 @@ class TerminalTest < Test::Unit::TestCase
     assert_equal "xxxx", screen_text(@terminal)[0]
   end
 
+  # A hundred characters fill two and a half screens.
+  data(
+    "narrow" => ["x\e[99b", 9], "from the second column" => [" x\e[99b", 1], "wide" => ["弁\e[99b", 9],
+    "in an odd width" => ["弁\e[98b", 6, 9], "a huge count" => ["x\e[65532b", 6, 7]
+  )
+  test "a count that fills the screen ends where the last character does" do |(input, x, cols)|
+    terminal = build_terminal(cols: cols || 10)
+    terminal.feed(input)
+    assert_equal [x, 3], cursor(terminal)
+  end
+
+  data(
+    "control" => "\b", "null" => "\0", "sequence" => "\eE", "cursor movement" => "\e[H", "style" => "\e[1m",
+    "repetition" => "\e[b", "unknown sequence" => "\e[99z", "title" => "\e]2;a\a", "image" => "\ePq\e\\",
+    "graphics command" => "\e_Gq=2;\e\\"
+  )
+  test "a character is not repeated after a" do |between|
+    feed("abc#{between}")
+    before = [screen_text(@terminal), cursor(@terminal)]
+    feed("\e[2b")
+    assert_equal before, [screen_text(@terminal), cursor(@terminal)]
+  end
+
+  data("NRC set" => "\e(%5", "Hebrew set" => "\e(\"4", "Greek set" => "\e(\"?")
+  test "a character set with a longer name replaces the first set" do |designate|
+    feed("\e(0q\e)0#{designate}q\x0Eq")
+    assert_equal "─q─", screen_text(@terminal)[0]
+  end
+
+  data("LS2" => ["\e*0\en", "──"], "LS3" => ["\e+0\eo", "──"], "SS2" => ["\e*0\eN", "─q"], "SS3" => ["\e+0\eO", "─q"],
+       "SS2 as a C1 control" => ["\e*0\u008E", "─q"], "SS3 as a C1 control" => ["\e+0\u008F", "─q"],
+       "SS2 and a style" => ["\e*0\eN\e[1m", "─q"], "SS2 of the plain set" => ["\e(0\eN", "q─"])
+  test "the third and the fourth character set are used after" do |(shift, expected)|
+    [["#{shift}qq"], "#{shift}qq".chars].each do |chunks|
+      terminal = build_terminal
+      chunks.each { |chunk| terminal.feed(chunk) }
+      assert_equal expected, screen_text(terminal)[0]
+    end
+  end
+
   test "honours the scroll region and origin mode" do
     feed("1\r\n2\r\n3\r\n4\e[2;3r\e[3;1H\n")
     assert_equal ["1", "3", "", "4"], screen_text(@terminal)
@@ -242,6 +282,13 @@ class TerminalTest < Test::Unit::TestCase
     assert_equal [0, 0], cursor(terminal)
     assert_equal [0, 2], [terminal.screen.top, terminal.screen.bottom]
     assert_true terminal.screen.lines.none?(&:wrapped)
+  end
+
+  test "the alignment test resets the attributes of the style" do
+    feed("\e[1;4;31m\e#8x")
+    assert_equal Obentou::Style::DEFAULT.with(fg: 1), style_at(@terminal, 0, 0)
+    feed("\e[m\e[7m\e#8x")
+    assert_same Obentou::Style::DEFAULT, style_at(@terminal, 0, 0)
   end
 
   test "a reset drops an image that was only transmitted in part" do

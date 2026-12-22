@@ -39,6 +39,30 @@ class TerminalResizeTest < Test::Unit::TestCase
     assert_equal "弁弁x弁", screen_text(terminal)[0]
   end
 
+  test "rewrapping keeps a space written into the gap" do
+    terminal = build_terminal(cols: 5)
+    terminal.feed("弁弁弁\e[1;5H \e[2;3H")
+    terminal.resize(20, 4)
+    assert_equal "弁弁 弁", screen_text(terminal)[0]
+  end
+
+  test "rewrapping removes the gap from a row with a background" do
+    terminal = build_terminal(cols: 5)
+    terminal.feed("\e[41m\e[K弁弁弁")
+    terminal.resize(20, 4)
+    assert_equal "弁弁弁", screen_text(terminal)[0]
+    assert_equal [6, 0], cursor(terminal)
+  end
+
+  test "rewrapping keeps text that was moved into the gap" do
+    terminal = build_terminal(cols: 5)
+    terminal.feed("弁a弁弁\e[1;1H")
+    assert_equal %w[弁a弁 弁], screen_text(terminal).first(2)
+    terminal.feed("\e[2J\e[H弁ab弁\e[1;1H\e[@")
+    terminal.resize(20, 4)
+    assert_equal " 弁ab弁", screen_text(terminal)[0]
+  end
+
   data("wider" => [10, 4, %w[abcdef]],
        "only higher" => [5, 6, %w[abcde f]],
        "narrower" => [3, 4, %w[abc def]])
@@ -142,6 +166,16 @@ class TerminalResizeTest < Test::Unit::TestCase
   end
 
   PIXEL = "\e_Ga=T,s=1,v=1,q=2;AAAAAA==\e\\"
+
+  test "an image below the cursor moves with the end of the text" do
+    terminal = build_terminal(cols: 10, rows: 6)
+    terminal.feed("abcdefgh\r\n#{PIXEL}\e[H")
+    rows = [[4, 6], [2, 6], [10, 6]].map do |size|
+      terminal.resize(*size)
+      terminal.screen.placements[0].row - terminal.screen.base
+    end
+    assert_equal [2, 4, 1], rows
+  end
 
   test "the line of the cursor stays on a smaller screen" do
     terminal = build_terminal(cols: 10, rows: 10)

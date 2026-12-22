@@ -61,6 +61,20 @@ class TerminalOscTest < Test::Unit::TestCase
     assert_equal expected, @terminal.title
   end
 
+  data("a line break" => "a%0Ab", "a null" => "a%00", "a raw tab" => "a\tb", "a delete" => "a%7F",
+       "a C1 control" => "a%C2%9B",
+       "bytes that are not UTF-8" => "%FF")
+  test "ignores a working directory with" do |path|
+    feed("\e]7;file://h/tmp\a\e]7;file://h/#{path}\a")
+    assert_equal "/tmp", @terminal.cwd
+    assert_equal [[:cwd, "/tmp"]], @events
+  end
+
+  test "accepts a working directory with any other character" do
+    feed("\e]7;file:///%E5%BC%81%25%20+;弁\a")
+    assert_equal "/弁% +;弁", @terminal.cwd
+  end
+
   data("a word" => "4;foo;#ffffff", "nothing" => "4;;#ffffff", "a number and more" => "4;0x;#ffffff",
        "too high" => "4;256;#ffffff", "a word to reset" => "104;foo", "nothing to reset" => "104;;")
   test "ignores a color index that is" do |command|

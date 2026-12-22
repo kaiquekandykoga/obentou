@@ -5,7 +5,7 @@ require_relative "width_data"
 module Obentou
   # Measures text in terminal cells.
   module Width
-    ZERO = /\A[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF\u{D7B0}-\u{D7FF}]/
+    ZERO = /\A[\p{Mn}\p{Me}\p{Cf}\p{Zl}\p{Zp}\u1160-\u11FF\u{D7B0}-\u{D7FF}]/
     EMOJI = /\A\p{Emoji}/
     EMOJI_PRESENTATION = "\uFE0F"
     # A skin tone after a character that can have one (UTS #51).
@@ -19,7 +19,7 @@ module Obentou
     # Characters that need segmentation or are not exactly one cell wide.
     COMPLEX = begin
       wide = WIDE_RANGES.map { |range| format("\\u{%<first>X}-\\u{%<last>X}", first: range.begin, last: range.end) }
-      joining = '\p{M}\p{Cf}\u1160-\u11FF\u{D7B0}-\u{D7FF}\u{1F1E6}-\u{1F1FF}'
+      joining = '\p{M}\p{Cf}\p{Zl}\p{Zp}\u1160-\u11FF\u{D7B0}-\u{D7FF}\u{1F1E6}-\u{1F1FF}'
       Regexp.new("[#{joining}#{JOINING_LETTERS}[#{wide.join}&&[^#{joining}]]]")
     end
     private_constant :COMPLEX

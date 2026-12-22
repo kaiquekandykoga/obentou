@@ -14,7 +14,7 @@ module Obentou
       LINK_LIMIT = 2083
 
       def osc(body)
-        @tail = nil
+        @tail = @last_char = nil
         code, text = body.split(";", 2)
         text ||= ""
         case code
@@ -72,9 +72,15 @@ module Obentou
         end
       end
 
+      # Scripts use the path. A name can have any bytes, but those that are no
+      # text, or that a script could pass on to a shell or a terminal, are rare
+      # in honest ones and make trouble.
       def change_cwd(text)
-        path = text[%r{\Afile://[^/]*(/.*)\z}, 1] or return
-        @cwd = URI.decode_uri_component(path)
+        path = text[%r{\Afile://[^/]*(/.*)\z}m, 1] or return
+        path = URI.decode_uri_component(path)
+        return if !path.valid_encoding? || path.match?(/\p{Cc}/)
+
+        @cwd = path
         emit(:cwd, @cwd)
       rescue ArgumentError
         nil # A malformed URI is not worth stopping for.

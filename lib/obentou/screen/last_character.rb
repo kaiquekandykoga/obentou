@@ -8,12 +8,14 @@ module Obentou
       # Only valid as long as nothing else has changed the screen. A character
       # can become wide, but never narrow.
       def rewrite(char, width, style, insert: false)
+        return unless @last_x # It did not fit.
+
         line = @lines[@y]
         return line.put(@last_x, char, width, style) if width == 1 || line.spacer?(@last_x + 1)
 
         @x = @last_x
         @at_end = false
-        if @x == @cols - 1 && @autowrap then restore_edge(line)
+        if @x == @cols - 1 then restore_edge(line)
         elsif insert then line.delete(@x, 1, style.erased)
         end
         put(char, width, style, insert:)
@@ -42,13 +44,15 @@ module Obentou
 
       # A narrow character is about to be written into the last column, after
       # +count+ - 1 others. More codepoints can make it wide, and then it moves to
-      # the next row and leaves behind what was there before.
+      # the next row, or is lost, and leaves behind what was there before.
       def remember_edge(line, count, insert)
         last = @cols - 1
         from = insert ? @x : last
         @edge_char = line.chars[from]
         @edge_style = line.styles[from]
         @edge_wide = nil
+        @edge_end = @at_end
+        @edge_gap = line.gap?
         if @edge_char == Line::SPACER && count == 1 then @edge_wide = line.chars[from - 1]
         elsif @edge_char == Line::SPACER || line.spacer?(from + 1) then @edge_char = Line::BLANK
         end
@@ -63,8 +67,9 @@ module Obentou
 
       def restore_edge(line)
         last = @cols - 1
+        @at_end = @edge_end
         line.restore(last - 1, @edge_wide, line.styles[last - 1]) if @edge_wide
-        line.restore(last, @edge_char, @edge_style)
+        line.restore(last, @edge_char, @edge_style, gap: @edge_gap)
         @placements = @edge_placements if @edge_placements
       end
     end

@@ -76,6 +76,48 @@ class TerminalModesTest < Test::Unit::TestCase
     assert_equal Obentou::Style::DEFAULT, style_at(@terminal, 0, 0)
   end
 
+  test "mode 1049 cancels a pending wrap until it is switched off" do
+    feed("0123456789\e[?1049hx")
+    assert_equal ["         x", ""], screen_text(@terminal).first(2)
+    feed("\e[?1049lx")
+    assert_equal %w[0123456789 x], screen_text(@terminal).first(2)
+  end
+
+  # Only entering with mode 1049 and leaving with mode 1047 clear it.
+  data(ALTERNATE_MODES.product(ALTERNATE_MODES, ALTERNATE_MODES).to_h { |modes| [modes.join(" and "), modes] })
+  test "the alternate screen keeps its text after the modes" do |(first, off, second)|
+    feed("\e[?#{first}habc\e[?#{off}l\e[?#{second}h")
+    cleared = off == 1047 || second == 1049
+    assert_equal (cleared ? "" : "abc"), screen_text(@terminal)[0]
+  end
+
+  data("mode 47" => 47, "mode 1047" => 1047, "mode 1049" => 1049)
+  test "both screens have the same scroll region in" do |code|
+    feed("\e[2;3r\e[?#{code}h\e[3;1Hx\ny\e[4;1Hz\n")
+    assert_equal ["", "x", " y", "z"], screen_text(@terminal)
+    feed("\e[1;2r\e[?#{code}l\e[2;1Hx\ny")
+    assert_equal ["x", " y", "", ""], screen_text(@terminal)
+  end
+
+  test "mode 1049 clears the alternate screen with the background of the program" do
+    feed("\e[41m\e[?1049h")
+    assert_equal([1, 1], [[0, 0], [9, 3]].map { |x, y| style_at(@terminal, x, y).bg })
+  end
+
+  test "mode 1047 clears the alternate screen with the background of the program when it goes" do
+    feed("\e[?1047h\e[41m\e[?1047l\e[m\e[?47h")
+    assert_equal 1, style_at(@terminal, 0, 0).bg
+  end
+
+  # Mode 1047 clears the alternate screen when it goes, and that cancels a wrap.
+  data("mode 47" => [47, "", "x"], "mode 1047" => [1047, "         x", ""])
+  test "a pending wrap survives the switch of the screen by" do |(code, *expected)|
+    feed("0123456789\e[?#{code}hx")
+    assert_equal ["", "x"], screen_text(@terminal).first(2)
+    feed("\r0123456789\e[?#{code}lx")
+    assert_equal ["0123456789", *expected], screen_text(@terminal).first(3)
+  end
+
   data("mode 47" => 47, "mode 1047" => 1047)
   test "nothing happens to the screen that is already shown in" do |code|
     feed("ab\e7\e[2;3H\e[?#{code}l")

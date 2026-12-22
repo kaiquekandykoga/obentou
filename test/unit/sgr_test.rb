@@ -34,6 +34,12 @@ class SgrTest < Test::Unit::TestCase
     assert_equal Obentou::Color.direct(1, 2, 3), apply(params).fg
   end
 
+  data("semicolons" => "38;2;300;0;0", "colons" => "38:2:0:256:0", "color space" => "38:2::0:0:999")
+  test "ignores a direct color that is too high, with" do |params|
+    assert_equal Style::DEFAULT, apply(params)
+    assert_equal Style::DEFAULT.with(flags: Style::BOLD), apply("#{params};1")
+  end
+
   test "keeps reading after an extended color" do
     style = apply("38;5;10;48;2;1;2;3;1")
     assert_equal 10, style.fg

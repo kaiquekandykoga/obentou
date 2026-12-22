@@ -18,6 +18,7 @@ module Obentou
     # The printable range that the DEC special graphics set replaces.
     LINE_DRAWING_FROM = "_-~"
     LINE_DRAWING_TO = " ◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·"
+    NO_ATTRIBUTES = "22;23;24;25;27;28;29;55"
     STYLE_CACHE_LIMIT = 4096
     TAB_WIDTH = 8
     MIN_COLS = 2 # A wide character has to fit.
@@ -56,11 +57,15 @@ module Obentou
 
     # Shows text that does not come from the program, whose output can have
     # ended inside a sequence, a character or a cluster. Callbacks can use it.
-    # The program does not know about it, so its style and charsets come back.
+    # The program does not know about it, so its style and charsets come back, and
+    # its modes do not garble the text.
     def display(text)
       interrupted = @active_parser
       screen = @primary
-      state = [@style, @charsets, @charset, @last_char]
+      state = [@style, @charsets, @charset, @single_shift, @last_char]
+      insert = @modes.delete?(:insert)
+      cut = !mode?(:autowrap)
+      toggle_mode(:autowrap, true) if cut
       @active_parser = Parser.new(self)
       @tail = nil
       reset_text_state
@@ -68,8 +73,11 @@ module Obentou
     ensure
       @active_parser = interrupted
       @tail = nil
-      # Only a full reset replaces the screen, and it also resets the program.
-      @style, @charsets, @charset, @last_char = state if @primary.equal?(screen)
+      if @primary.equal?(screen) # Only a full reset replaces it, and also resets the program.
+        @style, @charsets, @charset, @single_shift, @last_char = state
+        @modes.add(:insert) if insert
+        toggle_mode(:autowrap, false) if cut
+      end
     end
 
     def resize(cols, rows)
@@ -112,6 +120,8 @@ module Obentou
     # -- Parser callbacks --------------------------------------------------
 
     def print(text)
+      return print_shifted(text) if @single_shift
+
       text = text.tr(LINE_DRAWING_FROM, LINE_DRAWING_TO) if @charsets[@charset] == :line_drawing
       insert = mode?(:insert)
       simple = Width.simple?(text)
@@ -130,7 +140,7 @@ module Obentou
     end
 
     def execute(code)
-      @tail = nil
+      @tail = @last_char = nil
       case code
       when 0x07 then emit(:bell)
       when 0x08 then @screen.move_to(@screen.x - 1, @screen.y)
@@ -143,7 +153,7 @@ module Obentou
     end
 
     def esc(intermediates, final)
-      @tail = nil
+      @tail = @last_char = nil
       case intermediates + final
       when "7" then save_cursor
       when "8" then restore_cursor
@@ -155,18 +165,18 @@ module Obentou
       when "c" then full_reset
       when "=" then @modes.add(:app_keypad)
       when ">" then @modes.delete(:app_keypad)
-      when "#8" then @screen.fill("E".ord)
-      when /\A[()](.)/ then designate_charset(intermediates == "(" ? 0 : 1, final)
+      when "#8" then alignment_test
+      else change_charset(intermediates, final)
       end
     end
 
     def dcs(...)
-      @tail = nil
+      @tail = @last_char = nil
       super
     end
 
     def apc(...)
-      @tail = nil
+      @tail = @last_char = nil
       super
     end
 
@@ -175,6 +185,16 @@ module Obentou
     def emit(name, *) = @on_event&.call(name, *)
     def reply(bytes) = @on_reply&.call(bytes)
     def terminator = @active_parser.terminator
+
+    # A single shift changes the character set of one character.
+    def print_shifted(text)
+      charset = @charset
+      @charset = @single_shift
+      @single_shift = nil
+      print(text[0])
+      @charset = charset
+      print(text[1..]) if text.length > 1
+    end
 
     def print_cluster(cluster, insert, again: false)
       @tail = cluster
@@ -215,9 +235,26 @@ module Obentou
       @screen.carriage_return
     end
 
-    def designate_charset(index, final)
+    # As in xterm, the colors stay.
+    def alignment_test
+      change_style(NO_ATTRIBUTES)
+      @screen.fill("E".ord)
+    end
+
+    def change_charset(intermediates, final)
+      case intermediates + final
+      when "N", "O" then @single_shift = final == "N" ? 2 : 3
+      when "n", "o" then @charset = final == "n" ? 2 : 3
+      when /\A[()*+](.+)/ then designate_charset("()*+".index(intermediates[0]), Regexp.last_match(1))
+      when %r{\A[-./]} then designate_charset("(-./".index(intermediates[0]), nil)
+      end
+    end
+
+    # The names of some sets have two characters. Those that ESC - and the like
+    # designate have 96, and all look like the plain one here.
+    def designate_charset(index, name)
       @charsets = @charsets.dup
-      @charsets[index] = final == "0" ? :line_drawing : :ascii
+      @charsets[index] = name == "0" ? :line_drawing : :ascii
     end
 
     # -- Tabs --------------------------------------------------------------
@@ -261,8 +298,9 @@ module Obentou
     # How the next characters look.
     def reset_text_state
       @style = Style::DEFAULT
-      @charsets = %i[ascii ascii]
+      @charsets = %i[ascii ascii ascii ascii]
       @charset = 0
+      @single_shift = nil
     end
 
     def full_reset

@@ -25,10 +25,12 @@ module Obentou
 
       def csi(prefix, params, intermediates, final)
         @tail = nil
+        last_char = @last_char
+        @last_char = nil # As in xterm, it is only repeated right after it was printed.
         return change_style(params) if final == "m" && prefix.empty? && intermediates.empty?
 
-        name = SEQUENCES["#{prefix}#{intermediates}#{final}"]
-        send(name, numbers(params)) if name
+        name = SEQUENCES["#{prefix}#{intermediates}#{final}"] or return
+        name == :repeat ? repeat(last_char, numbers(params)) : send(name, numbers(params))
       end
 
       private
@@ -99,12 +101,18 @@ module Obentou
         end
       end
 
-      def repeat(params)
-        return unless @last_char
+      def repeat(char, params)
+        return unless char
 
-        times = count(params).clamp(1, cols * rows)
-        text = @last_char.is_a?(String) ? @last_char : @last_char.chr(Encoding::UTF_8)
-        times.times { @screen.put(@last_char, Width.of(text), @style, insert: mode?(:insert)) }
+        width = Width.of(char.is_a?(String) ? char : char.chr(Encoding::UTF_8))
+        visible_count(count(params), width).times { @screen.put(char, width, @style, insert: mode?(:insert)) }
+      end
+
+      # Once the screen is full, only the place where the last row ends changes.
+      def visible_count(count, width)
+        in_row = cols / width
+        full = in_row * (rows + 1)
+        count > full ? full + ((count - full) % in_row) : count
       end
 
       def scroll_region(params)
@@ -145,16 +153,18 @@ module Obentou
       def switch_screen(name, alternate)
         with_cursor = name == :alternate_saved
         save_cursor if with_cursor && alternate
-        show_screen(alternate, clear: name != :alternate) if alternate != alternate? || (with_cursor && alternate)
+        @screen.move_to(@screen.x, @screen.y) if with_cursor # Clearing the screen cancels a pending wrap.
+        if alternate != alternate? || (with_cursor && alternate)
+          show_screen(alternate, clear: name == (alternate ? :alternate_saved : :alternate_clear))
+        end
         restore_cursor if with_cursor && !alternate
       end
 
       def show_screen(alternate, clear:)
-        x = @screen.x
-        y = @screen.y
+        previous = @screen
         @screen = alternate ? @alternate : @primary
-        @alternate.erase_display(2, Style::DEFAULT) if clear
-        @screen.move_to(x, y)
+        @alternate.erase_display(2, @style.erased) if clear
+        @screen.continue_at(previous)
       end
 
       def report_mode(params) = reply_mode("", params[0].to_i, Modes::ANSI)
@@ -171,7 +181,7 @@ module Obentou
       # -- Reports ---------------------------------------------------------
 
       def primary_attributes(params) = params[0].to_i.zero? && reply("\e[?62;4;22c")
-      def secondary_attributes(_params) = reply("\e[>1;100;0c")
+      def secondary_attributes(params) = params[0].to_i.zero? && reply("\e[>1;100;0c")
       def report_version(_params) = reply("\eP>|obentou #{VERSION}\e\\")
 
       def status_report(params)

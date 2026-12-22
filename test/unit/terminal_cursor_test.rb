@@ -18,7 +18,8 @@ class TerminalCursorTest < Test::Unit::TestCase
 
   data("inserting blanks" => ["\e[@", "012345678Z"],
        "deleting characters" => ["\e[P", "012345678Z"],
-       "erasing characters" => ["\e[X", "012345678Z"])
+       "erasing characters" => ["\e[X", "012345678Z"],
+       "erasing the display" => ["\e[2J", "         Z"])
   test "a pending wrap is cancelled by" do |(edit, expected)|
     feed("0123456789#{edit}Z")
     assert_equal [expected, ""], screen_text(@terminal).first(2)
@@ -48,6 +49,28 @@ class TerminalCursorTest < Test::Unit::TestCase
   test "a mark after a cursor movement belongs to the cell before the cursor" do |mode|
     feed("#{mode}0123456789\e[1;10H\u0301")
     assert_equal "012345678\u03019", screen_text(@terminal)[0]
+  end
+
+  test "without automatic wrapping, a wide character does not cut the one before it" do
+    [["abc弁弁弁弁弁"], "abc弁弁弁弁弁".chars].each do |chunks|
+      terminal = build_terminal
+      terminal.feed("\e[?7l")
+      chunks.each { |chunk| terminal.feed(chunk) }
+      assert_equal "abc弁弁弁", screen_text(terminal)[0]
+      assert_equal [9, 0], cursor(terminal)
+    end
+  end
+
+  data("the character before it" => %w[abcdefghi弁 abcdefghi], "the last character" => %w[abcdefghij弁 abcdefghij],
+       "another wide character" => %w[弁弁弁弁弁漢 弁弁弁弁弁], "a character after it" => %w[abcdefghi弁x abcdefghix],
+       "a mark after it" => %w[abcdefg弁漢́ abcdefg弁])
+  test "without automatic wrapping, a wide character that does not fit does not replace" do |(input, expected)|
+    [[input], input.chars].each do |chunks|
+      terminal = build_terminal
+      terminal.feed("\e[?7l")
+      chunks.each { |chunk| terminal.feed(chunk) }
+      assert_equal expected, screen_text(terminal)[0]
+    end
   end
 
   data("inside the scroll region" => ["\e[1;2r\e[1;1H\e[3e", 3],

@@ -51,7 +51,7 @@ module Obentou
         offset += count
         @last_x = @x + count - 1
         advance(count)
-        return line.write(@cols - 1, [codes.last], style) if offset < total && !@autowrap
+        return replace_last(codes, style, insert) if offset < total && !@autowrap
       end
     end
 
@@ -59,7 +59,7 @@ module Obentou
     def put(char, width, style, insert: false)
       wrap if @at_end && @autowrap
       if @x + width > @cols
-        return if width > @cols
+        return @last_x = nil if width > @cols || !room_at_end?(width)
 
         @autowrap ? wrap(gap: true) : @x = @cols - width
       end
@@ -95,7 +95,17 @@ module Obentou
     def carriage_return = move_to(0, @y)
 
     # Like xterm, this also saves whether a wrap is pending.
-    def save_position = @saved_position = [next_x, @y]
+    def save_position = @saved_position = position
+
+    # Takes over the cursor and the scroll region of another screen of the same
+    # size: as in xterm, both belong to the terminal.
+    def continue_at(other)
+      place(*other.position)
+      set_region(other.top, other.bottom)
+    end
+
+    def position = [next_x, @y]
+
     def restore_position = place(*@saved_position)
 
     def linefeed(style = Style::DEFAULT)
@@ -131,7 +141,7 @@ module Obentou
         push_history(line) if from.zero?
         @lines.insert(@bottom, Line.new(@cols, style))
       end
-      drop_old_placements if from.zero?
+      drop_lost_placements if from.zero?
     end
 
     def scroll_down(count, style, from: @top)
@@ -179,7 +189,7 @@ module Obentou
     def clear_history
       @history.clear
       @scroll_offset = 0
-      drop_old_placements
+      drop_lost_placements
     end
 
     # -- Viewport ----------------------------------------------------------
@@ -215,7 +225,7 @@ module Obentou
     # -- Size --------------------------------------------------------------
 
     def resize(cols, rows, reflow: true)
-      positions = [@saved_position, [next_x, @y]]
+      positions = [@saved_position, position]
       saved, cursor = reflow ? resize_with_reflow(cols, rows, positions) : resize_grid(cols, rows, positions)
       @cols = cols
       @rows = rows
@@ -228,6 +238,14 @@ module Obentou
 
     private
 
+    # Without automatic wrapping, the rest of a text goes into the last column.
+    def replace_last(codes, style, insert)
+      line = @lines[@y]
+      line.write(@x, [codes[-2]], style)
+      remember_edge(line, 1, insert)
+      line.write(@x, [codes[-1]], style)
+    end
+
     # Where the next character goes: past the last column while a wrap is pending.
     def next_x = pending_wrap ? @cols : @x
 
@@ -236,10 +254,15 @@ module Obentou
       @at_end = @autowrap && x == @cols
     end
 
+    # Without automatic wrapping, a wide character that does not fit moves back
+    # over blanks. As in xterm, it is lost instead of replacing other characters.
+    def room_at_end?(width) = @autowrap || @lines[@y].chars.last(width).all?(Line::BLANK)
+
     def advance(count)
       @x += count
       return if @x < @cols
 
+      @lines[@y].fill_gap
       @x = @cols - 1
       @at_end = true
     end
@@ -277,25 +300,6 @@ module Obentou
       @base += count
     end
 
-    def drop_old_placements
-      return if @placements.empty?
-
-      oldest = @base - @history.size
-      @placements.reject! { |placement| placement.last_row < oldest }
-    end
-
-    def move_placements(from, count)
-      return if @placements.empty?
-
-      region = ((@base + from)..(@base + @bottom))
-      @placements.reject! do |placement|
-        next unless region.cover?(placement.row)
-
-        placement.row += count
-        !region.cover?(placement.row)
-      end
-    end
-
     # Returns where the +positions+ are now, and so does resize_with_reflow.
     def resize_grid(cols, rows, positions)
       above = 0
@@ -327,7 +331,7 @@ module Obentou
       cursor_row = reflow.locate(cursor, next_x).first
       top = top.clamp(cursor_row - rows + 1, cursor_row)
       keep_view(top - reflow.locate(older - @scroll_offset, 0).first)
-      relocate_placements(reflow, first, all.size)
+      relocate_placements(reflow, first)
       split_at(lines, top, cols, rows)
       positions.map do |x, y|
         row, x = reflow.locate(older + y, x)
@@ -354,13 +358,13 @@ module Obentou
       excess = @history.size - @history_limit
       @history.shift(excess) if excess.positive?
       @scroll_offset = @scroll_offset.clamp(0, @history.size)
-      drop_old_placements
+      drop_lost_placements
     end
 
-    def relocate_placements(reflow, first, count)
+    def relocate_placements(reflow, first)
       @placements.each do |placement|
         index = placement.row - first
-        placement.row = first + reflow.locate(index, 0).first if index.between?(0, count - 1)
+        placement.row = first + reflow.locate(index, 0).first unless index.negative?
       end
     end
   end
