@@ -41,6 +41,8 @@ jobs:
       # Without -noreset, Xvfb restarts whenever a test closes its last window,
       # and the next window sometimes finds no display.
       - run: xvfb-run -a -s "-screen 0 1280x800x24 -noreset" bundle exec rake
+        env:
+          XDG_RUNTIME_DIR: /tmp # The container has none, and libwayland complains.
 
   freebsd:
     runs-on: ubuntu-latest
