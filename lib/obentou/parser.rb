@@ -8,17 +8,21 @@ module Obentou
   # in the middle of a character.
   class Parser
     TEXT = /[^\x00-\x1F\x7F-\u009F]+/
-    COMPLETE_CSI = %r{\e\[([<=>?]?)([\d:;]*)([ -/]*)([@-~])}
-    CSI_PARAMETERS = /[ -?]+/
+    # Bytes of parameters and intermediates. Longer sequences are ignored.
+    SEQUENCE_LIMIT = 4096
+    # Bounded, because matching a long run takes about 50 times its memory.
+    COMPLETE_CSI = %r{\e\[([<=>?]?)([\d:;]{0,#{SEQUENCE_LIMIT}})([ -/]{0,#{SEQUENCE_LIMIT}})([@-~])}
+    CSI_PARAMETERS = /[ -?]{1,#{SEQUENCE_LIMIT}}/
     CSI_BODY = %r{\A([<=>?]?)([\d:;]*)([ -/]*)\z}
     STRING_BODY = /[^\a\x18\x1A\e\u009C]+/
     DCS_BODY = %r{\A([<=>?]?)([\d:;]*)([ -/]*)([@-~])}
     STRING_KINDS = { "]" => :osc, "P" => :dcs, "_" => :apc, "^" => :ignored, "X" => :ignored }.freeze
     STRING_LIMIT = 64 * 1024 * 1024
 
+    CSI_FRAME = "\e[m".bytesize
     ESCAPE = "\e"
     CANCEL = /\A[\x18\x1A]/
-    private_constant :ESCAPE, :CANCEL
+    private_constant :CSI_FRAME, :ESCAPE, :CANCEL
 
     def initialize(handler, string_limit: STRING_LIMIT)
       @handler = handler
@@ -26,6 +30,7 @@ module Obentou
       @tail = String.new(encoding: Encoding::BINARY)
       @buffer = +""
       @state = :ground
+      @overflow = false
     end
 
     def feed(bytes)
@@ -62,7 +67,9 @@ module Obentou
     def ground(scanner)
       if (text = scanner.scan(TEXT))
         @handler.print(text)
-      elsif scanner.skip(COMPLETE_CSI)
+      elsif (size = scanner.skip(COMPLETE_CSI))
+        return if size - CSI_FRAME > SEQUENCE_LIMIT
+
         @handler.csi(scanner[1], scanner[2], scanner[3], scanner[4])
       else
         char = scanner.getch
@@ -75,7 +82,7 @@ module Obentou
       case char
       when "[" then @buffer.empty? ? enter(:control_sequence) : finish_escape(char)
       when "]", "P", "_", "^", "X" then @buffer.empty? ? enter_string(char) : finish_escape(char)
-      when " ".."/" then @buffer << char
+      when " ".."/" then append(char, SEQUENCE_LIMIT)
       when "0".."~" then finish_escape(char)
       else interrupt(char)
       end
@@ -83,29 +90,27 @@ module Obentou
 
     def finish_escape(final)
       intermediates = @buffer
+      overflow = @overflow
       enter(:ground)
-      @handler.esc(intermediates, final)
+      @handler.esc(intermediates, final) unless overflow
     end
 
     def control_sequence(scanner)
       if (parameters = scanner.scan(CSI_PARAMETERS))
-        @buffer << parameters
-        enter(:ground) if @buffer.bytesize > @string_limit
-        return
+        return append(parameters, SEQUENCE_LIMIT)
       end
 
       char = scanner.getch
       return interrupt(char) unless char.between?("@", "~")
 
-      body = CSI_BODY.match(@buffer)
+      body = CSI_BODY.match(@buffer) unless @overflow
       enter(:ground)
       @handler.csi(body[1], body[2], body[3], char) if body
     end
 
     def string(scanner)
       if (body = scanner.scan(STRING_BODY))
-        @overflow ||= @buffer.bytesize + body.bytesize > @string_limit
-        @buffer << body unless @overflow || @kind == :ignored
+        append(body, @string_limit) unless @kind == :ignored
         return
       end
 
@@ -151,12 +156,18 @@ module Obentou
     def enter(state)
       @state = state
       @buffer = +""
+      @overflow = false
+    end
+
+    # A sequence that is too long is read up to its end, and then ignored.
+    def append(text, limit)
+      @overflow ||= @buffer.bytesize + text.bytesize > limit
+      @buffer << text unless @overflow
     end
 
     def enter_string(introducer)
       enter(:string)
       @kind = STRING_KINDS.fetch(introducer)
-      @overflow = false
     end
   end
 end

@@ -27,4 +27,14 @@ class WidthTest < Test::Unit::TestCase
     assert_false Obentou::Width.simple?("弁当")
     assert_false Obentou::Width.simple?("e\u0301")
   end
+
+  data(
+    "digit after an Arabic number sign" => ["\u0600\u0661", 1],
+    "wide character after a prepended character" => ["\u0600弁", 2],
+    "only zero width characters" => ["\u0600\u0601", 0],
+    "only a joiner and a variation selector" => ["\u200D\uFE0F", 0]
+  )
+  test "measures the first character of a cluster that has a width" do |(cluster, expected)|
+    assert_equal expected, Obentou::Width.of(cluster)
+  end
 end

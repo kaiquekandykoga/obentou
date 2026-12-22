@@ -1,11 +1,14 @@
 # frozen_string_literal: true
 
+require_relative "screen/last_character"
+
 module Obentou
   # The grid of cells, its cursor, its scrollback history and the images on it.
   class Screen
+    include LastCharacter
+
     attr_reader :cols, :rows, :lines, :history, :x, :y, :top, :bottom, :placements, :scroll_offset, :base,
-                :pending_wrap, :history_limit
-    attr_accessor :autowrap
+                :pending_wrap, :history_limit, :autowrap
 
     # +base+ is the absolute number of the first line of the grid. It grows
     # with every line that scrolls off the top.
@@ -33,9 +36,11 @@ module Obentou
         wrap if @pending_wrap
         count = [total - offset, @cols - @x].min
         line = @lines[@y]
+        remember_edge(line, count, insert) if @x + count == @cols && offset + count == total
         line.insert(@x, count, style.erased) if insert
         line.write(@x, count == total ? codes : codes[offset, count], style)
         offset += count
+        @last_x = @x + count - 1
         advance(count)
         return line.write(@cols - 1, [codes.last], style) if offset < total && !@autowrap
       end
@@ -50,18 +55,16 @@ module Obentou
         @autowrap ? wrap(gap: true) : @x = @cols - width
       end
       line = @lines[@y]
+      remember_edge(line, 1, insert) if width == 1 && @x == @cols - 1
       line.insert(@x, width, style.erased) if insert
       line.put(@x, char, width, style)
+      @last_x = @x
       advance(width)
     end
 
-    # Adds a combining mark to the last character written.
-    def combine(mark)
-      x = @pending_wrap ? @x : @x - 1
-      return if x.negative?
-
-      x -= 1 if x.positive? && @lines[@y].spacer?(x)
-      @lines[@y].combine(x, mark)
+    def autowrap=(enabled)
+      @autowrap = enabled
+      @pending_wrap &&= enabled
     end
 
     # -- Cursor ------------------------------------------------------------
@@ -108,7 +111,11 @@ module Obentou
 
     def scroll_up(count, style, from: @top)
       count = count.clamp(0, @bottom - from + 1)
+      return if count.zero?
+
       from.zero? ? scroll_into_history(count) : move_placements(from, -count)
+      unwrap_above(from) unless from.zero?
+      @lines[@bottom].unwrap
       count.times do
         line = @lines.delete_at(from)
         push_history(line) if from.zero?
@@ -119,11 +126,15 @@ module Obentou
 
     def scroll_down(count, style, from: @top)
       count = count.clamp(0, @bottom - from + 1)
+      return if count.zero?
+
       move_placements(from, count)
+      unwrap_above(from)
       count.times do
         @lines.delete_at(@bottom)
         @lines.insert(from, Line.new(@cols, style))
       end
+      @lines[@bottom].unwrap
     end
 
     def insert_lines(count, style)
@@ -139,6 +150,8 @@ module Obentou
       # Deleting at the first row is an edit: nothing goes to the history.
       count = count.clamp(0, @bottom - @y + 1)
       move_placements(@y, -count)
+      unwrap_above(@y)
+      @lines[@bottom].unwrap
       count.times do
         @lines.delete_at(@y)
         @lines.insert(@bottom, Line.new(@cols, style))
@@ -165,12 +178,21 @@ module Obentou
       from = mode.zero? ? @x : 0
       to = mode == 1 ? @x : @cols - 1
       @lines[@y].erase(from, to - from + 1, style)
-      @lines[@y].unwrap unless mode == 1
+      if to == @cols - 1
+        @lines[@y].unwrap
+        # Shells erase after the cursor while they print a long command, right
+        # after it wrapped, so that keeps the rows joined.
+        unwrap_above(@y) if from.zero? && !mode.zero?
+      end
       @pending_wrap = false
     end
 
     def erase_display(mode, style)
-      rows = { 0 => ((@y + 1)...@rows), 1 => (0...@y), 2 => (0...@rows) }.fetch(mode)
+      rows = case mode # The row of the cursor counts when nothing of it is left.
+             when 0 then (@x.zero? ? @y : @y + 1)...@rows
+             when 1 then 0...(@x == @cols - 1 ? @y + 1 : @y)
+             else 0...@rows
+             end
       erase_line(mode, style) unless mode == 2
       rows.each do |row|
         @lines[row].erase(0, @cols, style)
@@ -178,8 +200,20 @@ module Obentou
       end
       return if rows.none?
 
+      unwrap_above(rows.begin)
       covered = ((@base + rows.min)..(@base + rows.max))
       @placements.reject! { |placement| placement.covers?(covered) }
+    end
+
+    # The alignment test (DECALN) shows the letter E everywhere.
+    def fill(code)
+      @lines.each do |line|
+        line.write(0, [code] * @cols, Style::DEFAULT)
+        line.unwrap
+      end
+      unwrap_above(0)
+      set_region(0, @rows - 1)
+      move_to(0, 0)
     end
 
     def history_limit=(limit)
@@ -198,6 +232,7 @@ module Obentou
       line = @lines[@y]
       @lines.each_index { |row| @lines[row] = Line.new(@cols) }
       @lines[0] = line
+      line.unwrap
       @y = 0
       @placements.clear
       clear_history
@@ -265,10 +300,18 @@ module Obentou
       @pending_wrap = @autowrap
     end
 
+    # The line is marked last, since scrolling separates it from what follows.
     def wrap(gap: false)
-      @lines[@y].wrap(gap:)
+      line = @lines[@y]
       linefeed
+      line.wrap(gap:)
       @x = 0
+    end
+
+    # The text of +row+ does not continue the row above it any more.
+    def unwrap_above(row)
+      line = row.zero? ? @history.last : @lines[row - 1]
+      line&.unwrap
     end
 
     def push_history(line)
@@ -317,6 +360,9 @@ module Obentou
         above = (@y - rows + 1).clamp(0, extra)
         @lines.shift(above)
         @lines.pop(extra - above)
+        @lines.last.unwrap if extra > above
+        @base += above
+        @placements.reject! { |placement| placement.row >= @base + rows }
       end
       @lines.each { |line| line.resize(cols) }
       @lines << Line.new(cols) while @lines.size < rows

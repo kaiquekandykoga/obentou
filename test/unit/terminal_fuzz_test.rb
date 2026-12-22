@@ -6,7 +6,8 @@ require "test_helper"
 class TerminalFuzzTest < Test::Unit::TestCase
   TOKENS = [
     *"\e[]?;19hlmHJKrSTLMP@Xb弁\u0301\n\r\t".chars, "\e[?1049h", "\e[?1049l", "\e[2;3r", "\e[r", "\e[4h",
-    "\e[?7l", "\e[?7h", "abc", "👨‍👩‍👧", "\ec", "\e[3J", "\eM", "\e[?6h", "\e[?6l", "\e7", "\e8",
+    "\e[?7l", "\e[?7h", "abc", "👨‍👩‍👧", "\ec", "\e[3J", "\eM", "\e[?6h", "\e[?6l", "\e7", "\e8", "\e#8", "\e[!p", "\eH",
+    "❤", "\uFE0F", "\u200D", "🇧", "\u0600",
     "\u0301" * 40, "e#{"\u0301" * 40}"
   ].freeze
 

@@ -10,6 +10,7 @@ module Obentou
       CLIPBOARD_LIMIT = 8 * 1024 * 1024
 
       def osc(body)
+        @tail = nil
         code, text = body.split(";", 2)
         text ||= ""
         case code
@@ -81,9 +82,15 @@ module Obentou
         data = text.split(";", 2)[1].to_s
         return if data == "?" || data.bytesize > CLIPBOARD_LIMIT
 
-        emit(:clipboard, data.unpack1("m0").force_encoding(Encoding::UTF_8).scrub)
+        emit(:clipboard, decode_base64(data).force_encoding(Encoding::UTF_8).scrub)
       rescue ArgumentError
         nil # Not valid Base64.
+      end
+
+      # Programs break the lines of long text, and some leave out the padding.
+      def decode_base64(data)
+        data = data.delete("\r\n")
+        "#{data}#{"=" * (-data.size % 4)}".unpack1("m0")
       end
     end
   end

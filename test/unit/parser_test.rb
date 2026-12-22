@@ -81,4 +81,33 @@ class ParserTest < Test::Unit::TestCase
     parser.feed("\e]0;too long\aok")
     assert_equal [[:print, "ok"]], @recorder.calls
   end
+
+  LIMIT = Obentou::Parser::SEQUENCE_LIMIT
+
+  # Cut anywhere, and also whole, since a complete sequence takes a shortcut.
+  def each_split(input)
+    [[input], [input[0, 1], input[1..]], [input[0, 5], input[5..]], input.scan(/.{1,1000}/m)].each do |chunks|
+      @recorder = Recorder.new
+      @parser = Obentou::Parser.new(@recorder)
+      yield parse(*chunks)
+    end
+  end
+
+  test "ignores a control sequence with too many parameters" do
+    each_split("\e[#{"1" * (LIMIT + 1)}mok") { |calls| assert_equal "ok", calls.map(&:last).join }
+    each_split("\e[1#{" " * LIMIT}qok") { |calls| assert_equal "ok", calls.map(&:last).join }
+  end
+
+  test "accepts a control sequence as long as the limit" do
+    each_split("\e[#{"1" * LIMIT}m") { |calls| assert_equal [[:csi, "", "1" * LIMIT, "", "m"]], calls }
+  end
+
+  test "a sequence works after one that was too long" do
+    each_split("\e[#{"1;" * LIMIT}m\e[1m") { |calls| assert_equal [[:csi, "", "1", "", "m"]], calls }
+  end
+
+  test "ignores an escape sequence with too many intermediates" do
+    each_split("\e#{" " * (LIMIT + 1)}0ok") { |calls| assert_equal "ok", calls.map(&:last).join }
+    each_split("\e#{" " * LIMIT}0") { |calls| assert_equal [[:esc, " " * LIMIT, "0"]], calls }
+  end
 end

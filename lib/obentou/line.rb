@@ -64,6 +64,13 @@ module Obentou
       write(x, width == 2 ? [char, SPACER] : [char], style)
     end
 
+    # Puts back what a cell showed before.
+    def restore(x, char, style)
+      @chars[x] = char
+      @styles[x] = style
+      @cache = nil
+    end
+
     # Adds combining marks to the character at +x+, as many as a cell can hold.
     def combine(x, marks)
       char = @chars[x]

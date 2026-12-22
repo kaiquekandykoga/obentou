@@ -1,0 +1,64 @@
+# frozen_string_literal: true
+
+module Obentou
+  class Screen
+    # Changes the last character written, when more codepoints arrive for it.
+    module LastCharacter
+      # Writes the last character again, after more codepoints have joined it.
+      # Only valid as long as nothing else has changed the screen. A character
+      # can become wide, but never narrow.
+      def rewrite(char, width, style, insert: false)
+        line = @lines[@y]
+        return line.put(@last_x, char, width, style) if width == 1 || line.spacer?(@last_x + 1)
+
+        @x = @last_x
+        @pending_wrap = false
+        if @x == @cols - 1 && @autowrap then restore_edge(line)
+        elsif insert then line.delete(@x, 1, style.erased)
+        end
+        put(char, width, style, insert:)
+      end
+
+      # Adds a combining mark to the last character written.
+      def combine(mark)
+        @combined_x = nil
+        x = @pending_wrap ? @x : @x - 1
+        return if x.negative?
+
+        x -= 1 if x.positive? && @lines[@y].spacer?(x)
+        @combined_x = x
+        @combined_char = @lines[@y].chars[x]
+        @lines[@y].combine(x, mark)
+      end
+
+      # Takes back the last #combine: its mark belongs to the next character.
+      # Only valid as long as nothing else has changed the screen.
+      def uncombine
+        line = @lines[@y]
+        line.restore(@combined_x, @combined_char, line.styles[@combined_x]) if @combined_x
+      end
+
+      private
+
+      # A narrow character is about to be written into the last column, after
+      # +count+ - 1 others. More codepoints can make it wide, and then it moves to
+      # the next row and leaves behind what was there before.
+      def remember_edge(line, count, insert)
+        last = @cols - 1
+        from = insert ? @x : last
+        @edge_char = line.chars[from]
+        @edge_style = line.styles[from]
+        @edge_wide = nil
+        if @edge_char == Line::SPACER && count == 1 then @edge_wide = line.chars[from - 1]
+        elsif @edge_char == Line::SPACER || line.spacer?(from + 1) then @edge_char = Line::BLANK
+        end
+      end
+
+      def restore_edge(line)
+        last = @cols - 1
+        line.restore(last - 1, @edge_wide, line.styles[last - 1]) if @edge_wide
+        line.restore(last, @edge_char, @edge_style)
+      end
+    end
+  end
+end

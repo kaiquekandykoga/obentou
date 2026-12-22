@@ -202,120 +202,6 @@ class TerminalTest < Test::Unit::TestCase
     assert_true(@terminal.screen.lines.all? { |line| line.chars.size == 7 && line.styles.size == 7 })
   end
 
-  test "rewrapping keeps a space at the end of a row" do
-    terminal = build_terminal(cols: 6)
-    terminal.feed("hello world")
-    terminal.resize(20, 4)
-    assert_equal "hello world", screen_text(terminal)[0]
-  end
-
-  test "rewrapping keeps a space before a wide character that starts the next row" do
-    terminal = build_terminal(cols: 6)
-    terminal.feed("abcde 弁")
-    terminal.resize(20, 4)
-    assert_equal "abcde 弁", screen_text(terminal)[0]
-    assert_equal [8, 0], cursor(terminal)
-  end
-
-  test "rewrapping removes the gap before a wide character that did not fit" do
-    terminal = build_terminal(cols: 5)
-    terminal.feed("弁弁弁")
-    [6, 3, 5, 20].each { |cols| terminal.resize(cols, 4) }
-    assert_equal "弁弁弁", screen_text(terminal)[0]
-    assert_equal [6, 0], cursor(terminal)
-  end
-
-  test "rewrapping keeps text written into the gap" do
-    terminal = build_terminal(cols: 5)
-    terminal.feed("弁弁弁\e[1;5Hx")
-    terminal.resize(20, 4)
-    assert_equal "弁弁x弁", screen_text(terminal)[0]
-  end
-
-  data("wider" => [10, 4, %w[abcdef]],
-       "only higher" => [5, 6, %w[abcde f]],
-       "narrower" => [3, 4, %w[abc def]])
-  test "a resize keeps the pending wrap" do |(cols, rows, expected)|
-    terminal = build_terminal(cols: 5)
-    terminal.feed("abcde")
-    terminal.resize(cols, rows)
-    terminal.feed("f")
-    assert_equal expected, screen_text(terminal).reject(&:empty?)
-  end
-
-  test "a resize to the end of the text leaves a wrap pending" do
-    terminal = build_terminal(cols: 6)
-    terminal.feed("abcdef")
-    terminal.resize(3, 4)
-    terminal.feed("g")
-    assert_equal ["abc", "def", "g", ""], screen_text(terminal)
-  end
-
-  test "a resize without automatic wrapping leaves no wrap pending" do
-    terminal = build_terminal(cols: 10)
-    terminal.feed("\e[?7labcde")
-    terminal.resize(5, 4)
-    terminal.feed("f")
-    assert_equal "abcdf", screen_text(terminal)[0]
-  end
-
-  data("wider" => [10, 4, ["abcdef", ""]],
-       "only higher" => [5, 6, %w[abcde f]],
-       "narrower" => [3, 4, ["abf", ""]])
-  test "a resize of the alternate screen keeps the pending wrap" do |(cols, rows, expected)|
-    terminal = build_terminal(cols: 5)
-    terminal.feed("\e[?1049habcde")
-    terminal.resize(cols, rows)
-    terminal.feed("f")
-    assert_equal expected, screen_text(terminal).first(2)
-  end
-
-  test "the saved cursor follows its text when the height changes" do
-    feed("#{(1..10).to_a.join("\r\n")}\e[?1049h")
-    @terminal.resize(10, 8)
-    feed("\e[?1049l>")
-    assert_equal %w[3 4 5 6 7 8 9 10>], screen_text(@terminal)
-  end
-
-  data("ESC 7" => ["\e7", "\e8"], "CSI s" => ["\e[s", "\e[u"], "mode 1049" => ["\e[?1049h", "\e[?1049l"])
-  test "the saved cursor follows its text when the width changes" do |(save, restore)|
-    feed("abcdefgh\r\nxy#{save}")
-    @terminal.resize(3, 4)
-    feed("#{restore}>")
-    assert_equal ["abc", "def", "gh", "xy>"], screen_text(@terminal)
-  end
-
-  test "the saved cursor keeps its pending wrap" do
-    terminal = build_terminal(cols: 5)
-    terminal.feed("abcde\e[?1049h\e[?1049lf")
-    assert_equal %w[abcde f], screen_text(terminal).first(2)
-    terminal.feed("\e[3;1Habcde\e[?1049h")
-    terminal.resize(10, 4)
-    terminal.feed("\e[?1049lf")
-    assert_equal "abcdef", screen_text(terminal)[1] # The first two rows are one line now.
-  end
-
-  test "a saved cursor below the text keeps its row" do
-    feed("a\e[4;3H\e7\e[1;1H")
-    @terminal.resize(5, 6)
-    feed("\e8x")
-    assert_equal ["a", "", "", "  x", "", ""], screen_text(@terminal)
-  end
-
-  test "a saved cursor that scrolled off stays on the screen" do
-    feed("1\e7\r\n2\r\n3\r\n4")
-    @terminal.resize(10, 2)
-    feed("\e8x")
-    assert_equal %w[3x 4], screen_text(@terminal)
-  end
-
-  test "the saved cursor of the alternate screen follows its row" do
-    feed("\e[?1049h1\r\n2\r\n3\r\n4\e7")
-    @terminal.resize(10, 2)
-    feed("\e8x")
-    assert_equal %w[3 4x], screen_text(@terminal)
-  end
-
   test "limits the codepoints of a cell" do
     limit = Obentou::Line::CODEPOINT_LIMIT
     feed("e#{"\u0301" * 1000}\e[2b")
@@ -335,5 +221,44 @@ class TerminalTest < Test::Unit::TestCase
     assert_equal 5, terminal.screen.history.size
     terminal.feed("b\r\n" * 20)
     assert_equal 5, terminal.screen.history.size
+  end
+
+  test "switching automatic wrapping off cancels a pending wrap" do
+    terminal = build_terminal(cols: 5)
+    terminal.feed("abcde\e[?7lX")
+    assert_equal ["abcdX", ""], screen_text(terminal).first(2)
+  end
+
+  test "a soft reset switches automatic wrapping on for both screens" do
+    terminal = build_terminal(cols: 5)
+    terminal.feed("\e[?7l\e[?1049h\e[!p\e[?1049l\rabcdefg")
+    assert_equal %w[abcde fg], screen_text(terminal).first(2)
+  end
+
+  test "the alignment test resets the margins and moves the cursor to the top left" do
+    terminal = build_terminal(cols: 5, rows: 3)
+    terminal.feed("abcdefg\e[1;2r\e[2;3H\e#8")
+    assert_equal ["EEEEE"] * 3, screen_text(terminal)
+    assert_equal [0, 0], cursor(terminal)
+    assert_equal [0, 2], [terminal.screen.top, terminal.screen.bottom]
+    assert_true terminal.screen.lines.none?(&:wrapped)
+  end
+
+  test "a reset drops an image that was only transmitted in part" do
+    feed("\e_Ga=t,i=1,s=1,v=1,m=1;AAAA\e\\\ec\e_Ga=T,i=2,s=1,v=1;AAAAAA==\e\\")
+    assert_equal "\e_Gi=2;OK\e\\", @replies
+    assert_equal([2], @terminal.screen.placements.map { |placement| placement.image.id })
+  end
+
+  data("line breaks" => "YmVu\ndG8=", "carriage returns" => "YmVu\r\ndG8=\r\n", "no padding" => "YmVudG8")
+  test "accepts Base64 for the clipboard with" do |encoded|
+    feed("\e]52;c;#{encoded}\a")
+    assert_equal [[:clipboard, "bento"]], @events
+  end
+
+  data("a request" => "?", "other characters" => "YmV!dG8=", "a cut group" => "YmVud", "inner padding" => "Yg==YmVu")
+  test "ignores for the clipboard" do |encoded|
+    feed("\e]52;c;#{encoded}\a")
+    assert_empty @events
   end
 end

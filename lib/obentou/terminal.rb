@@ -58,9 +58,10 @@ module Obentou
       rows = [rows, 1].max
       return if cols == @screen.cols && rows == @screen.rows
 
+      @tail = nil
       @primary.resize(cols, rows)
       @alternate.resize(cols, rows, reflow: false)
-      @tab_stops = default_tab_stops
+      extend_tab_stops
     end
 
     def set_cell_size(width, height)
@@ -94,16 +95,23 @@ module Obentou
     def print(text)
       text = text.tr(LINE_DRAWING_FROM, LINE_DRAWING_TO) if @charsets[@charset] == :line_drawing
       insert = mode?(:insert)
-      if Width.simple?(text)
+      simple = Width.simple?(text)
+      # Text that needs no segmentation cannot continue a character of its kind.
+      if @tail && !(simple && @tail.is_a?(Integer))
+        text = continue_cluster(text, insert)
+        return if text.empty?
+      end
+      if simple
         codes = text.codepoints
         @screen.write(codes, @style, insert:)
-        @last_char = codes.last
+        @tail = @last_char = codes.last
       else
         text.each_grapheme_cluster { |cluster| print_cluster(cluster, insert) }
       end
     end
 
     def execute(code)
+      @tail = nil
       case code
       when 0x07 then emit(:bell)
       when 0x08 then @screen.move_to(@screen.x - 1, @screen.y)
@@ -116,6 +124,7 @@ module Obentou
     end
 
     def esc(intermediates, final)
+      @tail = nil
       case intermediates + final
       when "7" then save_cursor
       when "8" then restore_cursor
@@ -126,9 +135,19 @@ module Obentou
       when "c" then full_reset
       when "=" then @modes.add(:app_keypad)
       when ">" then @modes.delete(:app_keypad)
-      when "#8" then @screen.lines.each { |line| line.write(0, [69] * cols, Style::DEFAULT) }
+      when "#8" then @screen.fill("E".ord)
       when /\A[()](.)/ then designate_charset(intermediates == "(" ? 0 : 1, final)
       end
+    end
+
+    def dcs(...)
+      @tail = nil
+      super
+    end
+
+    def apc(...)
+      @tail = nil
+      super
     end
 
     private
@@ -136,13 +155,33 @@ module Obentou
     def emit(name, *) = @on_event&.call(name, *)
     def reply(bytes) = @on_reply&.call(bytes)
 
-    def print_cluster(cluster, insert)
-      cluster = cluster[0, Line::CODEPOINT_LIMIT] if cluster.length > Line::CODEPOINT_LIMIT
+    def print_cluster(cluster, insert, again: false)
+      @tail = cluster
+      if cluster.length > Line::CODEPOINT_LIMIT
+        # Its last codepoint decides what can follow, even if it is not shown.
+        shown = cluster[0, Line::CODEPOINT_LIMIT]
+        @tail = shown + cluster[-1]
+        cluster = shown
+      end
       width = Width.of(cluster)
       return @screen.combine(cluster) if width.zero?
 
       @last_char = cluster.length == 1 ? cluster.ord : cluster.freeze
-      @screen.put(@last_char, width, @style, insert:)
+      again ? @screen.rewrite(@last_char, width, @style, insert:) : @screen.put(@last_char, width, @style, insert:)
+    end
+
+    # Input can be cut inside a cluster. When +text+ continues the last one,
+    # that one is printed again as a whole. Returns the rest of the text.
+    def continue_cluster(text, insert)
+      tail = @tail.is_a?(Integer) ? @tail.chr(Encoding::UTF_8) : @tail
+      cluster = (tail + text)[/\A\X/]
+      added = cluster.length - tail.length
+      return text unless added.positive?
+
+      shown = Width.of(tail).positive?
+      @screen.uncombine unless shown
+      print_cluster(cluster, insert, again: shown)
+      text[added..]
     end
 
     def linefeed
@@ -163,6 +202,12 @@ module Obentou
     # -- Tabs --------------------------------------------------------------
 
     def default_tab_stops = (TAB_WIDTH...@screen.cols).step(TAB_WIDTH).to_a
+
+    # Columns that were visible before keep what the program made of them.
+    def extend_tab_stops
+      @tab_stops |= default_tab_stops.select { |x| x >= @tab_columns }
+      @tab_columns = [@tab_columns, cols].max
+    end
 
     def tab_forward(count)
       stop = @tab_stops.select { |x| x > @screen.x }.min(count).last
@@ -185,6 +230,9 @@ module Obentou
       @last_char = nil
       @saved_cursors = {}.compare_by_identity
       @tab_stops = default_tab_stops
+      @tab_columns = cols
+      @tail = nil # The last cluster, while text can still continue it.
+      @kitty_command = nil
       reset_cursor_shape
     end
 

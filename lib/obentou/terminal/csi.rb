@@ -23,6 +23,7 @@ module Obentou
       PARAMETER_LIMIT = 65_535
 
       def csi(prefix, params, intermediates, final)
+        @tail = nil
         return change_style(params) if final == "m" && prefix.empty? && intermediates.empty?
 
         name = SEQUENCES["#{prefix}#{intermediates}#{final}"]
@@ -210,7 +211,7 @@ module Obentou
         @charsets = %i[ascii ascii]
         @charset = 0
         @saved_cursors.delete(@screen)
-        @screen.autowrap = true
+        toggle_mode(:autowrap, true)
         @screen.set_region(0, rows - 1)
         reset_cursor_shape
       end

@@ -27,6 +27,10 @@ module Obentou
       def of(cluster)
         first = cluster.ord
         return of_codepoint(first) if cluster.length == 1
+
+        # A format character can come before the character it belongs to.
+        first = cluster.each_codepoint.find { |code| of_codepoint(code).positive? } if of_codepoint(first).zero?
+        return 0 unless first
         return 2 if cluster.include?(EMOJI_PRESENTATION) || REGIONAL_INDICATORS.cover?(first)
 
         of_codepoint(first)
