@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "fiddle/import"
 require_relative "c_functions"
 
 module Obentou
@@ -49,6 +50,13 @@ module Obentou
         SDL_CreateSystemCursor: [[INT], POINTER], SDL_SetCursor: [[POINTER], VOID],
         SDL_WaitEventTimeout: [[POINTER, INT], INT], SDL_GL_SwapWindow: [[POINTER], VOID]
       }.freeze
+
+      module Records
+        extend Fiddle::Importer
+
+        LongTextEditingEvent = struct ["unsigned int type", "unsigned int timestamp", "unsigned int window",
+                                       "char *text", "int start", "int length"]
+      end
 
       class << self
         def load

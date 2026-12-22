@@ -37,7 +37,7 @@ module Obentou
       # Returns the sources for [regular, bold, italic, bold italic]. All but
       # the first are nil when the family does not have them.
       def family(name)
-        sources = fontconfig? ? match_family(name) : scan_family(name)
+        sources = fontconfig? ? match_family(name) : scan_families(name)
         sources[0] or raise NotFound, "font not found: #{name}"
         sources
       end
@@ -73,20 +73,29 @@ module Obentou
         [] # fontconfig is not installed.
       end
 
-      # A missing style gives the regular font again: treat it as missing.
+      # Instead of a missing style, fontconfig gives the closest one that is there.
       def match_family(name)
         name = name.gsub(PATTERN_SYNTAX) { |char| "\\#{char}" }
-        regular = match("#{name}:regular")
-        styles = ["bold", "italic", "bold:italic"].map { |style| match("#{name}:#{style}") }
-        [regular, *styles.map { |source| source unless source == regular }]
+        regular, *styles = %w[regular bold italic bold:italic].map { |style| match("#{name}:#{style}") }
+        bold, italic, both = styles.map { |source| source unless source == regular }
+        # Equal to both, it is the only styled face, and so really bold italic.
+        both = nil if (both == bold) ^ (both == italic)
+        [regular, bold, italic, both]
+      end
+
+      # Takes a list of families too, as fontconfig does.
+      def scan_families(names)
+        names.split(",").lazy.map { |name| scan_family(name) }.find(&:any?) || []
       end
 
       def scan_family(name)
         wanted = normalize(name)
+        return [] if wanted.empty?
+
         near, others = font_files.partition { |path| normalize(File.basename(path)).start_with?(wanted) }
         [near, others].each do |files|
           found = files.flat_map { |path| faces_of(path, wanted) }
-          return choose_styles(found) if found.any?
+          return replace_missing_regular(*choose_styles(found)) if found.any?
         end
         []
       end
@@ -113,9 +122,18 @@ module Obentou
         end
       end
 
+      # Some families have only a bold face, for example. A face stays listed with
+      # its own style, so that nothing imitates what it has already.
+      def replace_missing_regular(regular, bold, italic, both)
+        closest = regular || bold || italic
+        closest ? [closest, bold, italic, both] : [both] * 4
+      end
+
       def font_files
         @font_files ||= DIRECTORIES.fetch(@platform).flat_map do |directory|
-          Dir[File.join(File.expand_path(directory), "**", "*.{#{EXTENSIONS.join(",")}}")]
+          Dir[File.join(File.expand_path(directory), "**", "*.*")].select do |path|
+            EXTENSIONS.include?(File.extname(path).scrub.downcase.delete_prefix("."))
+          end
         end
       end
 
@@ -127,7 +145,10 @@ module Obentou
         end
       end
 
-      def normalize(name) = name.unicode_normalize(:nfc).downcase.delete(" _-")
+      # File names can have any bytes, and the encoding of the locale.
+      def normalize(name)
+        String.new(name, encoding: Encoding::UTF_8).scrub.unicode_normalize(:nfc).downcase.delete(" _-")
+      end
     end
   end
 end

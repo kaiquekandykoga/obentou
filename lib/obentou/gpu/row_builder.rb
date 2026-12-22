@@ -18,6 +18,9 @@ module Obentou
       BLINK = 4
 
       FAINT_AMOUNT = 0.5
+      # The tints of glyphs that have their own colors.
+      UNCHANGED = 0xFFFFFFFF
+      DIMMED = 0xFFFFFF00 | (FAINT_AMOUNT * 255).round
       LIGATURE = %r{[!#$%&*+\-./:;<=>?@\\^_|~]{2,}}
       SPRITES = { 3 => :curly, 4 => :dotted, 5 => :dashed }.freeze
 
@@ -37,6 +40,7 @@ module Obentou
       # Draws one character in the given color, for the cursor.
       def character(char, style, color, x)
         @glyphs = []
+        @color_tint = color_tint(style)
         add_character(char, variant(style), rgba(color), 0, x)
         pack(@glyphs)
       end
@@ -49,6 +53,7 @@ module Obentou
 
       def pack(values) = values.empty? ? "" : values.pack(FORMAT * (values.size / 10))
       def rgba(color) = (color << 8) | 0xFF
+      def color_tint(style) = style.faint? ? DIMMED : UNCHANGED
       def variant(style) = (style.flags & Style::BOLD) | ((style.flags & Style::ITALIC) >> 1)
 
       def each_run(line)
@@ -74,6 +79,7 @@ module Obentou
 
         blink = style.blink? ? BLINK : 0
         @blinking ||= style.blink?
+        @color_tint = color_tint(style)
         add_text(line.chars, first, count, variant(style), rgba(foreground), blink)
         add_decorations(first * width, count, style, foreground, blink) if style.decorated?
       end
@@ -130,8 +136,8 @@ module Obentou
       def add_glyph(glyph, color, blink, x)
         width = glyph.width
         height = glyph.height
-        @glyphs.push(x + glyph.x, glyph.y, width, height, glyph.u, glyph.v, width, height, color,
-                     (glyph.color ? COLOR : MASK) | blink)
+        @glyphs.push(x + glyph.x, glyph.y, width, height, glyph.u, glyph.v, width, height,
+                     glyph.color ? @color_tint : color, (glyph.color ? COLOR : MASK) | blink)
       end
 
       # -- Lines over and under text ---------------------------------------
@@ -153,8 +159,10 @@ module Obentou
         when 0 then add_line(x, y, width, color, blink) if style.link
         when 1 then add_line(x, y, width, color, blink)
         when 2
+          thickness = @fonts.line_thickness
+          y = [y, @fonts.cell_height - (thickness * 3)].min.clamp(0..)
           add_line(x, y, width, color, blink)
-          add_line(x, y - (@fonts.line_thickness * 2), width, color, blink)
+          add_line(x, y + (thickness * 2), width, color, blink)
         else
           sprite = @fonts.sprite(SPRITES.fetch(style.underline))
           count.times { |index| add_glyph(sprite, color, blink, x + (index * @fonts.cell_width)) }

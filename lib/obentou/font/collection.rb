@@ -6,10 +6,12 @@ module Obentou
     # are ready to draw, and remembers them.
     class Collection
       ATLAS_SIZE = 2048
-      # The selectors U+FE0E and U+FE0F ask for the text and the color form.
-      EMOJI = /\A(?:\p{Emoji_Presentation}(?!\uFE0E)|.\uFE0F)/
-      TEXT_FORM = /\A.\uFE0E/
-      INVISIBLE = /[\p{Cf}\uFE00-\uFE0F]/
+      # The selectors U+FE0E and U+FE0F ask for the text and the color form. A
+      # skin tone asks for the color form too.
+      EMOJI = /\A(?:\p{Emoji_Presentation}(?!\uFE0E)|.\uFE0F|\p{Emoji_Modifier_Base}\p{Emoji_Modifier})/
+      INVISIBLE = /\p{Default_Ignorable_Code_Point}/
+      # The glyph of every font for characters that it does not have: a box.
+      MISSING = 0
       # A fallback glyph may be this much wider than its cells before it shrinks.
       TOLERANCE = 1.05
       # How many texts without a ligature to remember, for each variant.
@@ -128,26 +130,32 @@ module Obentou
 
       def imitation(variant) = { bold: variant.anybits?(BOLD), italic: variant.anybits?(ITALIC) }
 
-      def face_for(text, variant)
-        codepoint = text.ord
+      # Better the letter from another font than without its mark. +forms+ are
+      # different ways to write the same text (see forms_of).
+      def face_for(text, forms, variant)
         if text.match?(EMOJI)
           face = open_face(emoji_source)
-          return [face, {}] if face&.covers?(codepoint)
+          return [face, {}] if face&.covers?(forms.first.first)
         end
 
-        main = variant_face(variant)
-        return main if main.first.covers?(codepoint)
-
-        fallback = fallbacks_for(text).lazy.filter_map { |source| open_face(source) }
-                                      .find { |candidate| candidate.covers?(codepoint) }
-        fallback ? [fallback, imitation(variant)] : main
+        find_face(variant) { |face| forms.any? { |codes| codes.all? { |code| face.covers?(code) } } } ||
+          find_face(variant) { |face| forms.any? { |codes| face.covers?(codes.first) } } || variant_face(variant)
       end
 
-      # fontconfig can list the emoji font anywhere: the text form tries it last.
-      def fallbacks_for(text)
-        return @locator.fallbacks unless text.match?(TEXT_FORM)
+      # Returns the first face that the block accepts, or nil. Fallbacks are only
+      # looked for and opened when needed, as both are slow.
+      def find_face(variant, &accepted)
+        main = variant_face(variant)
+        return main if accepted.call(main.first)
 
-        [*(@locator.fallbacks - [emoji_source]), emoji_source].compact
+        face = [open_face(@sources[REGULAR])].compact.find(&accepted) ||
+               fallbacks.lazy.filter_map { |source| open_face(source) }.find(&accepted)
+        [face, imitation(variant)] if face
+      end
+
+      # fontconfig can list the emoji font anywhere: text fonts come first.
+      def fallbacks
+        @fallbacks ||= [*(@locator.fallbacks - [emoji_source]), emoji_source].compact
       end
 
       # Remembers a missing font too, since looking for it is slow.
@@ -179,26 +187,43 @@ module Obentou
         return [place(@boxes.draw(char), 0, 0)] if char.is_a?(Integer) && BoxDrawing.covers?(char)
 
         text = char.is_a?(String) ? char : char.chr(Encoding::UTF_8)
-        face, imitation = face_for(text, variant)
-        cells = Width.of(text)
-        return load_cluster(text, face, imitation, cells) if text.length > 1
+        forms = forms_of(text)
+        return [] if forms.first.empty?
 
-        [place_glyph(face, face.glyph_index(char), imitation, cells)].compact
+        face, imitation = face_for(text, forms, variant)
+        cells = Width.of(text)
+        if text.length > 1 && forms.any? { |codes| face.covers?(codes.first) }
+          return load_cluster(text, forms, face, imitation, cells)
+        end
+
+        [place_glyph(face, face.glyph_index(forms.first.first), imitation, cells)].compact
+      end
+
+      # The visible codepoints of a text, as they are and composed: a font can
+      # have a letter with its mark, but not the mark.
+      def forms_of(text)
+        return [text.codepoints] if text.length == 1
+
+        visible = text.gsub(INVISIBLE, "")
+        [visible.codepoints, visible.unicode_normalize(:nfc).codepoints].uniq
       end
 
       # HarfBuzz joins emoji sequences and positions marks. Without it, the
-      # characters are drawn on top of each other.
-      def load_cluster(text, face, imitation, cells)
+      # characters are drawn on top of each other. Leaves out missing marks.
+      def load_cluster(text, forms, face, imitation, cells)
         shaped = face.shape(text)
         unless shaped
-          codes = text.gsub(INVISIBLE, "").codepoints.select { |code| face.covers?(code) }
-          return codes.filter_map { |code| place_glyph(face, face.glyph_index(code), imitation, cells) }
+          codes = forms.max_by { |form| form.count { |code| face.covers?(code) }.fdiv(form.size) }
+          indexes = codes.map { |code| face.glyph_index(code) } - [MISSING]
+          return indexes.filter_map { |index| place_glyph(face, index, imitation, cells) }
         end
 
         pen = 0
         shaped.filter_map do |item|
           x = (pen + item.offset_x) / 64.0
           pen += item.advance
+          next if item.index == MISSING
+
           place_glyph(face, item.index, imitation, cells, x:, y: item.offset_y / 64.0)
         end
       end

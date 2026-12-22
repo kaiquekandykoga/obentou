@@ -9,12 +9,16 @@ class RowBuilderTest < Test::Unit::TestCase
   # Draws every character as a 5x5 glyph whose atlas column is its codepoint.
   class FakeFonts
     attr_reader :requests
+    attr_accessor :underline_y, :line_thickness
 
-    def initialize = @requests = []
+    def initialize
+      @requests = []
+      @underline_y = 17
+      @line_thickness = 1
+    end
+
     def cell_width = 10
     def cell_height = 20
-    def underline_y = 17
-    def line_thickness = 1
     def ligatures? = true
 
     def glyphs(char, variant)
@@ -26,7 +30,8 @@ class RowBuilderTest < Test::Unit::TestCase
     def ligature(text, _variant) = text == "=>" ? [glyph(999)] : nil
     def sprite(name) = glyph({ curly: 1, dotted: 2, dashed: 3 }.fetch(name))
 
-    def glyph(u) = Obentou::Font::Glyph.new(x: 1, y: 2, width: 5, height: 5, u:, v: 0, color: false)
+    # Emoji have colors.
+    def glyph(u) = Obentou::Font::Glyph.new(x: 1, y: 2, width: 5, height: 5, u:, v: 0, color: u >= 0x1F000)
   end
 
   setup do
@@ -36,9 +41,9 @@ class RowBuilderTest < Test::Unit::TestCase
   end
 
   def build(text, params = "")
-    terminal = Obentou::Terminal.new(cols: 10, rows: 1, palette: @palette)
-    terminal.feed("\e[#{params}m#{text}")
-    @row = @builder.build(terminal.screen.lines[0])
+    @terminal = Obentou::Terminal.new(cols: 10, rows: 1, palette: @palette)
+    @terminal.feed("\e[#{params}m#{text}")
+    @row = @builder.build(@terminal.screen.lines[0])
   end
 
   def quads(data)
@@ -85,6 +90,15 @@ class RowBuilderTest < Test::Unit::TestCase
     assert_not_equal rgba(@palette.foreground), faint
   end
 
+  test "faint text dims color glyphs by their alpha, and only those" do
+    bright, bright_letter = quads(build("🍱a").glyphs)
+    faint, faint_letter = quads(build("🍱a", "2").glyphs)
+    assert_equal([255, 128, 255, 255], [bright, faint, bright_letter, faint_letter].map { |quad| quad.color & 0xFF })
+    style = @terminal.screen.lines[0].styles[0]
+    assert_equal 128, quads(@builder.character("🍱".ord, style, 0x123456, 0))[0].color & 0xFF
+    assert_equal rgba(0x123456), quads(@builder.character("a".ord, style, 0x123456, 0))[0].color
+  end
+
   test "marks blinking text for the shader" do
     assert_true quads(build("a", "5").glyphs)[0].mode.anybits?(Obentou::Gpu::RowBuilder::BLINK)
   end
@@ -96,6 +110,15 @@ class RowBuilderTest < Test::Unit::TestCase
     assert_equal(2, quads(build("a", "21").glyphs).count { |quad| quad.mode.zero? })
     assert_equal(2, quads(build("ab", "4:3").glyphs).count { |quad| quad.u == 1 })
     assert_equal(2, quads(build("a", "9;53").glyphs).count { |quad| quad.mode.zero? })
+  end
+
+  data("room" => [15, 1, [15, 17]], "just enough" => [17, 1, [17, 19]], "thick" => [14, 2, [14, 18]],
+       "too low" => [18, 1, [17, 19]], "at the bottom" => [18, 2, [14, 18]], "higher than the cell" => [13, 7, [0, 14]])
+  test "a double underline is under the text, as far as the cell has room" do |(underline_y, thickness, expected)|
+    @fonts.underline_y = underline_y
+    @fonts.line_thickness = thickness
+    lines = quads(build("a", "21").glyphs).select { |quad| quad.mode.zero? }
+    assert_equal expected, lines.map(&:y).sort
   end
 
   test "underlines spaces too" do

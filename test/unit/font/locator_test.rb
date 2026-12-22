@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "tmpdir"
 
 class LocatorTest < Test::Unit::TestCase
   # Knows its files without looking at the disk.
@@ -71,6 +72,88 @@ class LocatorTest < Test::Unit::TestCase
   )
   test "chooses the usual weight of each style" do |(styles, expected)|
     assert_equal expected, FakeStyles.new(*styles).names
+  end
+
+  data(
+    "bold only" => [%w[Bold], ["Bold", "Bold", nil, nil]],
+    "italic only" => [%w[Italic], ["Italic", nil, "Italic", nil]],
+    "bold and italic" => [["Bold", "Bold Italic", "Italic"], ["Bold", "Bold", "Italic", "Bold Italic"]],
+    "no upright face" => [["Bold Italic", "Italic"], ["Italic", nil, "Italic", "Bold Italic"]],
+    "bold italic only" => [["Bold Italic"], ["Bold Italic"] * 4]
+  )
+  test "takes the closest face when a family has no regular one" do |(styles, expected)|
+    assert_equal expected, FakeStyles.new(*styles).names
+  end
+
+  # Knows the family of every file.
+  class FakeFamilies < FakeLocator
+    def initialize(files)
+      super(*files.keys)
+      @families = files
+    end
+
+    def faces_of(path, wanted)
+      return [] unless normalize(@families.fetch(path)) == wanted
+
+      [Candidate.new(source: Obentou::Font::Source.new(path:, index: 0), bold: false, italic: false, style: "")]
+    end
+  end
+
+  data("first" => ["Menlo, Monaco", "/f/Menlo.ttc"], "second" => ["JetBrains Mono, Menlo", "/f/Menlo.ttc"],
+       "empty names" => [", ,Monaco,", "/f/Monaco.ttf"], "other file name" => ["No Font,Odd One", "/f/x.ttf"])
+  test "takes the first family of a list that exists" do |(list, expected)|
+    locator = FakeFamilies.new("/f/Menlo.ttc" => "Menlo", "/f/Monaco.ttf" => "Monaco", "/f/x.ttf" => "Odd One")
+    assert_equal expected, locator.family(list).first.path
+  end
+
+  data("list" => "No Font, Odd One", "nothing" => "", "comma" => ",")
+  test "names all families of a list when none exists" do |list|
+    error = assert_raise(Obentou::Font::NotFound) { FakeFamilies.new("/f/Menlo.ttc" => "Menlo").family(list) }
+    assert_equal "font not found: #{list}", error.message
+  end
+
+  data("binary name" => "/f/\xFF\xFE.ttf", "other encoding" => "/f/caf\xE9.ttf".dup.force_encoding("US-ASCII"))
+  test "a file name that is not valid does not stop the search" do |broken|
+    locator = FakeFamilies.new(broken => "Broken", "/f/Menlo.ttc" => "Menlo", "/f/x.ttf" => "日本")
+    assert_equal(["/f/Menlo.ttc", "/f/x.ttf"], %w[Menlo 日本].map { |name| locator.family(name).first.path })
+    assert_equal(["/f/Menlo.ttc"], locator.fallbacks.map(&:path))
+  end
+
+  test "finds files whatever the case of their extension" do
+    home = Dir.home
+    Dir.mktmpdir do |directory|
+      ENV["HOME"] = directory
+      fonts = File.join(directory, "Library/Fonts/Sub")
+      FileUtils.mkdir_p(fonts)
+      %w[a.ttf b.TTF c.Otf d.TTC e.txt f].each { |name| File.write(File.join(fonts, name), "") }
+      found = Obentou::Font::Locator.new(platform: :macos).send(:font_files).grep(/\A#{Regexp.escape(directory)}/)
+      assert_equal %w[a.ttf b.TTF c.Otf d.TTC], found.map { |path| File.basename(path) }.sort
+    end
+  ensure
+    ENV["HOME"] = home
+  end
+
+  # Answers like fontconfig for one family: with the closest style it has.
+  class FakeStylesOfFontconfig < Obentou::Font::Locator
+    def initialize(answers)
+      super(platform: :linux)
+      @answers = answers
+    end
+
+    def fontconfig(pattern)
+      name = @answers.fetch(pattern.delete_prefix("Demo:"), "other")
+      [Obentou::Font::Source.new(path: name, index: 0)]
+    end
+  end
+
+  data(
+    "all" => [%w[r b i bi], %w[r b i bi]], "regular only" => [%w[r r r r], ["r", nil, nil, nil]],
+    "no italics" => [%w[r b r b], ["r", "b", nil, nil]], "no bold" => [%w[r r i i], ["r", nil, "i", nil]],
+    "no bold italic" => [%w[r b i b], ["r", "b", "i", nil]], "only bold italic" => [%w[r x x x], %w[r x x x]]
+  )
+  test "a style that fontconfig replaces by another one is missing" do |(answers, expected)|
+    locator = FakeStylesOfFontconfig.new(%w[regular bold italic bold:italic].zip(answers).to_h)
+    assert_equal(expected, locator.family("Demo").map { |source| source&.path })
   end
 
   # Answers like fontconfig and records the patterns.

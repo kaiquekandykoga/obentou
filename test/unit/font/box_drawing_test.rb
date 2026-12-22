@@ -56,6 +56,37 @@ class BoxDrawingTest < Test::Unit::TestCase
     end
   end
 
+  DASHED = { across: %w[┄ ┅ ┈ ┉ ╌ ╍], down: %w[┆ ┇ ┊ ┋ ╎ ╏] }.freeze
+
+  # The dashes of a line and the gaps between them, as runs of pixels.
+  def dashes(char, direction, length)
+    size = direction == :across ? [length, 16] : [8, length]
+    rows = Obentou::Font::BoxDrawing.new(*size).draw(char.ord).pixels.bytes.each_slice(size[0]).to_a
+    rows = rows.transpose if direction == :down
+    rows.max_by(&:sum).chunk_while { |a, b| a == b }.to_a
+  end
+
+  test "dashed lines are visible in cells of any size" do
+    DASHED.each do |direction, chars|
+      chars.product((1..12).to_a).each do |char, length|
+        assert_true dashes(char, direction, length).any? { |run| run[0].positive? }, "#{char}, length #{length}"
+      end
+    end
+  end
+
+  test "dashed lines have all of their dashes when there is room" do
+    { "┄" => 3, "┈" => 4, "╌" => 2 }.each do |char, count|
+      ((count * 2)..40).each do |length|
+        assert_equal count, dashes(char, :across, length).count { |run| run[0].positive? }, "#{char}, length #{length}"
+      end
+    end
+  end
+
+  test "dashes keep their size in normal cells" do
+    line = ->(char, length) { dashes(char, :across, length).flatten.map { |value| value.zero? ? "." : "#" }.join }
+    assert_equal ["##.##.###.", "#.#.#.#.", "###.###."], [line.call("┄", 10), line.call("┈", 8), line.call("╌", 8)]
+  end
+
   test "covers only what it can draw" do
     assert_true Obentou::Font::BoxDrawing.covers?("┼".ord)
     assert_true Obentou::Font::BoxDrawing.covers?(0xE0B0)

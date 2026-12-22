@@ -121,7 +121,9 @@ module Obentou
         length = across ? @width : @height
         from = center(across ? @height : @width, thickness(weight))
         to = from + thickness(weight)
-        gap = [length / (count * 4), 1].max
+        # A dash and its gap need a pixel each: small cells have fewer dashes, or a solid line.
+        count = (length / 2).clamp(1, count)
+        gap = [length / (count * 4), 1].max.clamp(0, length - 1)
         count.times do |index|
           first = (index * length / count) + (gap / 2)
           last = ((index + 1) * length / count) - (gap - (gap / 2))

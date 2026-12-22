@@ -64,6 +64,36 @@ class WindowTest < Test::Unit::TestCase
     assert_equal "[1, 0, 1]", output.strip
   end
 
+  # Sends the event for long unfinished text, with text that belongs to SDL.
+  LONG_PREEDIT = <<~'RUBY'
+    require "obentou"
+    begin
+      window = Obentou::Window.new(width: 100, height: 100, title: "test", hidden: true)
+    rescue Obentou::Error => e
+      puts "no display: #{e.message}"
+      exit
+    end
+    library = Obentou::Native::Sdl::LIBRARY.open
+    pointer = Fiddle::TYPE_VOIDP
+    hint = Fiddle::Function.new(library["SDL_GetHint"], [pointer], pointer).call("SDL_IME_SUPPORT_EXTENDED_TEXT")
+    puts hint.null? ? "no hint" : hint.to_s
+    copy = Fiddle::Function.new(library["SDL_strdup"], [pointer], pointer).call("x" * 1000)
+    event = Obentou::Native::Sdl::Records::LongTextEditingEvent.malloc(Fiddle::RUBY_FREE)
+    event.type = 0x305
+    event.text = copy
+    Obentou::Native::Sdl.push_event(Fiddle::Pointer[event.to_ptr[0, event.class.size].ljust(64, "\0")])
+    preedit = window.wait_events(1000).find { |name, _| name == :preedit }
+    window.close
+    puts preedit == [:preedit, "x" * 1000]
+  RUBY
+
+  test "asks SDL for unfinished text of any length" do
+    output, status = run_child(LONG_PREEDIT)
+    omit(output) if output.start_with?("no display") && !ENV["OBENTOU_REQUIRE_DISPLAY"]
+    assert_not_nil status, "the window froze"
+    assert_equal %w[1 true], output.split
+  end
+
   private
 
   # Returns the output and the status, which is nil when the child had to be killed.

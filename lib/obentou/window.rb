@@ -12,6 +12,7 @@ module Obentou
     KEY_DOWN = 0x300
     TEXT_EDITING = 0x302
     TEXT_INPUT = 0x303
+    LONG_TEXT_EDITING = 0x305
     MOUSE_MOTION = 0x400
     MOUSE_DOWN = 0x401
     MOUSE_UP = 0x402
@@ -24,7 +25,8 @@ module Obentou
     IBEAM_CURSOR = 1
 
     HINTS = {
-      "SDL_IME_SHOW_UI" => "1", "SDL_VIDEO_ALLOW_SCREENSAVER" => "1", "SDL_APP_NAME" => "obentou",
+      "SDL_IME_SHOW_UI" => "1", "SDL_IME_SUPPORT_EXTENDED_TEXT" => "1",
+      "SDL_VIDEO_ALLOW_SCREENSAVER" => "1", "SDL_APP_NAME" => "obentou",
       "SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR" => "0", "SDL_NO_SIGNAL_HANDLERS" => "1"
     }.freeze
 
@@ -85,7 +87,7 @@ module Obentou
       pointer = Sdl.get_clipboard_text
       return "" if pointer.null?
 
-      pointer.to_s.force_encoding(Encoding::UTF_8).scrub.tap { Sdl.free(pointer) }
+      take_string(pointer).scrub
     end
 
     def clipboard=(text)
@@ -147,6 +149,7 @@ module Obentou
       when KEY_DOWN then key_event(event)
       when TEXT_INPUT then [:text, text_of(event)]
       when TEXT_EDITING then [:preedit, text_of(event)]
+      when LONG_TEXT_EDITING then long_preedit_event(event)
       when MOUSE_MOTION then [:mouse_move, *event.unpack("l2", offset: 20)]
       when MOUSE_DOWN then mouse_event(:mouse_down, event)
       when MOUSE_UP then mouse_event(:mouse_up, event)
@@ -157,9 +160,20 @@ module Obentou
 
     def text_of(event) = event.unpack1("Z32", offset: 12).force_encoding(Encoding::UTF_8).scrub
 
+    # Text that does not fit in the usual event, since version 2.0.22 of SDL.
+    def long_preedit_event(event)
+      record = Sdl::Records::LongTextEditingEvent.new(Fiddle::Pointer[event])
+      [:preedit, take_string(record.text).scrub]
+    end
+
+    # Reads a string that SDL has left to us.
+    def take_string(pointer)
+      pointer.to_s.force_encoding(Encoding::UTF_8).tap { Sdl.free(pointer) }
+    end
+
     def key_event(event)
-      symbol, modifiers = event.unpack("lS", offset: 20)
-      press = Input::KeyPress.from_sdl(symbol, modifiers)
+      scancode, symbol, modifiers = event.unpack("l2S", offset: 16)
+      press = Input::KeyPress.from_sdl(symbol, modifiers, scancode)
       [:key, press] if press
     end
 
@@ -179,10 +193,7 @@ module Obentou
     end
 
     def drop_event(event)
-      pointer = Fiddle::Pointer.new(event.unpack1("J", offset: 8))
-      path = pointer.to_s.force_encoding(Encoding::UTF_8)
-      Sdl.free(pointer)
-      [:drop, path]
+      [:drop, take_string(Fiddle::Pointer.new(event.unpack1("J", offset: 8)))]
     end
   end
 end

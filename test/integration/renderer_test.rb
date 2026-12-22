@@ -3,11 +3,14 @@
 require "test_helper"
 
 # Draws in a window that is never shown and looks at the pixels.
-class RendererTest < Test::Unit::TestCase
+module RendererHelpers
   WIDTH = 400
   HEIGHT = 200
 
-  class << self
+  def self.included(test_case) = test_case.extend(SharedWindow)
+
+  # Opening a window is slow: the tests of a class use the same one.
+  module SharedWindow
     attr_reader :window, :renderer, :fonts, :problem
 
     def startup
@@ -23,7 +26,7 @@ class RendererTest < Test::Unit::TestCase
     end
   end
 
-  setup do
+  def setup
     problem = self.class.problem
     flunk(problem) if problem && ENV["OBENTOU_REQUIRE_DISPLAY"]
     omit(problem) if problem
@@ -57,6 +60,18 @@ class RendererTest < Test::Unit::TestCase
     ys = (0...@fonts.cell_height).map { |y| y + (row * @fonts.cell_height) }
     xs.product(ys).map { |x, y| pixel(x, y) }
   end
+
+  # An image from the colors of its pixels.
+  def picture(width, height, channels: 4, &color)
+    pixels = Array.new(height) { |y| Array.new(width) { |x| color.call(x, y) } }.flatten
+    Obentou::Graphics::Image.new(width:, height:, channels:, pixels: pixels.pack("C*"))
+  end
+
+  def solid(*color) = picture(1, 1, channels: 3) { color }
+end
+
+class RendererTest < Test::Unit::TestCase
+  include RendererHelpers
 
   test "draws the window background" do
     draw
@@ -295,9 +310,163 @@ class RendererTest < Test::Unit::TestCase
     end
   end
 
+  test "dims a color emoji with the text around it" do
+    @terminal.palette.background = 0x000000
+    @terminal.feed("🍱")
+    draw
+    omit("no color font here") if @fonts.glyphs("🍱".ord, 0).none?(&:color)
+    bright = cell_colors(0, 0)
+    @terminal.feed("\e[H\e[2m🍱")
+    draw
+    channels = ->(colors) { colors.flat_map { |color| [color >> 16, (color >> 8) & 0xFF, color & 0xFF] } }
+    channels.call(bright).zip(channels.call(cell_colors(0, 0))) { |full, dim| assert_in_delta full / 2.0, dim, 2 }
+  end
+
   test "reports no OpenGL errors" do
+    @terminal.place_image(solid(1, 2, 3), width: 9, height: 9, z: -2_000_000_000)
     @terminal.feed("text \e[4:3mcurly\e[0m 弁当 🍱 == =>")
     draw(cursor: true, preedit: "べ")
     assert_equal 0, Obentou::Native::Gl.get_error
+  end
+end
+
+class RendererImageTest < Test::Unit::TestCase
+  include RendererHelpers
+
+  # The pixels of a part of the picture, starting in its top left corner.
+  def colors_of(width, height) = (0...width).to_a.product((0...height).to_a).map { |x, y| pixel(x, y) }.uniq
+
+  test "a scaled image has no dark edge around what is transparent" do
+    @terminal.palette.background = 0xffffff
+    image = picture(8, 8) { |x, y| x.between?(2, 5) && y.between?(2, 5) ? [255] * 4 : [0] * 4 }
+    @terminal.place_image(image, width: 100, height: 100)
+    draw
+    assert_equal([0xffffff], colors_of(100, 100))
+  end
+
+  test "a scaled image fades from opaque to transparent" do
+    @terminal.palette.background = 0x000000
+    @terminal.place_image(picture(2, 1) { |x, _| x.zero? ? [255] * 4 : [0] * 4 }, width: 100, height: 40)
+    draw
+    levels = (0...100).map { |x| pixel(x, 0) & 0xFF }
+    assert_equal [255, 0], [levels.first, levels.last]
+    assert_equal levels.sort.reverse, levels
+    assert_in_delta 128, levels[50], 4
+  end
+
+  test "a part of an image has nothing of what is next to it" do
+    image = picture(8, 8, channels: 3) { |x, y| x < 4 && y < 4 ? [255, 0, 0] : [0, 0, 255] }
+    @terminal.place_image(image, width: 100, height: 100, source: [0, 0, 4, 4])
+    draw
+    assert_equal([0xff0000], colors_of(100, 100))
+    @terminal.feed("\e[2J\e[H")
+    @terminal.place_image(image, width: 100, height: 100, source: [4, 0, 4, 8])
+    draw
+    assert_equal([0x0000ff], colors_of(100, 100))
+  end
+
+  # Neighbours have very different colors.
+  def stripes = picture(8, 8, channels: 3) { |x, y| [x * 36, x.odd? ? 255 : 0, y * 36] }
+
+  # The highest difference between a channel of the two pictures, outside of the given cells of the first row.
+  def difference(before, after, hole)
+    (0...(@fonts.cell_height * 2)).to_a.product((0...WIDTH).to_a).filter_map do |y, x|
+      next if y < @fonts.cell_height && hole.include?(x / @fonts.cell_width)
+
+      offset = ((y * WIDTH) + x) * 4
+      before.byteslice(offset, 3).bytes.zip(after.byteslice(offset, 3).bytes).map { |a, b| (a - b).abs }.max
+    end.max
+  end
+
+  # Of 8 pixels in 20 cells, a cell shows 0.4.
+  data("middle" => [[7, 3]], "less than a pixel at the left" => [[1, 2]], "less than a pixel at the right" => [[18, 1]],
+       "less than a pixel in the middle" => [[4, 1], [6, 3]], "at the edge of a pixel" => [[5, 5]])
+  test "the rest of an image looks the same after text has replaced a part" do |holes|
+    placement = @terminal.place_image(stripes, width: @fonts.cell_width * 20, height: @fonts.cell_height * 2,
+                                               move: :stay, erasable: true)
+    draw
+    before = @image.pixels
+    pieces = holes.reduce([placement]) do |rest, (first, count)|
+      rest.flat_map { |piece| piece.without(placement.row, first, count) }
+    end
+    @terminal.screen.placements.replace(pieces)
+    draw
+    holes.map(&:first).each { |col| assert_equal @terminal.palette.background, cell(col, 0) }
+    hole = holes.flat_map { |first, count| [*first...(first + count)] }
+    assert_operator difference(before, @image.pixels, hole), :<=, 1
+  end
+
+  data("inside of pixels" => [2.5, 3.2, [2, 3, 4, 5]], "less than a pixel" => [2.2, 0.5, [2]],
+       "a bit too long" => [1, 2.0000002, [1, 2]], "a bit too early" => [2.9999998, 2, [3, 4]],
+       "whole" => [1, 2, [1, 2]])
+  test "a part of an image shows only the pixels that it touches" do |(left, width, columns)|
+    # The last one is blue, the others are green, and what must not be seen is red.
+    image = picture(8, 1, channels: 3) do |x, _|
+      next [255, 0, 0] unless columns.include?(x)
+
+      x == columns.last ? [0, 0, 255] : [0, 255, 0]
+    end
+    @terminal.place_image(image, width: 160, height: 10, source: [left, 0, width, 1])
+    draw
+    assert_equal([0], colors_of(160, 10).map { |color| color >> 16 }.uniq)
+    assert_equal 0x0000ff, pixel(159, 0)
+  end
+
+  test "an image in its own size keeps its pixels" do
+    image = picture(16, 16, channels: 3) { |x, y| [x * 16, y * 16, (x + y).odd? ? 255 : 0] }
+    @terminal.place_image(image, width: 16, height: 16)
+    draw
+    expected = (0...16).to_a.product((0...16).to_a).map { |x, y| Obentou::Color.rgb(x * 16, y * 16, (x + y) % 2 * 255) }
+    assert_equal(expected, (0...16).to_a.product((0...16).to_a).map { |x, y| pixel(x, y) })
+  end
+
+  test "images stay inside the grid" do
+    padding = 10
+    right = padding + (20 * @fonts.cell_width)
+    bottom = padding + (5 * @fonts.cell_height)
+    background = @terminal.palette.background
+    @terminal.place_image(solid(0, 0, 255), width: WIDTH, height: HEIGHT, move: :stay)
+    @terminal.feed("\e[5;1H\n")
+    draw(padding:)
+    assert_equal [0x0000ff] * 2, [pixel(padding, padding), pixel(right - 1, bottom - 1)]
+    assert_equal [background] * 4, [pixel(padding, padding - 1), pixel(padding - 1, padding), pixel(right, padding),
+                                    pixel(padding, bottom)]
+  end
+
+  test "only images are cut off at the grid" do
+    @terminal.place_image(solid(0, 0, 255), width: 10, height: 10, z: 1)
+    draw(padding: 10)
+    @terminal.palette.background = 0x123456
+    draw(padding: 10)
+    assert_equal [0x123456] * 2, [pixel(0, 0), pixel(WIDTH - 1, HEIGHT - 1)]
+  end
+
+  data("lowest above" => [-1_073_741_824, 0x0000ff], "highest below" => [-1_073_741_825, 0x00ff00])
+  test "draws images with a very low z under the background of cells" do |(z, expected)|
+    @terminal.feed("\e[48;2;0;255;0m \e[0m\e[H")
+    size = { width: @fonts.cell_width * 2, height: @fonts.cell_height }
+    @terminal.place_image(solid(0, 0, 255), **size, z:, move: :stay)
+    draw
+    assert_equal [expected, 0x0000ff], [cell(0, 0), cell(1, 0)]
+  end
+
+  def animation(plays:)
+    frames = [["\xFF\x00\x00".b, 100], ["\x00\xFF\x00".b, 100]].map do |pixels, delay|
+      Obentou::Graphics::Frame.new(pixels:, delay:)
+    end
+    Obentou::Graphics::Image.new(width: 1, height: 1, channels: 3, frames:, plays:)
+  end
+
+  test "an animation goes on while its image is out of view" do
+    @terminal.place_image(animation(plays: 1), width: 40, height: 40)
+    draw(time: 1000)
+    assert_equal 0xff0000, cell(0, 0)
+    @terminal.feed("\e[5;1H#{"\n" * 10}")
+    draw(time: 1050)
+    assert_equal @terminal.palette.background, cell(0, 0)
+    @terminal.screen.scroll_viewport(100)
+    draw(time: 5000)
+    assert_equal 0x00ff00, cell(0, 0)
+    assert_nil self.class.renderer.next_frame_in
   end
 end

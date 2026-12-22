@@ -98,6 +98,28 @@ class FontIntegrationTest < Test::Unit::TestCase
     assert_equal 1, pictures.uniq.size
   end
 
+  data("pepper" => "\u{1F336}", "detective" => "\u{1F575}", "rainbow flag" => "\u{1F3F3}\u200D\u{1F308}",
+       "pointing up" => "\u{261D}\u{1F3FD}", "ball" => "\u{26F9}\u{1F3FD}")
+  test "draws every emoji that the emoji font has as one picture" do |char|
+    omit("other systems can have a text font with it") unless Obentou::Platform.macos?
+    assert_equal([true], @fonts.glyphs(char.length == 1 ? char.ord : char, 0).map(&:color))
+  end
+
+  test "leaves out a mark that no font has" do
+    omit("other systems can have a font with it") unless Obentou::Platform.macos?
+    assert_equal 1, @fonts.glyphs("a\u1AB0", 0).size
+  end
+
+  test "uses a family that has only a bold face" do
+    omit("the font is part of macOS") unless Obentou::Platform.macos?
+    @fonts.close
+    @fonts = Obentou::Font::Collection.new(size: 28, family: "DIN Alternate")
+    pictures = variants("R", @fonts.mask_atlas).map(&:last)
+    assert_equal pictures[0], pictures[1]
+    assert_equal pictures[2], pictures[3]
+    assert_not_equal pictures[0], pictures[2]
+  end
+
   test "reports a font that does not exist" do
     omit("fontconfig always finds a substitute") unless Obentou::Platform.macos?
     assert_raise(Obentou::Font::NotFound) { Obentou::Font::Collection.new(size: 28, family: "No Such Font") }
@@ -222,6 +244,71 @@ class BitmapFontTest < Test::Unit::TestCase
     assert_equal [EMOJI], drawn("⌚\uFE0E")
   end
 
+  test "takes any character from the emoji font when no other has it, and only then" do
+    main = write_font("main", { "0" => LETTER_A })
+    emoji = write_font("emoji", { "\u{1F336}" => EMOJI, "\u{1F3F3}" => EMOJI, "\u{1F308}" => EMOJI })
+    collection(main:, emoji:)
+    assert_equal [EMOJI], drawn("\u{1F336}")
+    assert_equal [EMOJI], drawn("\u{1F3F3}\u200D\u{1F308}").uniq
+    @fonts.close
+    collection(main:, emoji:, fallbacks: [emoji, write_font("text", { "\u{1F336}" => TEXT })])
+    assert_equal [TEXT], drawn("\u{1F336}")
+  end
+
+  test "takes an emoji with a skin tone from the emoji font" do
+    collection(main: write_font("main", { "0" => LETTER_A, "\u261D" => LETTER_A }),
+               emoji: write_font("emoji", { "\u261D" => EMOJI, "\u{1F3FD}" => EMOJI }))
+    assert_equal [LETTER_A], drawn("\u261D")
+    assert_equal [EMOJI], drawn("\u261D\u{1F3FD}").uniq
+  end
+
+  # Runs the block as on a system that has no HarfBuzz, if asked to.
+  def with_harfbuzz(available)
+    library = Obentou::Native::HarfBuzz
+    omit("HarfBuzz is not installed") if available && !library.load
+    loaded = library.load
+    library.instance_variable_set(:@loaded, available)
+    yield
+  ensure
+    library.instance_variable_set(:@loaded, loaded)
+  end
+
+  HARFBUZZ = { "with HarfBuzz" => true, "without HarfBuzz" => false }.freeze
+  MARK = (%w[18] * 8).freeze
+
+  data(HARFBUZZ)
+  test "takes a character and its marks from a font that has all of them" do |available|
+    main = write_font("main", { "0" => LETTER_A, "a" => LETTER_A, "\u0301" => MARK })
+    collection(main:, fallbacks: [write_font("part", { "\u20D0" => EMOJI }),
+                                  write_font("all", { "a" => TEXT, "\u20D0" => MARK, "\u0301" => EMOJI })])
+    with_harfbuzz(available) do
+      assert_equal [TEXT, MARK], drawn("a\u20D0")
+      assert_equal [LETTER_A, MARK], drawn("a\u0301"), "the main font comes first"
+      assert_equal [LETTER_A], drawn("a\u{E0100}"), "a selector is not a mark"
+    end
+  end
+
+  data(HARFBUZZ)
+  test "leaves out marks that no font has, but not the character" do |available|
+    box = EMOJI # FreeType draws the first character of these fonts for a missing one.
+    collection(main: write_font("main", { "0" => box, "a" => LETTER_A, "\u0301" => MARK }),
+               fallbacks: [write_font("other", { "\u20D0" => TEXT, "b" => TEXT })])
+    with_harfbuzz(available) do
+      assert_equal [LETTER_A], drawn("a\u20D0")
+      assert_equal [LETTER_A, MARK], drawn("a\u20D0\u0301")
+      assert_equal [TEXT], drawn("b\u0301")
+      assert_equal [box], drawn("c\u0301")
+      assert_equal [box], drawn("c")
+    end
+  end
+
+  data(HARFBUZZ)
+  test "takes a letter with its mark in one piece from the main font" do |available|
+    collection(main: write_font("main", { "0" => TEXT, "e" => TEXT, "é" => LETTER_A }),
+               fallbacks: [write_font("other", { "0" => EMOJI, "e" => EMOJI, "\u0301" => EMOJI })])
+    with_harfbuzz(available) { assert_equal [LETTER_A], drawn("e\u0301") }
+  end
+
   test "leaves out a cluster when only a part of it fits on the atlas" do
     collection(main: write_font("main", { "0" => LETTER_A, "x" => LETTER_A, "\u0301" => TEXT }), atlas_size: 9)
     assert_empty @fonts.glyphs("x\u0301", 0)
@@ -244,6 +331,15 @@ class BitmapFontTest < Test::Unit::TestCase
     @fonts.close
     collection(main: write_font("solid", { "0" => EMOJI }))
     assert_equal [SOLID_BOLD], drawn("0", 3)
+  end
+
+  test "imitates a style with the regular face when the face of that style lacks a character" do
+    main = write_font("main", { "0" => LETTER_A, "x" => EMOJI })
+    styled = write_font("styled", { "0" => TEXT })
+    collection(main:, bold: styled, fallbacks: [write_font("other", { "x" => LETTER_A })])
+    assert_equal [TEXT], drawn("0", 1)
+    assert_equal [SOLID_BOLD], drawn("x", 1)
+    assert_equal [SOLID_BOLD], drawn("x", 3)
   end
 
   test "imitates bold for a fallback font, also when the main font has a bold face" do

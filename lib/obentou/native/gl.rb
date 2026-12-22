@@ -13,6 +13,7 @@ module Obentou
       ONE = 1
       ONE_MINUS_SRC_ALPHA = 0x303
       BLEND = 0xBE2
+      SCISSOR_TEST = 0xC11
       UNPACK_ALIGNMENT = 0xCF5
       PACK_ALIGNMENT = 0xD05
       TEXTURE_2D = 0xDE1
@@ -27,12 +28,8 @@ module Obentou
       RENDERER = 0x1F01
       VERSION_STRING = 0x1F02
       NEAREST = 0x2600
-      LINEAR = 0x2601
       TEXTURE_MAG_FILTER = 0x2800
       TEXTURE_MIN_FILTER = 0x2801
-      TEXTURE_WRAP_S = 0x2802
-      TEXTURE_WRAP_T = 0x2803
-      CLAMP_TO_EDGE = 0x812F
       RGB8 = 0x8051
       RGBA8 = 0x8058
       R8 = 0x8229
@@ -52,7 +49,7 @@ module Obentou
         glBlendFunc: [[UINT, UINT]], glBufferData: [[UINT, LONG, POINTER, UINT]], glClear: [[UINT]],
         glClearColor: [[FLOAT, FLOAT, FLOAT, FLOAT]], glCompileShader: [[UINT]], glCreateProgram: [[], UINT],
         glCreateShader: [[UINT], UINT], glDeleteFramebuffers: [[INT, POINTER]],
-        glDeleteTextures: [[INT, POINTER]], glDrawArrays: [[UINT, INT, INT]],
+        glDeleteTextures: [[INT, POINTER]], glDisable: [[UINT]], glDrawArrays: [[UINT, INT, INT]],
         glDrawArraysInstanced: [[UINT, INT, INT, INT]], glEnable: [[UINT]], glEnableVertexAttribArray: [[UINT]],
         glFinish: [[]], glFramebufferTexture2D: [[UINT, UINT, UINT, UINT, INT]], glGenBuffers: [[INT, POINTER]],
         glGenFramebuffers: [[INT, POINTER]], glGenTextures: [[INT, POINTER]], glGenVertexArrays: [[INT, POINTER]],
@@ -61,7 +58,7 @@ module Obentou
         glGetShaderiv: [[UINT, UINT, POINTER]], glGetString: [[UINT], POINTER],
         glGetUniformLocation: [[UINT, POINTER], INT], glLinkProgram: [[UINT]], glPixelStorei: [[UINT, INT]],
         glReadPixels: [[INT, INT, INT, INT, UINT, UINT, POINTER]],
-        glShaderSource: [[UINT, INT, POINTER, POINTER]],
+        glScissor: [[INT, INT, INT, INT]], glShaderSource: [[UINT, INT, POINTER, POINTER]],
         glTexImage2D: [[UINT, INT, INT, INT, INT, INT, UINT, UINT, POINTER]],
         glTexParameteri: [[UINT, UINT, INT]],
         glTexSubImage2D: [[UINT, INT, INT, INT, INT, INT, UINT, UINT, POINTER]],

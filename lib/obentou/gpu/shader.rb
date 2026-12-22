@@ -51,6 +51,7 @@ module Obentou
         }
       GLSL
 
+      # Sizes on the image are in pixels.
       IMAGE_VERTEX = <<~GLSL
         #version 330 core
         uniform vec2 viewport;
@@ -66,15 +67,28 @@ module Obentou
         }
       GLSL
 
+      # Blends the four closest pixels, as GL_LINEAR does, but only those between
+      # the first and the last one of +limits+ (left, top, right, bottom), and
+      # weighted by their alpha: transparent ones have no color.
       IMAGE_FRAGMENT = <<~GLSL
         #version 330 core
         in vec2 position_on_image;
+        uniform vec4 limits;
         uniform sampler2D image;
         out vec4 result;
 
+        vec4 pixel(ivec2 position) {
+          vec4 color = texelFetch(image, clamp(position, ivec2(limits.xy), ivec2(limits.zw)), 0);
+          return vec4(color.rgb * color.a, color.a);
+        }
+
         void main() {
-          vec4 color = texture(image, position_on_image);
-          result = vec4(color.rgb * color.a, color.a);
+          vec2 position = position_on_image - 0.5;
+          ivec2 corner = ivec2(floor(position));
+          vec2 part = fract(position);
+          vec4 upper = mix(pixel(corner), pixel(corner + ivec2(1, 0)), part.x);
+          vec4 lower = mix(pixel(corner + ivec2(0, 1)), pixel(corner + ivec2(1, 1)), part.x);
+          result = mix(upper, lower, part.y);
         }
       GLSL
 

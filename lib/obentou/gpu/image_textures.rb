@@ -6,13 +6,16 @@ module Obentou
     class ImageTextures
       Gl = Native::Gl
 
-      Entry = Struct.new(:name, :frame, :started_at)
+      Entry = Struct.new(:name, :frame)
 
       # Milliseconds until an animation needs another picture, or nil.
       attr_reader :next_frame_in
 
       def initialize
         @entries = {}.compare_by_identity
+        # Outlives the textures, so that an animation goes on while it is out of
+        # view, but does not keep the images.
+        @started_at = ObjectSpace::WeakKeyMap.new
       end
 
       # Prepares the images that are about to be drawn and frees the others.
@@ -20,30 +23,28 @@ module Obentou
         images = images.uniq(&:object_id)
         release_all_but(images)
         @next_frame_in = nil
-        images.each { |image| update(image, @entries[image] ||= create(image, time), time) }
+        images.each { |image| update(image, @entries[image] ||= create(image), time) }
       end
 
       def [](image) = @entries.fetch(image).name
 
       private
 
-      def create(image, time)
+      def create(image)
         name = Gl.generate(:textures)
         Gl.bind_texture(Gl::TEXTURE_2D, name)
-        Gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_MIN_FILTER, Gl::LINEAR)
-        Gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_MAG_FILTER, Gl::LINEAR)
-        Gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_WRAP_S, Gl::CLAMP_TO_EDGE)
-        Gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_WRAP_T, Gl::CLAMP_TO_EDGE)
+        # The shader filters. The default would need smaller copies of the image.
+        Gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_MIN_FILTER, Gl::NEAREST)
         internal, format = formats(image)
         Gl.tex_image2d(Gl::TEXTURE_2D, 0, internal, image.width, image.height, 0, format, Gl::UNSIGNED_BYTE,
                        image.pixels)
-        Entry.new(name:, frame: 0, started_at: time)
+        Entry.new(name:, frame: 0)
       end
 
       def update(image, entry, time)
         return unless image.animated?
 
-        elapsed = time - entry.started_at
+        elapsed = time - (@started_at[image] ||= time)
         @next_frame_in = [@next_frame_in, image.time_to_next_frame(elapsed)].compact.min
         frame = image.frame_index(elapsed)
         return if frame == entry.frame

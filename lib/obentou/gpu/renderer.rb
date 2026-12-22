@@ -16,6 +16,10 @@ module Obentou
         [3, 1, Gl::UNSIGNED_INT, 0, 20]
       ].freeze
       ROW_ATTRIBUTE = 4
+      # The Kitty protocol draws images with a lower z under the backgrounds of cells.
+      LOWEST_Z_ABOVE_BACKGROUNDS = -(2**30)
+      # In pixels of an image. A part that ends this close to a pixel does not touch it.
+      ROUNDING_ERROR = 1e-3
 
       attr_reader :fonts
 
@@ -56,9 +60,10 @@ module Obentou
         upload_atlases
         placements = terminal.screen.visible_placements
         @images.prepare(placements.map(&:image), view.time)
-        below, above = in_drawing_order(placements).partition { |placement| placement.z.negative? }
+        lowest, below, above = layers(placements)
 
         clear(terminal.palette.background, view)
+        draw_placements(lowest, terminal.screen, view)
         draw_rows(rows, :backgrounds, view)
         draw_placements(below, terminal.screen, view)
         draw_selection(view)
@@ -235,6 +240,12 @@ module Obentou
         placements.each_with_index.sort_by { |placement, index| [placement.z, index] }.map(&:first)
       end
 
+      # The images under the backgrounds, under the text and over the text.
+      def layers(placements)
+        below, above = in_drawing_order(placements).partition { |placement| placement.z.negative? }
+        [*below.partition { |placement| placement.z < LOWEST_Z_ABOVE_BACKGROUNDS }, above]
+      end
+
       def draw_placements(placements, screen, view)
         return if placements.empty?
 
@@ -243,7 +254,17 @@ module Obentou
         @pictures.set(:image, 0)
         Gl.active_texture(Gl::TEXTURE0)
         Gl.bind_vertex_array(@empty_array)
-        placements.each { |placement| draw_placement(placement, screen, view) }
+        inside_grid(screen, view) { placements.each { |placement| draw_placement(placement, screen, view) } }
+      end
+
+      # Images can be larger than the grid, or partly scrolled out of it.
+      def inside_grid(screen, view)
+        width = screen.cols * @fonts.cell_width
+        height = screen.rows * @fonts.cell_height
+        Gl.enable(Gl::SCISSOR_TEST)
+        Gl.scissor(view.padding, view.height - view.padding - height, width, height) # From the bottom.
+        yield
+        Gl.disable(Gl::SCISSOR_TEST)
       end
 
       def draw_placement(placement, screen, view)
@@ -253,10 +274,23 @@ module Obentou
         top = view.padding + ((placement.row - screen.viewport_top) * @fonts.cell_height) + placement.offset_y
         @pictures.set(:rectangle, left.to_f, top.to_f, placement.width.to_f * @fonts.cell_width,
                       placement.height.to_f * @fonts.cell_height)
-        @pictures.set(:source, x.fdiv(image.width), y.fdiv(image.height), width.fdiv(image.width),
-                      height.fdiv(image.height))
+        @pictures.set(:source, x.to_f, y.to_f, width.to_f, height.to_f)
+        @pictures.set(:limits, *limits(placement).map(&:to_f))
         Gl.bind_texture(Gl::TEXTURE_2D, @images[image])
         Gl.draw_arrays(Gl::TRIANGLE_STRIP, 0, 4)
+      end
+
+      # The first and the last pixel that may be seen: left, top, right, bottom.
+      # Erasable images are shown as a whole at first. What is left of one after
+      # text has cut it still blends with the pixels behind the cut, as before.
+      def limits(placement)
+        image = placement.image
+        return [0, 0, image.width - 1, image.height - 1] if placement.erasable || placement.source.nil?
+
+        x, y, width, height = placement.source
+        left, top = [x, y].map { |start| (start + ROUNDING_ERROR).floor }
+        right, bottom = [x + width, y + height].map { |stop| (stop - ROUNDING_ERROR).ceil - 1 }
+        [left, top, [right, left].max, [bottom, top].max]
       end
 
       def draw_selection(view)
