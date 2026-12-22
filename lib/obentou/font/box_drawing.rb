@@ -155,6 +155,7 @@ module Obentou
         eighths = ->(length, count) { (length * count / 8.0).round }
         case code
         when 0x2580 then fill(0, 0, @width, eighths.call(@height, 4))
+        when 0x2584 then fill(0, eighths.call(@height, 4), @width, @height)
         when 0x2581..0x2588 then fill(0, @height - eighths.call(@height, code - 0x2580), @width, @height)
         when 0x2589..0x258F then fill(0, 0, eighths.call(@width, 0x2590 - code), @height)
         when 0x2590 then fill(eighths.call(@width, 4), 0, @width, @height)

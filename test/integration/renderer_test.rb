@@ -101,6 +101,33 @@ class RendererTest < Test::Unit::TestCase
     assert_equal 0x0000ff, cell(0, 0)
   end
 
+  test "draws the later of two images with the same z above the other" do
+    (2..20).each do |count|
+      @terminal.feed("\e[2J")
+      # One image that is below the others makes a sort mix them up.
+      count.times do |index|
+        pixels = [index, 0, 200].pack("C3")
+        image = Obentou::Graphics::Image.new(width: 1, height: 1, channels: 3, pixels:)
+        @terminal.feed("\e[1;#{index + 1}H")
+        @terminal.place_image(image, width: @fonts.cell_width * 20, height: @fonts.cell_height, move: :stay,
+                                     z: index == count - 1 ? 1 : 2)
+      end
+      draw
+      assert_equal Obentou::Color.rgb(count - 2, 0, 200), pixel((@fonts.cell_width * 20) - 1, 0), "#{count} images"
+    end
+  end
+
+  data("block" => [2, true], "underline" => [4, true], "bar" => [6, true], "outline" => [2, false])
+  test "draws the cursor over all of a wide character, also from its second half" do |(shape, focused)|
+    @terminal.feed("\e[?25h\e[#{shape} q\e[1;19H弁")
+    assert_equal 19, @terminal.screen.x
+    draw(cursor: true, focused:)
+    second_half = @image.pixels
+    @terminal.feed("\e[1;19H")
+    draw(cursor: true, focused:)
+    assert_true second_half == @image.pixels, "the cursor covers only a half"
+  end
+
   test "draws the cursor over the text" do
     @terminal.palette.cursor = 0x00ff00
     @terminal.feed("\e[?25h\e[1;2H")
@@ -246,6 +273,18 @@ class RendererTest < Test::Unit::TestCase
       draw(cursor: true)
       assert_true expected == @image.pixels
     end
+  end
+
+  data("wide" => ["弁当", 19, 16], "narrow" => ["abc", 18, 17], "fits" => ["abc", 17, 17],
+       "too long" => ["x" * 30, 10, 0])
+  test "keeps text that is not finished inside the screen" do |(preedit, column, expected)|
+    pictures = [column, expected].map do |start|
+      @terminal.feed("\e[1;#{start + 1}H")
+      draw(preedit:)
+      @image.pixels
+    end
+    assert_true pictures[0] == pictures[1], "does not start in column #{expected}"
+    assert_not_equal [@terminal.palette.background], cell_colors(expected, 0).uniq
   end
 
   test "draws text that is too large for the atlas" do

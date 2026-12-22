@@ -47,6 +47,15 @@ class BoxDrawingTest < Test::Unit::TestCase
     assert_equal [0] * WIDTH, draw("▁").first
   end
 
+  test "the lower half begins where the upper half ends, in line with the quadrants" do
+    (15..20).each do |height|
+      box = Obentou::Font::BoxDrawing.new(WIDTH, height)
+      upper, lower, quadrants = %w[▀ ▄ ▖].map { |char| box.draw(char.ord).pixels.bytes }
+      assert_equal upper.map { |value| 255 - value }, lower, "height #{height}"
+      assert_equal quadrants.index(255), lower.index(255), "height #{height}"
+    end
+  end
+
   test "covers only what it can draw" do
     assert_true Obentou::Font::BoxDrawing.covers?("┼".ord)
     assert_true Obentou::Font::BoxDrawing.covers?(0xE0B0)

@@ -38,4 +38,67 @@ class LocatorTest < Test::Unit::TestCase
     locator = FakeLocator.new("/f/Apple Braille Outline 6 Dot.ttf", "/f/Apple Braille.ttf")
     assert_equal(["/f/Apple Braille.ttf"], locator.fallbacks.map(&:path))
   end
+
+  # Has one family, with a file for every style.
+  class FakeStyles < Obentou::Font::Locator
+    def initialize(*styles)
+      super(platform: :macos)
+      @font_files = styles.map { |style| "/f/Demo-#{style.delete(" ")}.ttf" }.sort
+      @styles = styles.to_h { |style| ["/f/Demo-#{style.delete(" ")}.ttf", style] }
+    end
+
+    def names = family("Demo").map { |source| source && @styles[source.path] }
+
+    def faces_of(path, _wanted)
+      style = @styles.fetch(path)
+      [Candidate.new(source: Obentou::Font::Source.new(path:, index: 0), bold: style.match?(/\b(Bold|Black)\b/),
+                     italic: style.match?(/Italic|Oblique/), style: style.downcase)]
+    end
+  end
+
+  data(
+    "medium before regular" => [%w[Medium Regular], ["Regular", nil, nil, nil]],
+    "book before medium" => [%w[Book ExtraLight Medium], ["Book", nil, nil, nil]],
+    "medium before others" => [%w[Light Medium], ["Medium", nil, nil, nil]],
+    "first of the others" => [%w[Light Thin], ["Light", nil, nil, nil]],
+    "light italics" => [["Regular", "ExtraBold Italic", "ExtraLight Italic", "Light Italic", "Medium Italic", "Italic"],
+                        ["Regular", nil, "Italic", nil]],
+    "oblique" => [["Regular", "Light Oblique", "Oblique"], ["Regular", nil, "Oblique", nil]],
+    "book italic" => [["Book", "Black", "Extra Italic", "Book Italic"], ["Book", "Black", "Book Italic", nil]],
+    "medium italic" => [["Regular", "Light Italic", "Medium Italic"], ["Regular", nil, "Medium Italic", nil]],
+    "bold" => [["Regular", "Black", "Bold", "Black Italic", "Bold Italic"], ["Regular", "Bold", nil, "Bold Italic"]],
+    "bold oblique" => [["Regular", "Black Oblique", "Bold Oblique"], ["Regular", nil, nil, "Bold Oblique"]]
+  )
+  test "chooses the usual weight of each style" do |(styles, expected)|
+    assert_equal expected, FakeStyles.new(*styles).names
+  end
+
+  # Answers like fontconfig and records the patterns.
+  class RecordingFontconfig < Obentou::Font::Locator
+    attr_reader :patterns
+
+    def fontconfig(*arguments)
+      (@patterns ||= []).concat(arguments)
+      [Obentou::Font::Source.new(path: "/f/a.ttf", index: 0)]
+    end
+  end
+
+  test "escapes what has a meaning in a fontconfig pattern" do
+    locator = RecordingFontconfig.new(platform: :linux)
+    locator.family("Semi-Bold: a b\\c")
+    name = "Semi\\-Bold\\: a b\\\\c"
+    assert_equal ["#{name}:regular", "#{name}:bold", "#{name}:italic", "#{name}:bold:italic"], locator.patterns.last(4)
+  end
+
+  test "keeps the comma between the families of a list" do
+    locator = RecordingFontconfig.new(platform: :linux)
+    locator.family("Semi-Bold, monospace")
+    assert_equal "Semi\\-Bold, monospace:regular", locator.patterns[-4]
+  end
+
+  test "does not escape the language of the emoji font" do
+    locator = RecordingFontconfig.new(platform: :linux)
+    locator.emoji
+    assert_equal "Noto Color Emoji:lang=und-zsye", locator.patterns.last
+  end
 end

@@ -20,7 +20,13 @@ module Obentou
       # Fonts that together cover most characters, by the start of the file name.
       MACOS_FALLBACKS = ["Menlo", "ヒラギノ角ゴシック W3", "Hiragino Sans GB", "AppleSDGothicNeo", "Apple Symbols",
                          "Apple Braille", "STIXTwoMath", "Arial Unicode", "NotoSansSymbols"].freeze
-      REGULAR_STYLES = %w[regular book roman normal medium].freeze
+      # The names of the usual weights, the best one first. Plain italics have none.
+      REGULAR_WEIGHTS = ["", "regular", "book", "roman", "normal", "medium"].freeze
+      BOLD_WEIGHTS = %w[bold].freeze
+      SLANT = /[\s_-]*(?:italic|oblique)\z/
+      # What has a meaning in a fontconfig pattern. The comma is left out: it
+      # separates the families of a list, such as "JetBrains Mono, monospace".
+      PATTERN_SYNTAX = /[-:\\]/
 
       def initialize(platform: Platform.current)
         @platform = platform
@@ -69,6 +75,7 @@ module Obentou
 
       # A missing style gives the regular font again: treat it as missing.
       def match_family(name)
+        name = name.gsub(PATTERN_SYNTAX) { |char| "\\#{char}" }
         regular = match("#{name}:regular")
         styles = ["bold", "italic", "bold:italic"].map { |style| match("#{name}:#{style}") }
         [regular, *styles.map { |source| source unless source == regular }]
@@ -101,8 +108,8 @@ module Obentou
       def choose_styles(candidates)
         [[false, false], [true, false], [false, true], [true, true]].map do |bold, italic|
           matching = candidates.select { |candidate| candidate.bold == bold && candidate.italic == italic }
-          preferred = matching.find { |candidate| REGULAR_STYLES.include?(candidate.style) }
-          (preferred || matching.first)&.source
+          weights = bold ? BOLD_WEIGHTS : REGULAR_WEIGHTS
+          matching.min_by { |candidate| weights.index(candidate.style.sub(SLANT, "")) || weights.size }&.source
         end
       end
 

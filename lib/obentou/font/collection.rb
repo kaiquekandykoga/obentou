@@ -12,6 +12,8 @@ module Obentou
       INVISIBLE = /[\p{Cf}\uFE00-\uFE0F]/
       # A fallback glyph may be this much wider than its cells before it shrinks.
       TOLERANCE = 1.05
+      # How many texts without a ligature to remember, for each variant.
+      PLAIN_TEXT_LIMIT = 4096
       # Stands for a decoration that does not fit on the atlas.
       NOTHING = Glyph.new(x: 0, y: 0, width: 0, height: 0, u: 0, v: 0, color: false)
 
@@ -58,8 +60,14 @@ module Obentou
 
       # Returns nil when the font shows the characters of +text+ separately.
       def ligature(text, variant)
-        known = @ligature_glyphs[variant]
-        known.fetch(text) { known[text] = all_or(nil) { load_ligature(text, variant) }.freeze }
+        known = @ligature_glyphs[variant][text]
+        return known if known
+        return if @plain_texts[variant].key?(text)
+
+        glyphs = all_or(nil) { load_ligature(text, variant) }
+        return @ligature_glyphs[variant][text] = glyphs.freeze if glyphs
+
+        remember_plain_text(text, variant)
       end
 
       # A part of an underline (see Decorations).
@@ -88,6 +96,7 @@ module Obentou
       def clear_glyphs
         @glyphs = Array.new(4) { {} }
         @ligature_glyphs = Array.new(4) { {} }
+        @plain_texts = Array.new(4) { {} }
         @sprites = {}
         @full = false
       end
@@ -105,14 +114,19 @@ module Obentou
         exact = open_face(@sources[variant])
         return [exact, {}] if exact
 
-        bold = variant.anybits?(BOLD)
-        italic = variant.anybits?(ITALIC)
-        base = open_face(@sources[ITALIC]) if italic && bold
-        return [base, { bold: true }] if base
+        if variant == BOLD | ITALIC
+          italic = open_face(@sources[ITALIC])
+          return [italic, imitation(BOLD)] if italic
+
+          bold = open_face(@sources[BOLD])
+          return [bold, imitation(ITALIC)] if bold
+        end
 
         regular = open_face(@sources[REGULAR]) or raise NotFound, "cannot read #{@sources[REGULAR].path}"
-        [regular, { bold:, italic: }]
+        [regular, imitation(variant)]
       end
+
+      def imitation(variant) = { bold: variant.anybits?(BOLD), italic: variant.anybits?(ITALIC) }
 
       def face_for(text, variant)
         codepoint = text.ord
@@ -121,12 +135,12 @@ module Obentou
           return [face, {}] if face&.covers?(codepoint)
         end
 
-        face, imitation = variant_face(variant)
-        return [face, imitation] if face.covers?(codepoint)
+        main = variant_face(variant)
+        return main if main.first.covers?(codepoint)
 
         fallback = fallbacks_for(text).lazy.filter_map { |source| open_face(source) }
                                       .find { |candidate| candidate.covers?(codepoint) }
-        fallback ? [fallback, {}] : [face, imitation]
+        fallback ? [fallback, imitation(variant)] : main
       end
 
       # fontconfig can list the emoji font anywhere: the text form tries it last.
@@ -144,6 +158,14 @@ module Obentou
       end
 
       # -- Glyphs ----------------------------------------------------------
+
+      # A program can print any number of different texts: forgets the oldest.
+      def remember_plain_text(text, variant)
+        texts = @plain_texts[variant]
+        texts.shift if texts.size >= PLAIN_TEXT_LIMIT
+        texts[text] = true
+        nil
+      end
 
       # Part of a character would be wrong: without room for all of its glyphs,
       # returns the replacement.
@@ -202,9 +224,18 @@ module Obentou
         room = cells && ([cells, 1].max * @cell_width)
         return place_centered(bitmap.fit(room, @cell_height), room) if bitmap.color && room
 
-        own = @sources.include?(face.source)
-        bitmap = bitmap.fit(room, @cell_height) if room && !own && bitmap.width > room * TOLERANCE
+        bitmap = shrink(bitmap, room + widening(face, index, imitation, bitmap)) if room && !own?(face)
         place(bitmap, (x + bitmap.left).round, (@baseline - bitmap.top - y).round)
+      end
+
+      def own?(face) = @sources.include?(face.source)
+
+      def shrink(bitmap, room) = bitmap.width > room * TOLERANCE ? bitmap.fit(room, @cell_height) : bitmap
+
+      # How much wider an imitated style makes a glyph. It may leave the cell by
+      # that, as in the main font: otherwise italic text would be smaller.
+      def widening(face, index, imitation, bitmap)
+        imitation.value?(true) ? bitmap.width - face.render(index).width : 0
       end
 
       def place_centered(bitmap, room)

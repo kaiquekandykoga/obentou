@@ -37,6 +37,33 @@ class WindowTest < Test::Unit::TestCase
     assert_equal "finished, resized: true", output.strip
   end
 
+  # Prints the interval of SDL after each way to choose it.
+  VSYNC = <<~'RUBY'
+    require "obentou"
+    begin
+      window = Obentou::Window.new(width: 100, height: 100, title: "test", hidden: true, vsync: true)
+    rescue Obentou::Error => e
+      puts "no display: #{e.message}"
+      exit
+    end
+    interval = Fiddle::Function.new(Obentou::Native::Sdl::LIBRARY.open["SDL_GL_GetSwapInterval"], [], Fiddle::TYPE_INT)
+    results = [interval.call]
+    [false, true].each do |enabled|
+      window.vsync = enabled
+      results << interval.call
+    end
+    window.close
+    puts results.inspect
+  RUBY
+
+  test "waits for the screen only while vsync is on" do
+    output, status = run_child(VSYNC)
+    omit(output) if output.start_with?("no display") && !ENV["OBENTOU_REQUIRE_DISPLAY"]
+    assert_not_nil status, "the window froze"
+    omit("the driver has no vsync") if output.strip == "[0, 0, 0]"
+    assert_equal "[1, 0, 1]", output.strip
+  end
+
   private
 
   # Returns the output and the status, which is nil when the child had to be killed.

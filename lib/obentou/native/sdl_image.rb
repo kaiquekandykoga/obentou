@@ -44,7 +44,11 @@ module Obentou
           free_surface(surface)
           return if converted.null?
 
-          read_image(converted).tap { free_surface(converted) }
+          begin
+            read_image(converted)
+          ensure
+            free_surface(converted)
+          end
         end
 
         private

@@ -64,6 +64,40 @@ class FontIntegrationTest < Test::Unit::TestCase
     assert_same glyphs.last, @fonts.glyphs("Z".ord, 0)
   end
 
+  # The pixels of every variant of a character, and where they are in the cell.
+  def variants(char, atlas)
+    (0..3).map do |variant|
+      glyphs = @fonts.glyphs(char.length == 1 ? char.ord : char, variant)
+      [glyphs.map { |glyph| [glyph.x, glyph.y, glyph.color] }, atlas.take_uploads.map(&:last)]
+    end
+  end
+
+  # True when the font can be slanted and has the character.
+  def outlines?(source, codepoint)
+    face = Obentou::Font::Face.load(source) or return false
+    (face.scalable? && face.covers?(codepoint)).tap { face.close }
+  end
+
+  test "imitates the variants of a font for another script" do
+    sources = Obentou::Font::Locator.new.fallbacks
+    omit("no font here has Japanese characters") unless sources.any? { |source| outlines?(source, "語".ord) }
+    assert_equal 4, variants("語", @fonts.mask_atlas).uniq.size
+  end
+
+  test "a font for another script has the same size in every variant" do
+    sources = Obentou::Font::Locator.new.fallbacks
+    omit("no font here has Hebrew characters") unless sources.any? { |source| outlines?(source, "ש".ord) }
+    heights = (0..3).map { |variant| @fonts.glyphs("ש".ord, variant).first.height }
+    assert_operator heights.max - heights.min, :<=, 2, heights.inspect
+  end
+
+  data("one codepoint" => "🍱", "text form" => "🍱\uFE0E", "sequence" => "👩‍🚀")
+  test "an emoji looks the same in every variant" do |char|
+    pictures = variants(char, @fonts.color_atlas)
+    omit("no color font here") unless pictures.first.first.any?(&:last)
+    assert_equal 1, pictures.uniq.size
+  end
+
   test "reports a font that does not exist" do
     omit("fontconfig always finds a substitute") unless Obentou::Platform.macos?
     assert_raise(Obentou::Font::NotFound) { Obentou::Font::Collection.new(size: 28, family: "No Such Font") }
@@ -78,9 +112,19 @@ class BitmapFontTest < Test::Unit::TestCase
   EMOJI = (%w[FF] * 8).freeze
 
   # A locator with only the given fonts.
-  Fonts = Data.define(:main, :fallbacks, :emoji) do
+  Fonts = Data.define(:main, :bold, :italic, :fallbacks, :emoji) do
     def default_family = "main"
-    def family(_name) = [main, nil, nil, nil]
+    def family(_name) = [main, bold, italic, nil]
+  end
+
+  # Treats texts that start with "=" as ligatures, and notes what it loads.
+  class FakeLigatures < Font::Collection
+    attr_reader :loaded
+
+    def load_ligature(text, _variant)
+      (@loaded ||= []) << text
+      [Font::Collection::NOTHING] if text.start_with?("=")
+    end
   end
 
   setup do
@@ -126,15 +170,15 @@ class BitmapFontTest < Test::Unit::TestCase
 
   def picture(bitmap) = bitmap.pixels.unpack("a#{bitmap.width}" * bitmap.height).map { |row| row.tr("\0\xFF".b, ".#") }
 
-  def collection(main:, fallbacks: [], emoji: nil, **)
-    @fonts = Font::Collection.new(size: 8, ligatures: false, locator: Fonts.new(main:, fallbacks:, emoji:), **)
+  def collection(main:, bold: nil, italic: nil, fallbacks: [], emoji: nil, type: Font::Collection, **)
+    @fonts = type.new(size: 8, ligatures: false, locator: Fonts.new(main:, bold:, italic:, fallbacks:, emoji:), **)
   end
 
   # The rows, in hexadecimal, of what the collection draws for a character.
-  def drawn(char)
-    @fonts.glyphs(char.length == 1 ? char.ord : char, 0)
-    @fonts.mask_atlas.take_uploads.map do |*, pixels|
-      pixels.tr("\0\xFF".b, "01").scan(/.{8}/).map { |row| format("%02X", row.to_i(2)) }
+  def drawn(char, variant = 0)
+    @fonts.glyphs(char.length == 1 ? char.ord : char, variant)
+    @fonts.mask_atlas.take_uploads.map do |_, _, width, _, pixels|
+      pixels.tr("\0\xFF".b, "01").scan(/.{#{width}}/).map { |row| format("%02X", row.to_i(2)) }
     end
   end
 
@@ -185,5 +229,45 @@ class BitmapFontTest < Test::Unit::TestCase
     @fonts.start_over
     assert_equal 1, @fonts.glyphs("x".ord, 0).size
     assert_false @fonts.full?
+  end
+
+  SOLID_BOLD = (%w[1FF] * 8).freeze # EMOJI, one pixel wider.
+
+  test "makes bold italic from the italic face, then from the bold one, then from the regular one" do
+    main = write_font("main", { "0" => LETTER_A })
+    bold = write_font("bold", { "0" => TEXT })
+    collection(main:, bold:, italic: write_font("italic", { "0" => EMOJI }))
+    assert_equal [SOLID_BOLD], drawn("0", 3)
+    @fonts.close
+    collection(main:, bold:)
+    assert_equal [TEXT], drawn("0", 3)
+    @fonts.close
+    collection(main: write_font("solid", { "0" => EMOJI }))
+    assert_equal [SOLID_BOLD], drawn("0", 3)
+  end
+
+  test "imitates bold for a fallback font, also when the main font has a bold face" do
+    main = write_font("main", { "0" => LETTER_A })
+    fallbacks = [write_font("other", { "x" => EMOJI })]
+    [nil, write_font("bold", { "0" => TEXT })].each do |bold|
+      collection(main:, bold:, fallbacks:)
+      assert_equal [EMOJI], drawn("x")
+      assert_equal [SOLID_BOLD], drawn("x", 1)
+      @fonts.close
+    end
+  end
+
+  test "forgets old texts without a ligature, but not the ligatures" do
+    collection(main: write_font("main", { "0" => LETTER_A }), type: FakeLigatures)
+    texts = Array.new(Font::Collection::PLAIN_TEXT_LIMIT + 1) { |index| "-#{index}" }
+    2.times { @fonts.ligature("=>", 0) }
+    texts.each { |text| 2.times { assert_nil @fonts.ligature(text, 0) } }
+    assert_equal ["=>", *texts], @fonts.loaded
+    @fonts.ligature("=>", 0)
+    @fonts.ligature(texts.last, 0)
+    assert_equal texts.size + 1, @fonts.loaded.size
+    @fonts.ligature(texts.first, 0)
+    assert_equal texts.first, @fonts.loaded.last
+    assert_equal texts.size + 2, @fonts.loaded.size
   end
 end

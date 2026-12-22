@@ -40,7 +40,7 @@ module Obentou
       center = Sdl::WINDOW_POSITION_UNDEFINED
       @window = Sdl.check(Sdl.create_window(title, center, center, width, height, flags))
       @context = Sdl.check(Sdl.gl_create_context(@window))
-      Sdl.gl_set_swap_interval(vsync ? 1 : 0)
+      self.vsync = vsync
       Sdl.start_text_input
       Sdl.set_cursor(Sdl.create_system_cursor(IBEAM_CURSOR))
       @event = "\0".b * EVENT_SIZE
@@ -57,6 +57,11 @@ module Obentou
 
     def title=(title)
       Sdl.set_window_title(@window, title.delete("\0"))
+    end
+
+    # Whether swap waits for the screen.
+    def vsync=(enabled)
+      Sdl.gl_set_swap_interval(enabled ? 1 : 0)
     end
 
     # Sizes in pixels, which are smaller than points on dense displays.
@@ -164,12 +169,13 @@ module Obentou
       [name, button, x, y, event.getbyte(18)] if button
     end
 
-    # Touchpads report parts of a step.
+    # Touchpads report parts of a step. The steps already have the direction
+    # that the user chose: SDL_MOUSEWHEEL_FLIPPED only tells that it differs
+    # from the one of the device.
     def wheel_event(event)
-      flipped = event.unpack1("L", offset: 24) == 1
       steps = event.unpack1("f", offset: 32)
       steps = event.unpack1("l", offset: 20).to_f if steps.zero?
-      [:wheel, flipped ? -steps : steps]
+      [:wheel, steps]
     end
 
     def drop_event(event)

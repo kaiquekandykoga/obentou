@@ -29,10 +29,14 @@ module Obentou
         ((0.5 - distance).clamp(0.0, 1.0) * 255).round
       end
 
-      def dotted(x, _y) = (x / @thickness).even? ? 255 : 0
+      # Stretches the dots, so that a whole number of dots and gaps fits.
+      def dotted(x, _y)
+        dots = [@width / (@thickness * 2), 1].max
+        (x * dots * 2 / @width).even? ? 255 : 0
+      end
 
       def dashed(x, _y)
-        dash = @width / 4
+        dash = [@width / 4, 1].max
         x.between?(dash, @width - dash - 1) ? 0 : 255
       end
     end

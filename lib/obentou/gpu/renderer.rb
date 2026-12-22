@@ -56,7 +56,7 @@ module Obentou
         upload_atlases
         placements = terminal.screen.visible_placements
         @images.prepare(placements.map(&:image), view.time)
-        below, above = placements.sort_by(&:z).partition { |placement| placement.z.negative? }
+        below, above = in_drawing_order(placements).partition { |placement| placement.z.negative? }
 
         clear(terminal.palette.background, view)
         draw_rows(rows, :backgrounds, view)
@@ -230,6 +230,11 @@ module Obentou
         draw_quads(quads, [(row * @fonts.cell_height).to_f].pack("f") * count, view)
       end
 
+      # With the same z, the later one is on top. sort_by alone would mix them.
+      def in_drawing_order(placements)
+        placements.each_with_index.sort_by { |placement, index| [placement.z, index] }.map(&:first)
+      end
+
       def draw_placements(placements, screen, view)
         return if placements.empty?
 
@@ -270,8 +275,11 @@ module Obentou
         return "" unless view.cursor && terminal.cursor_visible?
 
         line = screen.lines[screen.y]
-        width = @fonts.cell_width * (line.chars[screen.x + 1] == Line::SPACER ? 2 : 1)
-        cursor_quads(terminal.cursor_shape, line, screen.x, width, view.focused)
+        column = screen.x
+        # After a wide character in the last columns, the cursor is on its second half.
+        column -= 1 if column.positive? && line.spacer?(column)
+        width = @fonts.cell_width * (line.spacer?(column + 1) ? 2 : 1)
+        cursor_quads(terminal.cursor_shape, line, column, width, view.focused)
       end
 
       def cursor_quads(shape, line, column, width, focused)
@@ -299,9 +307,12 @@ module Obentou
           .map { |rectangle| @builder.rectangle(*rectangle, @palette.cursor) }.join
       end
 
+      # Text that would leave the screen starts further to the left.
       def preedit_quads(screen, preedit)
-        x = screen.x * @fonts.cell_width
-        preedit.each_grapheme_cluster.flat_map do |cluster|
+        clusters = preedit.each_grapheme_cluster.to_a
+        room = screen.cols - clusters.sum { |cluster| Width.of(cluster) }
+        x = screen.x.clamp(0, [room, 0].max) * @fonts.cell_width
+        clusters.flat_map do |cluster|
           width = Width.of(cluster) * @fonts.cell_width
           char = cluster.length == 1 ? cluster.ord : cluster
           left = x
