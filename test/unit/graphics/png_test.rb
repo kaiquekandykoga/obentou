@@ -1,0 +1,81 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class PngTest < Test::Unit::TestCase
+  Png = Obentou::Graphics::Png
+
+  # Encodes scanlines that already carry their filter byte.
+  def encode(width, height, scanlines, depth: 8, color: 6, interlace: 0, extra: "")
+    header = [width, height, depth, color, 0, 0, interlace].pack("NNC5")
+    Png::SIGNATURE + Png.chunk("IHDR", header) + extra +
+      Png.chunk("IDAT", Zlib.deflate(scanlines)) + Png.chunk("IEND", "")
+  end
+
+  test "round trips RGBA and RGB pixels" do
+    rgba = Random.new(1).bytes(5 * 3 * 4)
+    image = Png.decode(Png.encode(5, 3, rgba))
+    assert_equal [5, 3, 4, rgba], [image.width, image.height, image.channels, image.pixels]
+
+    rgb = Random.new(2).bytes(5 * 3 * 3)
+    image = Png.decode(Png.encode(5, 3, rgb, channels: 3))
+    assert_equal [3, rgb], [image.channels, image.pixels]
+  end
+
+  test "undoes every scanline filter" do
+    rows = [[10, 20, 30, 40, 50, 60], [11, 22, 33, 44, 55, 66], [1, 2, 3, 4, 5, 6],
+            [200, 100, 50, 25, 12, 6], [9, 8, 7, 6, 5, 4]]
+    previous = [0] * 6
+    filtered = rows.each_with_index.map do |row, filter|
+      bytes = row.each_with_index.map do |value, index|
+        left = index >= 3 ? row[index - 3] : 0
+        up = previous[index]
+        corner = index >= 3 ? previous[index - 3] : 0
+        (value - predict(filter, left, up, corner)) & 0xFF
+      end
+      previous = row
+      [filter, *bytes]
+    end
+    image = Png.decode(encode(2, 5, filtered.flatten.pack("C*"), color: 2))
+    assert_equal rows.flatten, image.pixels.bytes
+  end
+
+  def predict(filter, left, up, corner)
+    case filter
+    when 0 then 0
+    when 1 then left
+    when 2 then up
+    when 3 then (left + up) / 2
+    when 4 then [left, up, corner].min_by.with_index { |value, i| [(left + up - corner - value).abs, i] }
+    end
+  end
+
+  test "expands palettes with transparency" do
+    extra = Png.chunk("PLTE", [255, 0, 0, 0, 255, 0].pack("C*")) + Png.chunk("tRNS", [128].pack("C"))
+    image = Png.decode(encode(3, 1, [0, 0b01000000].pack("C*"), depth: 1, color: 3, extra:))
+    assert_equal [255, 0, 0, 128, 0, 255, 0, 255, 255, 0, 0, 128], image.pixels.bytes
+  end
+
+  test "expands gray levels of any depth" do
+    assert_equal [0, 0, 0, 85, 85, 85, 170, 170, 170, 255, 255, 255],
+                 Png.decode(encode(4, 1, [0, 0b00011011].pack("C*"), depth: 2, color: 0)).pixels.bytes
+    assert_equal [0xAB] * 3, Png.decode(encode(1, 1, "\x00\xAB\xCD".b, depth: 16, color: 0)).pixels.bytes
+    assert_equal [7, 7, 7, 9], Png.decode(encode(1, 1, "\x00\x07\x09".b, color: 4)).pixels.bytes
+  end
+
+  test "decodes interlaced images" do
+    # A 2x2 image has pixels in passes 1, 6 and 7 only.
+    data = [0, 1, 1, 1, 0, 2, 2, 2, 0, 3, 3, 3, 4, 4, 4].pack("C*")
+    image = Png.decode(encode(2, 2, data, color: 2, interlace: 1))
+    assert_equal [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4], image.pixels.bytes
+  end
+
+  test "rejects damaged and oversized files" do
+    assert_raise(Obentou::Graphics::DecodeError) { Png.decode("not a png") }
+    assert_raise(Obentou::Graphics::DecodeError) { Png.decode(encode(2, 2, "\0")) }
+    assert_raise(Obentou::Graphics::DecodeError) { Png.decode(encode(1_000_000, 1_000_000, "\0")) }
+    assert_raise(Obentou::Graphics::DecodeError) { Png.decode(encode(1, 1, "\0" * 1_000_000)) }
+    valid = Png.encode(4, 4, "\0" * 64)
+    assert_raise(Obentou::Graphics::DecodeError) { Png.decode(valid.byteslice(0, 45)) }
+  end
+end

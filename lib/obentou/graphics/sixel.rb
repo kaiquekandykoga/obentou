@@ -1,0 +1,120 @@
+# frozen_string_literal: true
+
+require "strscan"
+
+module Obentou
+  module Graphics
+    # Reads DEC sixel graphics: bands of six pixels, drawn color by color.
+    class Sixel
+      COLOR_REGISTERS = 1024
+      BAND = 6
+      # The first colors of the VT340, in percent.
+      DEFAULT_COLORS = [
+        [0, 0, 0], [20, 20, 80], [80, 13, 13], [20, 80, 20], [80, 20, 80], [20, 80, 80], [80, 80, 20], [53, 53, 53],
+        [26, 26, 26], [33, 33, 60], [60, 26, 26], [33, 60, 33], [60, 33, 60], [33, 60, 60], [60, 60, 33], [80, 80, 80]
+      ].freeze
+
+      class << self
+        # Returns nil when the data draws nothing.
+        def decode(params, data) = new(params, data).decode
+
+        # Packs channels between 0.0 and 1.0 as a big endian RGBA integer.
+        def color(*channels)
+          red, green, blue = channels.map { |value| (value.clamp(0, 1) * 255).round }
+          (Color.rgb(red, green, blue) << 8) | 0xFF
+        end
+      end
+
+      def initialize(params, data)
+        @scanner = StringScanner.new(data)
+        @background = params.split(";")[1].to_i == 1 ? 0 : 0xFF
+        @colors = DEFAULT_COLORS.map { |rgb| self.class.color(*rgb.map { |value| value / 100.0 }) }
+        @color = @colors[0]
+        @rows = []
+        @x = @band = @width = 0
+      end
+
+      def decode
+        read_command until @scanner.eos?
+        width = @width
+        height = [@rows.size, @raster_height || 0].max
+        height = [height, @raster_height].min if @raster_height
+        width = [width, @raster_width].max if @raster_width
+        return if width.zero? || height.zero?
+
+        Graphics.check_size!(width, height)
+        Image.new(width:, height:, channels: 4, pixels: pixels(width, height))
+      end
+
+      private
+
+      def pixels(width, height)
+        Array.new(height) do |y|
+          row = @rows[y] || []
+          row.concat([nil] * (width - row.size)) if row.size < width
+          row.map { |color| color || @background }.pack("N*")
+        end.join
+      end
+
+      def read_command
+        if (sixels = @scanner.scan(/[?-~]+/)) then sixels.each_byte { |byte| draw(byte - 63, 1) }
+        elsif @scanner.skip(/!(\d+)([?-~])/) then draw(@scanner[2].ord - 63, @scanner[1].to_i)
+        elsif @scanner.skip(/#(\d+)(?:;(\d+);(\d+);(\d+);(\d+))?/) then select_color
+        elsif @scanner.skip(/\$/) then @x = 0
+        elsif @scanner.skip(/-/) then next_band
+        elsif @scanner.skip(/"(\d*);(\d*);(\d+);(\d+)/) then set_raster
+        else @scanner.getch
+        end
+      end
+
+      def next_band
+        @x = 0
+        @band += BAND
+      end
+
+      def set_raster
+        @raster_width = [@scanner[3].to_i, MAX_SIDE].min
+        @raster_height = [@scanner[4].to_i, MAX_SIDE].min
+        @raster_width = @raster_height = nil if @raster_width.zero? || @raster_height.zero?
+      end
+
+      def select_color
+        register = @scanner[1].to_i % COLOR_REGISTERS
+        if @scanner[2]
+          values = [@scanner[3], @scanner[4], @scanner[5]].map(&:to_i)
+          @colors[register] = @scanner[2] == "1" ? from_hls(*values) : self.class.color(*values.map { |v| v / 100.0 })
+        end
+        @color = @colors[register] || @colors[0]
+      end
+
+      # In DEC's color wheel, blue is at 0 degrees and red at 120.
+      def from_hls(hue, lightness, saturation)
+        hue = ((hue + 240) % 360) / 60.0
+        lightness /= 100.0
+        chroma = (1 - ((2 * lightness) - 1).abs) * (saturation / 100.0)
+        middle = chroma * (1 - ((hue % 2) - 1).abs)
+        base = lightness - (chroma / 2)
+        rgb = [[chroma, middle, 0], [middle, chroma, 0], [0, chroma, middle],
+               [0, middle, chroma], [middle, 0, chroma], [chroma, 0, middle]][hue.to_i]
+        self.class.color(*rgb.map { |value| value + base })
+      end
+
+      def draw(bits, count)
+        count = [count, MAX_SIDE - @x].min
+        return unless count.positive? && @band < MAX_SIDE - BAND
+
+        y = @band
+        while bits.positive?
+          if bits.odd?
+            row = (@rows[y] ||= [])
+            count == 1 ? row[@x] = @color : row.fill(@color, @x, count)
+          end
+          bits >>= 1
+          y += 1
+        end
+        @x += count
+        @width = @x if @x > @width
+      end
+    end
+  end
+end
