@@ -28,6 +28,15 @@ class NativeLibraryTest < Test::Unit::TestCase
     end
   end
 
+  data("bsd" => %w[libDemo.so.3 libDemo.so], "linux" => [], "macos" => [])
+  test "lists the installed files only on BSD, where the loader may not know their directory" do |expected|
+    Dir.mktmpdir do |directory|
+      %w[libDemo.so libDemo.so.3].each { |name| FileUtils.touch(File.join(directory, name)) }
+      library = Library.new("Demo", linux: "libDemo.so.3", platform: data_label.to_sym, directories: [directory])
+      assert_equal(expected.map { |name| File.join(directory, name) }, library.installed)
+    end
+  end
+
   test "explains how to install a missing library" do
     library = Library.new("NoSuchLibrary", linux: "libNoSuchLibrary.so.1", package: "nosuch")
     error = assert_raise(Obentou::Native::MissingLibrary) { library.open }
