@@ -10,7 +10,7 @@ module Obentou
       def initialize(limit: LIMIT)
         @limit = limit
         @images = {}
-        @numbers = {}
+        @numbers = {} # The ids of all images with a number, the newest one last.
         @bytesize = 0
         @next_id = 1 << 31
       end
@@ -18,7 +18,7 @@ module Obentou
       def [](id) = @images[id]
 
       # Numbers are chosen by the program, ids for them by the terminal.
-      def find_by_number(number) = @images[@numbers[number]]
+      def find_by_number(number) = @images[@numbers[number]&.last]
 
       def add(image, id: nil, number: nil)
         id ||= @next_id += 1
@@ -27,7 +27,7 @@ module Obentou
         image.number = number
         @images[id] = image
         @bytesize += image.bytesize
-        @numbers[number] = id if number
+        (@numbers[number] ||= []) << id if number
         delete(@images.first.first) while @images.size > 1 && full?
         image
       end
@@ -35,7 +35,7 @@ module Obentou
       def delete(id)
         image = @images.delete(id) or return
         @bytesize -= image.bytesize
-        @numbers.delete(image.number) if @numbers[image.number] == id
+        forget_number(image.number, id) if image.number
         image
       end
 
@@ -46,6 +46,12 @@ module Obentou
       end
 
       private
+
+      def forget_number(number, id)
+        ids = @numbers[number]
+        ids.delete(id)
+        @numbers.delete(number) if ids.empty?
+      end
 
       def full? = @bytesize > @limit || @images.size > COUNT_LIMIT
     end

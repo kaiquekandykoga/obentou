@@ -391,6 +391,36 @@ class StoreTest < Test::Unit::TestCase
     assert_same newest, store.find_by_number(7)
   end
 
+  test "finds the older image with a number when the newest one is gone" do
+    store = Store.new
+    images = (1..3).map { |id| store.add(image, id:, number: 7) }
+    store.delete(3)
+    assert_same images[1], store.find_by_number(7)
+    store.delete(1)
+    store.add(image, id: 2)
+    assert_nil store.find_by_number(7)
+    assert_empty numbers(store)
+  end
+
+  test "a number stays with its newest image until that one is evicted too" do
+    store = Store.new(limit: 6)
+    store.add(image, id: 1, number: 7)
+    newest = store.add(image, id: 2, number: 7)
+    store.add(image, id: 3)
+    assert_same newest, store.find_by_number(7)
+    store.add(image, id: 4)
+    assert_nil store.find_by_number(7)
+    assert_empty numbers(store)
+  end
+
+  test "handles many images with one number quickly" do
+    store = Store.new
+    (1..(Store::COUNT_LIMIT * 2)).each { |id| store.add(image, id:, number: 7) }
+    assert_equal Store::COUNT_LIMIT * 2, store.find_by_number(7).id
+    (1..Store::COUNT_LIMIT).reverse_each { |id| store.delete(Store::COUNT_LIMIT + id) }
+    assert_empty numbers(store)
+  end
+
   test "counts the bytes of the images that are still there" do
     store = Store.new(limit: 10)
     5.times { store.add(image(6), id: 1) }

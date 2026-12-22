@@ -29,7 +29,9 @@ module Obentou
 
         @offset = 6
         @width, @height, flags = read("vvCCC", 7)
-        Graphics.check_size!(@width, @height)
+        # Some encoders write no size. Like in browsers, the first frame has it.
+        @sized = @width.positive? && @height.positive?
+        Graphics.check_size!(@width, @height) if @sized
         @colors = read_colors(flags)
         @canvas = Array.new(@width * @height, 0)
         @frames = []
@@ -59,8 +61,10 @@ module Obentou
         read("C*", count * 3).each_slice(3).map { |red, green, blue| (Color.rgb(red, green, blue) << 8) | 0xFF }
       end
 
-      # A damaged file still shows the frames before the damage.
+      # A damaged file still shows the frames before the damage. Some encoders
+      # write stray zero bytes between two blocks.
       def read_block
+        @offset = @data.index(/[^\0]/n, @offset) || @data.bytesize
         case @data.getbyte(@offset)
         when 0x21 then read_extension
         when 0x2C then read_frame
@@ -114,6 +118,7 @@ module Obentou
         _, x, y, width, height, flags = read("CvvvvC", 10)
         colors = read_colors(flags) || @colors or raise DecodeError, "the GIF has no colors"
         Graphics.check_size!(width, height)
+        x, y = take_size(width, height) unless @sized
         code_size = read("C", 1).first
         indexes = decompress(read_sub_blocks, code_size, width * height)
         check_total_size!
@@ -124,6 +129,15 @@ module Obentou
         dispose(before, x, y, width, height)
         @control = NO_CONTROL
         true
+      end
+
+      # The first frame fills the picture, wherever it says that it is.
+      def take_size(width, height)
+        @width = width
+        @height = height
+        @canvas = Array.new(width * height, 0)
+        @sized = true
+        [0, 0]
       end
 
       def check_total_size!

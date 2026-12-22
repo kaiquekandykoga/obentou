@@ -19,6 +19,10 @@ module Obentou
       FILE_LIMIT = 256 * 1024 * 1024
       TEMPORARY_MARK = "tty-graphics-protocol"
       FORBIDDEN_DIRECTORIES = %w[/dev/ /proc/ /sys/].freeze
+      # Normal files that are only in memory. Not every system has it.
+      SHARED_MEMORY = "/dev/shm"
+      # Keys that can be different in every chunk of a transfer.
+      CHUNK_KEYS = %w[m q].freeze
 
       # The Base64 text that is not decoded yet, and the size of all of it.
       attr_reader :payload, :encoded_size
@@ -29,11 +33,39 @@ module Obentou
         new(options, payload.to_s)
       end
 
+      # Both get the real path of a file, without symbolic links.
+      def self.readable_path?(path)
+        path.start_with?("#{SHARED_MEMORY}/") || FORBIDDEN_DIRECTORIES.none? { |directory| path.start_with?(directory) }
+      end
+
+      # Any program can ask for this, so only delete what the protocol allows.
+      def self.deletable_path?(path)
+        path.include?(TEMPORARY_MARK) && [Dir.tmpdir, "/tmp", SHARED_MEMORY].any? do |directory|
+          directory = File.realpath(directory) if File.directory?(directory)
+          path.b.start_with?("#{directory}/".b)
+        end
+      end
+
       def initialize(options, payload)
         @options = options
         @payload = payload.b
+        @first_payload = @payload.dup
         @data = "".b
         @encoded_size = payload.bytesize
+      end
+
+      # Whether +command+ is the next chunk of this transfer. By the protocol it
+      # has only the keys of a chunk, and the action when it is an animation
+      # frame. Everything else is a new command: this transfer was interrupted.
+      #
+      # Some programs repeat the whole header in every chunk, and kitty accepts
+      # that. But a user who interrupts a program often runs it again, which
+      # sends the same header too. Then the data starts again as well.
+      def continued_by?(command)
+        keys = command.header
+        return true if keys.empty? || (action == "f" && keys == { "a" => "f" })
+
+        keys == header && command.payload != @first_payload
       end
 
       # Adds the payload of the next chunk. A chunk can have its own padding,
@@ -72,6 +104,10 @@ module Obentou
         raise Failure.new("EINVAL", e.message)
       end
 
+      protected
+
+      def header = @options.except(*CHUNK_KEYS)
+
       private
 
       def decode_payload
@@ -101,21 +137,16 @@ module Obentou
 
       def read_file(path)
         path = File.realpath(path)
-        if FORBIDDEN_DIRECTORIES.any? { |directory| path.start_with?(directory) } || !File.file?(path)
-          raise Failure.new("EBADF", "not a regular file")
-        end
+        raise Failure.new("EBADF", "not a regular file") unless self.class.readable_path?(path) && File.file?(path)
 
         File.binread(path, [positive("S") || FILE_LIMIT, FILE_LIMIT].min, integer("O") || 0) || ""
       rescue SystemCallError, ArgumentError, RangeError
         raise Failure.new("EBADF", "cannot read the file")
       end
 
-      # Any program can ask for this, so only delete what the protocol allows.
       def remove_temporary(path)
         path = File.realpath(path)
-        directories = [Dir.tmpdir, "/tmp"].select { |directory| File.directory?(directory) }
-        temporary = directories.any? { |directory| path.start_with?("#{File.realpath(directory)}/") }
-        File.delete(path) if temporary && File.basename(path).include?(TEMPORARY_MARK)
+        File.delete(path) if self.class.deletable_path?(path)
       rescue SystemCallError
         nil # The file is gone, or it is not ours to delete.
       end

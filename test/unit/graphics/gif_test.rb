@@ -22,9 +22,9 @@ class GifTest < Test::Unit::TestCase
     control + [0x2C, x, y, width, height, flags].pack("CvvvvC") + lzw(indexes)
   end
 
-  def gif(*frames)
+  def gif(*frames, width: 2, height: 2)
     colors = [255, 0, 0, 0, 0, 255, 0, 255, 0, 9, 9, 9].pack("C*")
-    ["GIF89a", [2, 2, 0b10000001, 0, 0].pack("vvCCC"), colors, *frames, ";"].join.b
+    ["GIF89a", [width, height, 0b10000001, 0, 0].pack("vvCCC"), colors, *frames, ";"].join.b
   end
 
   def pixels(frame) = frame.pixels.bytes.each_slice(4).to_a
@@ -91,6 +91,30 @@ class GifTest < Test::Unit::TestCase
     file = gif(frame([0, 0, 0, 0]), frame([1, 1, 1, 1])).chop + application("NETSCAPE2.0", "\1\0\0").byteslice(0, 16)
     image = Gif.decode(file)
     assert_equal [2, 1], [image.frames.size, image.plays]
+  end
+
+  data("both" => [0, 0], "width" => [0, 9], "height" => [9, 0])
+  test "takes the size of the first frame when the screen has none" do |(width, height)|
+    frames = [frame([0, 1, 1, 0, 0, 0], x: 5, y: 7, width: 3), frame([1], width: 1, height: 1)]
+    image = Gif.decode(gif(*frames, width:, height:))
+    assert_equal [3, 2], [image.width, image.height]
+    assert_equal [RED, BLUE, BLUE, RED, RED, RED], pixels(image.frames[0])
+    assert_equal [BLUE, BLUE, BLUE, RED, RED, RED], pixels(image.frames[1])
+  end
+
+  data("nothing" => [0, 2], "too much" => [16_385, 1])
+  test "checks the size of the first frame when the screen has none" do |(width, height)|
+    file = gif(frame([0], width:, height:), width: 0, height: 0)
+    error = assert_raise(Obentou::Graphics::DecodeError) { Gif.decode(file) }
+    assert_match(/unsupported image size: #{width}x#{height}/, error.message)
+  end
+
+  data("one" => 1, "many" => 200_000)
+  test "skips stray zero bytes between blocks" do |count|
+    stray = "\0".b * count
+    image = Gif.decode(gif(stray, frame([0, 0, 0, 0]), stray, application("NETSCAPE2.0", "\1\0\0"), stray,
+                           frame([1, 1, 1, 1]), stray))
+    assert_equal [2, nil], [image.frames.size, image.plays]
   end
 
   test "rejects damaged files" do

@@ -28,9 +28,10 @@ module Obentou
       # that of the image and the space before it, and decides about the cells.
       def place_image(image, width: image.width, height: image.height, covered_width: width, covered_height: height,
                       move: :after, **)
+        @tail = nil # Text after an image does not continue the text before it.
         placement = Graphics::Placement.new(
           image:, row: @screen.base + @screen.y, col: @screen.x,
-          cols: covered_width.fdiv(@cell_width).ceil, rows: covered_height.fdiv(@cell_height).ceil,
+          cols: count_cells(covered_width, @cell_width), rows: count_cells(covered_height, @cell_height),
           width: width.fdiv(@cell_width), height: height.fdiv(@cell_height), **
         )
         add_placement(placement)
@@ -39,6 +40,9 @@ module Obentou
       end
 
       private
+
+      # Rounding errors of the length must not add another cell.
+      def count_cells(length, cell) = [(length.fdiv(cell) - Graphics::SMALLEST_PIECE).ceil, 1].max
 
       def add_placement(placement)
         placements = @screen.placements
@@ -60,7 +64,9 @@ module Obentou
       end
 
       # A program that plays a video draws every picture in the same place.
+      # Parts of erased images must not pile up under it.
       def replaces?(new, old)
+        return true if new.erasable && old.erasable && new.encloses?(old)
         return old.image.id == new.image.id && old.id == new.id if new.image.id && new.id.positive?
 
         old.row == new.row && old.col == new.col && old.cols == new.cols && old.rows == new.rows &&
@@ -91,7 +97,7 @@ module Obentou
 
       def draw_sixel(params, data)
         image = Graphics::Sixel.decode(params, data)
-        place_image(image, move: :below) if image
+        place_image(image, move: :below, erasable: true) if image
       rescue Graphics::DecodeError
         nil # There is no way to report it to the program.
       end
@@ -111,7 +117,7 @@ module Obentou
 
         image = Graphics::Decoder.decode(data.unpack1("m"))
         width, height = iterm_size(image, options)
-        place_image(image, width:, height:)
+        place_image(image, width:, height:, erasable: true)
       rescue Graphics::DecodeError
         nil # There is no way to report it to the program.
       end
@@ -142,6 +148,7 @@ module Obentou
 
       # Returns the whole command once its last chunk is here.
       def join_chunks(command)
+        @kitty_command = nil unless @kitty_command&.continued_by?(command)
         return command if @kitty_command.nil? && command.last_chunk?
 
         @kitty_command ? @kitty_command << command.payload : @kitty_command = command
@@ -182,9 +189,20 @@ module Obentou
         return image if command.action == "q"
 
         id = command.id
-        @screen.placements.reject! { |placement| placement.image.id == id } if id
+        remove_placements(id) if id
         @images.add(image, id:, number: command.number) if id || command.number
         image
+      end
+
+      # Both screens show images of the same store.
+      def remove_placements(id)
+        [@primary, @alternate].each do |screen|
+          screen.placements.reject! { |placement| placement.image.id == id }
+        end
+      end
+
+      def shown_image_ids
+        [@primary, @alternate].flat_map { |screen| screen.placements.map { |placement| placement.image.id } }
       end
 
       def find_kitty_image(command)
@@ -245,7 +263,7 @@ module Obentou
         ids = selected.map { |placement| placement.image.id }
         ids << command.id if target == "I"
         ids << @images.find_by_number(command.number)&.id if target == "N"
-        (ids.compact.uniq - others.map { |placement| placement.image.id }).each { |id| @images.delete(id) }
+        (ids.compact.uniq - shown_image_ids).each { |id| @images.delete(id) }
       end
 
       def kitty_target?(placement, target, command)
