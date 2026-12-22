@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "rbconfig"
 require "timeout"
 
 class SessionTest < Test::Unit::TestCase
@@ -45,7 +46,8 @@ class SessionTest < Test::Unit::TestCase
   end
 
   test "writes a lot of input without blocking" do
-    start("/bin/sh", "-c", "stty raw -echo; echo ready; sleep 0.3; head -c 500000 | wc -c")
+    count = "print STDIN.read(500_000).bytesize" # Not every system has `head -c`.
+    start("/bin/sh", "-c", "stty raw -echo; echo ready; sleep 0.3; '#{RbConfig.ruby}' -e '#{count}'")
     read_until(/ready/)
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     @session.write("x" * 500_000)
