@@ -6,6 +6,8 @@ module Obentou
     class Png
       SIGNATURE = "\x89PNG\r\n\x1A\n".b.freeze
       CHANNELS = { 0 => 1, 2 => 3, 3 => 1, 4 => 2, 6 => 4 }.freeze
+      # The bit depths that each color type can have.
+      DEPTHS = { 0 => [1, 2, 4, 8, 16], 2 => [8, 16], 3 => [1, 2, 4, 8], 4 => [8, 16], 6 => [8, 16] }.freeze
       # Interlacing passes: first column and row, column and row steps.
       ADAM7 = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]].freeze
 
@@ -55,8 +57,7 @@ module Obentou
 
       def read_header
         @width, @height, @depth, @color, _, _, interlace = @chunks["IHDR"].unpack("NNC5")
-        raise DecodeError, "damaged PNG header" unless interlace && CHANNELS.key?(@color) &&
-                                                       [1, 2, 4, 8, 16].include?(@depth)
+        raise DecodeError, "damaged PNG header" unless interlace && DEPTHS[@color]&.include?(@depth)
 
         Graphics.check_size!(@width, @height)
         @interlaced = interlace == 1
@@ -224,12 +225,17 @@ module Obentou
       end
 
       def transparent_samples(count)
-        values = @transparency&.unpack("n#{count}") or return
+        return unless @transparency
+        raise DecodeError, "damaged PNG transparency" if @transparency.bytesize < count * 2
+
+        values = @transparency.unpack("n#{count}")
         @depth == 16 ? values.map { |value| value >> 8 } : values
       end
 
       def palette
         @palette ||= begin
+          raise DecodeError, "damaged PNG palette" unless (@chunks["PLTE"].bytesize % 3).zero?
+
           alphas = @transparency&.bytes
           colors = @chunks["PLTE"].bytes.each_slice(3).with_index.map do |rgb, index|
             (alphas ? [*rgb, alphas[index] || 255] : rgb).pack("C*")

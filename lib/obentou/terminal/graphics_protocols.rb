@@ -6,6 +6,8 @@ module Obentou
     module GraphicsProtocols
       PAYLOAD_LIMIT = 256 * 1024 * 1024
       PLACEMENT_LIMIT = 512 * 1024 * 1024
+      # The most columns or rows that a program can ask an image to cover.
+      MAX_CELLS = 1000
 
       def dcs(prefix, params, intermediates, final, data)
         case prefix + intermediates + final
@@ -59,6 +61,18 @@ module Obentou
         @screen.move_to(move == :after ? x + placement.cols : x, @screen.y)
       end
 
+      # Shrinks a size in pixels that covers too many cells, and keeps its
+      # proportions. One given side can make the other one very long.
+      def limit_size(width, height)
+        max_width = MAX_CELLS * @cell_width
+        max_height = MAX_CELLS * @cell_height
+        scale = [max_width.fdiv(width), max_height.fdiv(height)].min
+        return [width, height] if scale >= 1
+
+        # Rounding must not add another cell.
+        [[width * scale, max_width].min, [height * scale, max_height].min]
+      end
+
       # -- Sixel -----------------------------------------------------------
 
       def draw_sixel(params, data)
@@ -93,16 +107,18 @@ module Obentou
         height = iterm_length(options["height"], @cell_height, rows)
         scale_x = width&.fdiv(image.width)
         scale_y = height&.fdiv(image.height)
-        scale_x = scale_y = [scale_x, scale_y].min if scale_x && scale_y && options["preserveAspectRatio"] != "0"
+        stretched = width && height && options["preserveAspectRatio"] == "0"
+        scale_x = scale_y = [scale_x, scale_y].min if scale_x && scale_y && !stretched
         scale_x ||= scale_y || [1.0, (cols * @cell_width).fdiv(image.width)].min
         scale_y ||= scale_x
-        [[image.width * scale_x, 1].max, [image.height * scale_y, 1].max]
+        size = [[image.width * scale_x, 1].max, [image.height * scale_y, 1].max]
+        stretched ? size : limit_size(*size)
       end
 
       # "auto", cells ("10"), pixels ("10px") or a part of the screen ("10%").
       def iterm_length(text, cell, cells)
         case text
-        when /\A(\d+)\z/ then Regexp.last_match(1).to_i.clamp(1, 1000) * cell
+        when /\A(\d+)\z/ then Regexp.last_match(1).to_i.clamp(1, MAX_CELLS) * cell
         when /\A(\d+)px\z/ then Regexp.last_match(1).to_i.clamp(1, Graphics::MAX_SIDE)
         when /\A(\d+)%\z/ then Regexp.last_match(1).to_i.clamp(1, 100) * cell * cells / 100
         end
@@ -178,13 +194,13 @@ module Obentou
 
       def kitty_size(source, command)
         _, _, width, height = source
-        columns = command.positive("c")&.clamp(1, 1000)
-        rows = command.positive("r")&.clamp(1, 1000)
+        columns = command.positive("c")&.clamp(1, MAX_CELLS)
+        rows = command.positive("r")&.clamp(1, MAX_CELLS)
         target_width = columns && (columns * @cell_width)
         target_height = rows && (rows * @cell_height)
         target_width ||= target_height ? width * target_height.fdiv(height) : width
         target_height ||= columns ? height * target_width.fdiv(width) : height
-        [target_width, target_height]
+        limit_size(target_width, target_height)
       end
 
       # A lower case target removes placements, an upper case one also the data.

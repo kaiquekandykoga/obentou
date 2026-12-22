@@ -92,7 +92,7 @@ module Obentou
         end
 
         File.binread(path, [positive("S") || FILE_LIMIT, FILE_LIMIT].min, integer("O") || 0) || ""
-      rescue SystemCallError, ArgumentError
+      rescue SystemCallError, ArgumentError, RangeError
         raise Failure.new("EBADF", "cannot read the file")
       end
 

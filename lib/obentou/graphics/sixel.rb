@@ -8,6 +8,8 @@ module Obentou
     class Sixel
       COLOR_REGISTERS = 1024
       BAND = 6
+      # Pixels are Ruby objects while drawing, so this is less than MAX_PIXELS.
+      PIXEL_LIMIT = 16 * 1024 * 1024
       # The first colors of the VT340, in percent.
       DEFAULT_COLORS = [
         [0, 0, 0], [20, 20, 80], [80, 13, 13], [20, 80, 20], [80, 20, 80], [20, 80, 80], [80, 80, 20], [53, 53, 53],
@@ -43,10 +45,15 @@ module Obentou
         return if width.zero? || height.zero?
 
         Graphics.check_size!(width, height)
+        check_area!(width, height)
         Image.new(width:, height:, channels: 4, pixels: pixels(width, height))
       end
 
       private
+
+      def check_area!(width, height)
+        raise DecodeError, "the sixel image is too large" if width * height > PIXEL_LIMIT
+      end
 
       def pixels(width, height)
         Array.new(height) do |y|
@@ -103,6 +110,9 @@ module Obentou
         count = [count, MAX_SIDE - @x].min
         return unless count.positive? && @band < MAX_SIDE - BAND
 
+        right = @x + count
+        width = [right, @width].max
+        check_area!(width, [@band + bits.bit_length, @rows.size].max)
         y = @band
         while bits.positive?
           if bits.odd?
@@ -112,8 +122,8 @@ module Obentou
           bits >>= 1
           y += 1
         end
-        @x += count
-        @width = @x if @x > @width
+        @x = right
+        @width = width
       end
     end
   end

@@ -40,6 +40,21 @@ class SixelTest < Test::Unit::TestCase
     assert_equal [0, 0, 0, 255], pixel(decode("\"1;1;1;2#1;2;100;0;0@", "0;0"), 0, 1)
   end
 
+  # Blank columns make the image wide without the cost of drawing it.
+  test "stops drawing as soon as there are too many pixels" do
+    decoder = Obentou::Graphics::Sixel.new("0;1", "!16384?#{"-@" * 2000}")
+    assert_raise(Obentou::Graphics::DecodeError) { decoder.decode }
+    assert_operator decoder.instance_variable_get(:@scanner).pos, :<, 400
+  end
+
+  test "counts rows that become wide after they were drawn" do
+    assert_raise(Obentou::Graphics::DecodeError) { decode("#{"-@" * 171}!16384?") }
+  end
+
+  test "counts the pixels of the raster attributes" do
+    assert_raise(Obentou::Graphics::DecodeError) { decode("\"1;1;16384;1025@") }
+  end
+
   test "limits its size" do
     assert_operator decode("!99999999~").width, :<=, Obentou::Graphics::MAX_SIDE
     assert_nil decode("")

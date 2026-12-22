@@ -92,6 +92,15 @@ class GraphicsProtocolsTest < Test::Unit::TestCase
     assert_empty placements
   end
 
+  test "kitty: refuses a file offset that no file can have" do
+    Tempfile.create("image") do |file|
+      %w[99999999999999999999999 -99999999999999999999999 -1].each do |offset|
+        kitty("a=t,i=1,t=f,s=1,v=1,O=#{offset}", file.path)
+      end
+    end
+    assert_equal 3, @replies.scan("\e_Gi=1;EBADF").size
+  end
+
   test "sixel: places the image and leaves the cursor on its last row" do
     @terminal.feed("ab\ePq#1;2;100;0;0!15~-!15~-!15~-!15~\e\\")
     assert_equal([2, 2, 2, 0], placements[0].then { |place| [place.col, place.cols, place.rows, place.row] })
@@ -104,6 +113,50 @@ class GraphicsProtocolsTest < Test::Unit::TestCase
     assert_equal [8, 2], [placements[0].cols, placements[0].rows]
     @terminal.feed("\e]1337;File=inline=1;width=50%;height=3;preserveAspectRatio=0:#{data}\a")
     assert_equal [10, 3], [placements[1].cols, placements[1].rows]
+  end
+
+  def png(width, height) = Obentou::Graphics::Png.encode(width, height, "\0" * (width * height * 4))
+
+  def iterm(options, image)
+    @terminal.feed("\e]1337;File=inline=1;#{options}:#{[image].pack("m0")}\a")
+  end
+
+  def cells(placement) = [placement.cols, placement.rows]
+
+  # Proportions in pixels, with cells of 10x20.
+  def proportions(placement) = (placement.width * 10).fdiv(placement.height * 20)
+
+  test "kitty: limits the side that follows from the proportions" do
+    kitty("a=T,f=100,c=1000", png(1, 2000))
+    kitty("a=T,f=100,r=1000", png(2000, 1))
+    assert_equal([[1, 1000], [1000, 1]], placements.map { |placement| cells(placement) })
+    assert_in_delta 1 / 2000.0, proportions(placements[0]), 1e-9
+    assert_in_delta 2000, proportions(placements[1]), 1e-6
+  end
+
+  data("cells" => 1000, "pixels" => "10000px", "percent" => "100%")
+  test "iterm: limits the height that follows from the proportions" do |width|
+    iterm("width=#{width}", png(1, 2000))
+    assert_equal [1, 1000], cells(placements[0])
+    assert_in_delta 1 / 2000.0, proportions(placements[0]), 1e-9
+  end
+
+  data("cells" => 1000, "pixels" => "16384px", "percent" => "100%")
+  test "iterm: limits the width that follows from the proportions" do |height|
+    iterm("height=#{height}", png(2000, 1))
+    assert_equal [1000, 1], cells(placements[0])
+    assert_in_delta 2000, proportions(placements[0]), 1e-6
+  end
+
+  test "iterm: keeps two given sizes that ignore the proportions" do
+    iterm("width=1000;height=2;preserveAspectRatio=0", png(1, 2000))
+    assert_equal [1000, 2], cells(placements[0])
+  end
+
+  test "iterm: shows at least one pixel" do
+    @terminal.set_cell_size(1, 1)
+    iterm("width=1%;height=1%;preserveAspectRatio=0", png(4, 4))
+    assert_equal [1, 1], cells(placements[0])
   end
 
   test "iterm: ignores downloads and unknown data" do

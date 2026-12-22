@@ -70,6 +70,46 @@ class PngTest < Test::Unit::TestCase
     assert_equal [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4], image.pixels.bytes
   end
 
+  DEPTHS = { 0 => [1, 2, 4, 8, 16], 2 => [8, 16], 3 => [1, 2, 4, 8], 4 => [8, 16], 6 => [8, 16] }.freeze
+  SAMPLES = { 0 => 1, 2 => 3, 3 => 1, 4 => 2, 6 => 4 }.freeze
+
+  def blank(color, depth, palette: "\1\2\3", extra: "")
+    row = "\0".b * (1 + (((64 * SAMPLES[color] * depth) + 7) / 8))
+    encode(64, 64, row * 64, depth:, color:, extra: color == 3 ? Png.chunk("PLTE", palette) : extra)
+  end
+
+  test "decodes every depth of every color type to whole pixels" do
+    DEPTHS.each do |color, depths|
+      depths.each do |depth|
+        image = Png.decode(blank(color, depth))
+        assert_equal 64 * 64 * image.channels, image.pixels.bytesize, "color type #{color}, depth #{depth}"
+      end
+    end
+  end
+
+  # The pixels go to OpenGL, which reads past the end of a short buffer.
+  test "rejects depths that the color type does not have" do
+    DEPTHS.each do |color, depths|
+      ([1, 2, 4, 8, 16] - depths).each do |depth|
+        assert_raise(Obentou::Graphics::DecodeError, "color type #{color}, depth #{depth}") do
+          Png.decode(blank(color, depth))
+        end
+      end
+    end
+  end
+
+  test "rejects a palette with an incomplete color" do
+    %w[a abcd abcde].each do |palette|
+      assert_raise(Obentou::Graphics::DecodeError, palette) { Png.decode(blank(3, 8, palette:)) }
+    end
+  end
+
+  data("gray" => [0, 8, "\0"], "deep gray" => [0, 16, ""], "RGB" => [2, 8, "\0" * 5], "deep RGB" => [2, 16, "\0" * 4])
+  test "rejects an incomplete transparent color" do |(color, depth, transparency)|
+    file = blank(color, depth, extra: Png.chunk("tRNS", transparency))
+    assert_raise(Obentou::Graphics::DecodeError) { Png.decode(file) }
+  end
+
   test "rejects damaged and oversized files" do
     assert_raise(Obentou::Graphics::DecodeError) { Png.decode("not a png") }
     assert_raise(Obentou::Graphics::DecodeError) { Png.decode(encode(2, 2, "\0")) }
