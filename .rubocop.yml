@@ -1,0 +1,49 @@
+AllCops:
+  NewCops: enable
+  TargetRubyVersion: 3.3
+  SuggestExtensions: false
+  Exclude:
+    - "tmp/**/*"
+    - "vendor/**/*"
+
+Layout/LineLength:
+  Max: 120
+
+Style/StringLiterals:
+  EnforcedStyle: double_quotes
+
+Style/StringLiteralsInInterpolation:
+  EnforcedStyle: double_quotes
+
+# Code is documented where the reason is not obvious from the name.
+Style/Documentation:
+  Enabled: false
+
+# Escape sequences and OpenGL calls are positional by nature, and hot loops are
+# kept inline on purpose, so the size limits are looser than the defaults.
+Metrics/AbcSize:
+  Max: 45
+Metrics/CyclomaticComplexity:
+  Max: 16
+Metrics/PerceivedComplexity:
+  Max: 16
+Metrics/MethodLength:
+  Max: 32
+Metrics/ParameterLists:
+  Max: 8
+  CountKeywordArgs: false
+Metrics/ClassLength:
+  Max: 320
+Metrics/ModuleLength:
+  Max: 320
+Metrics/BlockLength:
+  Exclude:
+    - "test/**/*"
+    - "*.gemspec"
+    - "Rakefile"
+
+# x, y, r, g, b and friends are the clearest names for what they are.
+Naming/MethodParameterName:
+  Enabled: false
+Naming/PredicateMethod:
+  Enabled: false
