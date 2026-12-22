@@ -20,7 +20,8 @@ module Obentou
       TEMPORARY_MARK = "tty-graphics-protocol"
       FORBIDDEN_DIRECTORIES = %w[/dev/ /proc/ /sys/].freeze
 
-      attr_reader :payload
+      # The Base64 text that is not decoded yet, and the size of all of it.
+      attr_reader :payload, :encoded_size
 
       def self.parse(body)
         control, payload = body.delete_prefix("G").split(";", 2)
@@ -30,7 +31,18 @@ module Obentou
 
       def initialize(options, payload)
         @options = options
-        @payload = payload
+        @payload = payload.b
+        @data = "".b
+        @encoded_size = payload.bytesize
+      end
+
+      # Adds the payload of the next chunk. A chunk can have its own padding,
+      # or end anywhere, so only text that ends in padding is decoded alone.
+      def <<(chunk)
+        decode_payload if @payload.end_with?("=")
+        @encoded_size += chunk.bytesize
+        @payload << chunk
+        self
       end
 
       def [](key) = @options[key]
@@ -48,9 +60,6 @@ module Obentou
       def id = positive("i")
       def number = positive("I")
 
-      # A new command with the options of this one and all the chunks.
-      def with_payload(payload) = self.class.new(@options, payload)
-
       def decode_image
         data = load_data
         data = Graphics.inflate(data, limit: FILE_LIMIT) if self["o"] == "z"
@@ -65,6 +74,11 @@ module Obentou
 
       private
 
+      def decode_payload
+        @data << @payload.unpack1("m")
+        @payload.clear
+      end
+
       def raw_image(data, channels)
         width = integer("s") || 0
         height = integer("v") || 0
@@ -76,11 +90,11 @@ module Obentou
       end
 
       def load_data
-        data = payload.unpack1("m")
+        decode_payload
         case self["t"] || "d"
-        when "d" then data
-        when "f" then read_file(data)
-        when "t" then read_file(data).tap { remove_temporary(data) }
+        when "d" then @data
+        when "f" then read_file(@data)
+        when "t" then read_file(@data).tap { remove_temporary(@data) }
         else raise Failure.new("EINVAL", "unsupported transmission medium")
         end
       end

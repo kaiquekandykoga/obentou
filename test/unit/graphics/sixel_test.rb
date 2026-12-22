@@ -40,6 +40,17 @@ class SixelTest < Test::Unit::TestCase
     assert_equal [0, 0, 0, 255], pixel(decode("\"1;1;1;2#1;2;100;0;0@", "0;0"), 0, 1)
   end
 
+  data("select 0" => "0;0", "select 2" => "0;2", "not given" => "")
+  test "fills the background with color register 0" do |params|
+    image = decode("\"1;1;2;6#0;2;100;100;100#1;2;100;0;0#1~", params)
+    assert_equal [RED, [255, 255, 255, 255]], [pixel(image, 0, 0), pixel(image, 1, 0)]
+  end
+
+  test "a transparent background does not use color register 0" do
+    image = decode("\"1;1;2;6#0;2;100;100;100#1;2;100;0;0#1~", "0;1")
+    assert_equal CLEAR, pixel(image, 1, 0)
+  end
+
   # Blank columns make the image wide without the cost of drawing it.
   test "stops drawing as soon as there are too many pixels" do
     decoder = Obentou::Graphics::Sixel.new("0;1", "!16384?#{"-@" * 2000}")

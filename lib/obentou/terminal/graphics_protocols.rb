@@ -24,13 +24,14 @@ module Obentou
         run_kitty(command)
       end
 
-      # Shows an image at the cursor. Sizes are in pixels.
-      def place_image(image, width: image.width, height: image.height, move: :after, **)
-        cell_columns = width.fdiv(@cell_width)
-        cell_rows = height.fdiv(@cell_height)
+      # Shows an image at the cursor. Sizes are in pixels. The covered size is
+      # that of the image and the space before it, and decides about the cells.
+      def place_image(image, width: image.width, height: image.height, covered_width: width, covered_height: height,
+                      move: :after, **)
         placement = Graphics::Placement.new(
-          image:, row: @screen.base + @screen.y, col: @screen.x, cols: cell_columns.ceil, rows: cell_rows.ceil,
-          width: cell_columns, height: cell_rows, **
+          image:, row: @screen.base + @screen.y, col: @screen.x,
+          cols: covered_width.fdiv(@cell_width).ceil, rows: covered_height.fdiv(@cell_height).ceil,
+          width: width.fdiv(@cell_width), height: height.fdiv(@cell_height), **
         )
         add_placement(placement)
         move_past(placement, move)
@@ -44,8 +45,18 @@ module Obentou
         placements.reject! { |other| replaces?(placement, other) }
         placements << placement
         placements.shift if placements.size > PLACEMENT_COUNT_LIMIT
-        size = placements.sum { |other| other.image.bytesize }
-        size -= placements.shift.image.bytesize while placements.size > 1 && size > PLACEMENT_LIMIT
+        limit_placement_size(placements)
+      end
+
+      # Placements of the same image share its pixels, so it counts only once.
+      def limit_placement_size(placements)
+        uses = placements.map(&:image).tally
+        size = uses.each_key.sum(&:bytesize)
+        while placements.size > 1 && size > PLACEMENT_LIMIT
+          image = placements.shift.image
+          uses[image] -= 1
+          size -= image.bytesize if uses[image].zero?
+        end
       end
 
       # A program that plays a video draws every picture in the same place.
@@ -133,9 +144,8 @@ module Obentou
       def join_chunks(command)
         return command if @kitty_command.nil? && command.last_chunk?
 
-        @kitty_command ||= command.with_payload("".b)
-        @kitty_command.payload << command.payload
-        too_long = @kitty_command.payload.bytesize > PAYLOAD_LIMIT
+        @kitty_command ? @kitty_command << command.payload : @kitty_command = command
+        too_long = @kitty_command.encoded_size > PAYLOAD_LIMIT
         return if !too_long && !command.last_chunk?
 
         whole = @kitty_command
@@ -144,6 +154,10 @@ module Obentou
       end
 
       def run_kitty(command)
+        if command.id && command.number && command.action != "d"
+          raise Graphics::KittyCommand::Failure.new("EINVAL", "Must not specify both image id and image number")
+        end
+
         image = case command.action
                 when "t", "T", "q" then receive_kitty_image(command)
                 when "p" then find_kitty_image(command)
@@ -179,11 +193,24 @@ module Obentou
       end
 
       def place_kitty_image(image, command)
+        if command.integer("U") == 1
+          raise Graphics::KittyCommand::Failure.new("EINVAL", "Unicode placeholders are not supported")
+        end
+
         source = kitty_source(image, command)
         width, height = kitty_size(source, command)
-        place_image(image, width:, height:, source:, move: command.integer("C") == 1 ? :stay : :after,
-                           z: command.integer("z"), id: command.positive("p"),
-                           offset_x: command.integer("X"), offset_y: command.integer("Y"))
+        offset_x = (command.integer("X") || 0).clamp(0, @cell_width - 1)
+        offset_y = (command.integer("Y") || 0).clamp(0, @cell_height - 1)
+        place_image(image, width:, height:, source:, offset_x:, offset_y:,
+                           covered_width: covered_length(width, offset_x, command.positive("c"), @cell_width),
+                           covered_height: covered_length(height, offset_y, command.positive("r"), @cell_height),
+                           move: command.integer("C") == 1 ? :stay : :after,
+                           z: command.integer("z"), id: command.positive("p"))
+      end
+
+      # A given number of cells includes the offset inside the first one.
+      def covered_length(length, offset, cells, cell)
+        cells ? length : [length + offset, MAX_CELLS * cell].min
       end
 
       # The part of the image to show: [x, y, width, height].
@@ -230,6 +257,8 @@ module Obentou
           image && placement.image.equal?(image) && matches_placement_id?(placement, command)
         when "c" then covers_cell?(placement, @screen.x, @screen.y)
         when "p" then covers_cell?(placement, command.integer("x").to_i - 1, command.integer("y").to_i - 1)
+        when "q"
+          placement.z == command.integer("z").to_i && kitty_target?(placement, "p", command)
         when "x" then covers_column?(placement, command.integer("x").to_i - 1)
         when "y" then covers_row?(placement, command.integer("y").to_i - 1)
         when "z" then placement.z == command.integer("z").to_i

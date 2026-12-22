@@ -11,6 +11,10 @@ module Obentou
       # Interlacing passes: first column and row, column and row steps.
       ADAM7 = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]].freeze
 
+      # Other programs ignore data after the last row. So does this one, but
+      # it does not decompress without end.
+      EXCESS_LIMIT = 64 * 1024
+
       class << self
         def decode(data) = new(data).decode
 
@@ -82,7 +86,7 @@ module Obentou
 
       def inflate
         expected = expected_size
-        output = Graphics.inflate(@chunks["IDAT"], limit: expected)
+        output = Graphics.inflate(@chunks["IDAT"], limit: expected + EXCESS_LIMIT)
         raise DecodeError, "PNG data is incomplete" if output.bytesize < expected
 
         output

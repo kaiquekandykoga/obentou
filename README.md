@@ -95,7 +95,7 @@ See [`examples/config.rb`](examples/config.rb) for all settings.
 ## Limits
 
 There are no tabs or splits: use tmux or your window manager. Right-to-left text is not reordered. The kitty keyboard
-protocol, kitty animation commands and shared memory transfers are not supported.
+protocol, kitty animation commands, Unicode placeholders and shared memory transfers are not supported.
 
 ## Development
 

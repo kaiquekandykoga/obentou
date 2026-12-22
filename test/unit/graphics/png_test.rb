@@ -121,6 +121,16 @@ class PngTest < Test::Unit::TestCase
     assert_equal [1, 2, 3, 0, 1, 2, 3, 255], Png.decode(rgb).pixels.bytes
   end
 
+  test "ignores compressed data after the last row" do
+    [1, 1000, 60_000].each do |extra|
+      image = Png.decode(encode(1, 2, "\0abcd\0efgh#{"x" * extra}"))
+      assert_equal "abcdefgh", image.pixels, "#{extra} more bytes"
+    end
+    data = [0, 1, 1, 1, 0, 2, 2, 2, 0, 3, 3, 3, 4, 4, 4, 9, 9].pack("C*")
+    image = Png.decode(encode(2, 2, data, color: 2, interlace: 1))
+    assert_equal [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4], image.pixels.bytes
+  end
+
   test "rejects damaged and oversized files" do
     assert_raise(Obentou::Graphics::DecodeError) { Png.decode("not a png") }
     assert_raise(Obentou::Graphics::DecodeError) { Png.decode(encode(2, 2, "\0")) }

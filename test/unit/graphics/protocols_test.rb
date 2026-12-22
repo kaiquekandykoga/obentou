@@ -206,6 +206,144 @@ class GraphicsProtocolsTest < Test::Unit::TestCase
     assert_equal(-5, placements[0].row - @terminal.screen.base)
   end
 
+  # An image that claims to have many bytes, without having them.
+  def large_image(megabytes)
+    Obentou::Graphics::Image.new(width: 1, height: 1, channels: 3, pixels: "abc").tap do |image|
+      image.define_singleton_method(:bytesize) { megabytes * 1024 * 1024 }
+    end
+  end
+
+  def place(image, col)
+    @terminal.feed("\e[1;#{col}H")
+    @terminal.place_image(image, move: :stay)
+  end
+
+  test "counts the pixels that placements share only once" do
+    sprite = large_image(64)
+    (1..12).each { |col| place(sprite, col) }
+    assert_equal 12, placements.size
+  end
+
+  test "removes the oldest placements when the images are too large together" do
+    old, shared, new = Array.new(3) { large_image(200) }
+    place(old, 1)
+    place(shared, 2)
+    place(old, 3)
+    place(shared, 4)
+    place(new, 5)
+    assert_equal [3, 4], placements.map(&:col)
+    assert_equal [shared, new], placements.map(&:image)
+  end
+
+  test "kitty: covers the cells that the offset inside the first cell adds" do
+    kitty("a=T,f=24,s=4,v=4,X=8,Y=18", "abc" * 16)
+    assert_equal [2, 2], cells(placements[0])
+    assert_equal [0.4, 0.2], [placements[0].width, placements[0].height]
+    assert_equal [2, 1], cursor(@terminal)
+  end
+
+  test "kitty: a given number of cells includes the offset" do
+    kitty("a=T,f=24,s=4,v=4,X=8,Y=18,c=2,r=1", "abc" * 16)
+    assert_equal [2, 1], cells(placements[0])
+    kitty("a=T,f=24,s=10,v=20,X=8,Y=18,c=1", "abc" * 200)
+    assert_equal [1, 2], cells(placements[1])
+    kitty("a=T,f=24,s=10,v=20,X=8,Y=18,r=1", "abc" * 200)
+    assert_equal [2, 1], cells(placements[2])
+  end
+
+  test "kitty: an offset does not add cells to the largest size" do
+    kitty("a=T,f=100,c=1000,Y=19", png(1, 2000))
+    assert_equal [1, 1000], cells(placements[0])
+  end
+
+  test "kitty: keeps the offset inside the first cell" do
+    kitty("a=T,f=24,s=1,v=1,X=99999,Y=-300", "abc")
+    kitty("a=T,f=24,s=1,v=1,X=-1,Y=20", "abc")
+    kitty("a=T,f=24,s=1,v=1,X=3,Y=4", "abc")
+    assert_equal([[9, 0], [0, 19], [3, 4]], placements.map { |place| [place.offset_x, place.offset_y] })
+  end
+
+  data("placements" => ["q", /i=1;OK/], "placements and data" => ["Q", /i=1;ENOENT/])
+  test "kitty: deletes the placements at a cell that have a z-index" do |(target, answer)|
+    kitty("a=T,f=24,s=20,v=20,i=1,z=5,C=1", "abc" * 400)
+    kitty("a=T,f=24,s=20,v=20,i=2,z=6,C=1", "abc" * 400)
+    kitty("a=d,d=#{target},x=3,y=1,z=5")
+    kitty("a=d,d=#{target},x=2,y=1,z=7")
+    assert_equal 2, placements.size
+    kitty("a=d,d=#{target},x=2,y=1,z=5")
+    assert_equal([2], placements.map { |placement| placement.image.id })
+    @replies.clear
+    kitty("a=p,i=1")
+    assert_match answer, @replies
+  end
+
+  def send_chunks(control, chunks)
+    chunks.each_with_index do |chunk, index|
+      keys = [(control if index.zero?), "m=#{index == chunks.size - 1 ? 0 : 1}"].compact.join(",")
+      @terminal.feed("\e_G#{keys};#{chunk}\e\\")
+    end
+  end
+
+  test "kitty: joins chunks that are padded one by one" do
+    pixels = (0...48).to_a.pack("C*")
+    [1, 2, 4, 5, 7].each do |size|
+      chunks = pixels.scan(/.{1,#{size}}/mn).map { |part| [part].pack("m0") }
+      send_chunks("a=T,f=24,s=4,v=4", chunks)
+      assert_equal pixels, placements.last&.image&.pixels, "#{size} bytes in every chunk"
+      placements.clear
+    end
+  end
+
+  test "kitty: joins chunks that are cut anywhere" do
+    pixels = (0...49).to_a.pack("C*").b
+    (1..9).each do |size|
+      send_chunks("a=T,f=24,s=4,v=4", [pixels].pack("m0").scan(/.{1,#{size}}/))
+      assert_equal pixels.byteslice(0, 48), placements.last&.image&.pixels, "#{size} characters in every chunk"
+      placements.clear
+    end
+  end
+
+  data("padded" => "==", "not padded" => "AA")
+  test "kitty: limits the size of all chunks together" do |ending|
+    assert_equal 256 * 1024 * 1024, Obentou::Terminal::GraphicsProtocols::PAYLOAD_LIMIT
+    chunk = "#{"A" * ((52 * 1024 * 1024) - 2)}#{ending}"
+    # The parser would take seconds for this much text.
+    ["Ga=T,f=24,s=1,v=1,i=1,m=1;", *["Gm=1;"] * 3, "Gm=0;"].each { |control| @terminal.apc(control + chunk) }
+    assert_empty placements
+    assert_empty @replies
+    send_chunks("a=T,f=24,s=1,v=1,i=1", ["AAAA"] * 5)
+    assert_equal 1, placements.size
+  end
+
+  data("transmit" => "t", "transmit and show" => "T", "query" => "q", "show" => "p")
+  test "kitty: refuses an id together with a number" do |action|
+    kitty("a=t,f=24,s=1,v=1,i=1,q=2", "abc")
+    kitty("a=#{action},f=24,s=1,v=1,i=1,I=7", "xyz")
+    assert_match(/\A\e_Gi=1,I=7;EINVAL:[^\e]+\e\\\z/, @replies)
+    assert_empty placements
+    assert_equal "abc", @terminal.images[1].pixels
+    assert_nil @terminal.images.find_by_number(7)
+  end
+
+  test "kitty: deletes by id even when there is a number too" do
+    kitty("a=T,f=24,s=1,v=1,i=1", "abc")
+    kitty("a=d,d=i,i=1,I=7")
+    assert_empty placements
+  end
+
+  data("transmit and show" => "T", "show" => "p")
+  test "kitty: refuses Unicode placeholders" do |action|
+    kitty("a=t,f=24,s=1,v=1,i=1,q=2", "abc")
+    kitty("a=#{action},f=24,s=1,v=1,i=1,U=1", "abc")
+    assert_match(/\A\e_Gi=1;EINVAL:.*Unicode placeholders are not supported\e\\\z/, @replies)
+    assert_empty placements
+    assert_equal [0, 0], cursor(@terminal)
+    @replies.clear
+    kitty("a=#{action},f=24,s=1,v=1,i=1,U=1,q=2", "abc")
+    assert_empty @replies
+    assert_not_nil @terminal.images[1]
+  end
+
   test "the store forgets the oldest unused images when it is full" do
     store = Obentou::Graphics::Store.new(limit: 10)
     first = Obentou::Graphics::Image.new(width: 2, height: 1, channels: 3, pixels: "123456")

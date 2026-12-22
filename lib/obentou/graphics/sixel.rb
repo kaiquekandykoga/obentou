@@ -29,7 +29,7 @@ module Obentou
 
       def initialize(params, data)
         @scanner = StringScanner.new(data)
-        @background = params.split(";")[1].to_i == 1 ? 0 : 0xFF
+        @transparent = params.split(";")[1].to_i == 1
         @colors = DEFAULT_COLORS.map { |rgb| self.class.color(*rgb.map { |value| value / 100.0 }) }
         @color = @colors[0]
         @rows = []
@@ -55,11 +55,13 @@ module Obentou
         raise DecodeError, "the sixel image is too large" if width * height > PIXEL_LIMIT
       end
 
+      # Pixels that were not drawn have the color of register 0.
       def pixels(width, height)
+        background = @transparent ? 0 : @colors[0]
         Array.new(height) do |y|
           row = @rows[y] || []
           row.concat([nil] * (width - row.size)) if row.size < width
-          row.map { |color| color || @background }.pack("N*")
+          row.map { |color| color || background }.pack("N*")
         end.join
       end
 
