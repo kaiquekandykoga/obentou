@@ -1,0 +1,311 @@
+# frozen_string_literal: true
+
+require_relative "shader"
+require_relative "image_textures"
+
+module Obentou
+  module Gpu
+    # Draws a terminal with a few instanced calls per frame. The current thread
+    # must own a GL context.
+    class Renderer
+      Gl = Native::Gl
+
+      ATTRIBUTES = [
+        # location, components, type, normalized, offset
+        [0, 4, Gl::SHORT, 0, 0], [1, 4, Gl::UNSIGNED_SHORT, 0, 8], [2, 4, Gl::UNSIGNED_BYTE, 1, 16],
+        [3, 1, Gl::UNSIGNED_INT, 0, 20]
+      ].freeze
+      ROW_ATTRIBUTE = 4
+      # A full atlas is cleared while rows are built; one more try is enough
+      # unless a single screen does not fit.
+      ATTEMPTS = 3
+
+      attr_reader :fonts
+
+      def initialize
+        Gl.load
+        @quads = Shader.new(Shader::QUAD_VERTEX, Shader::QUAD_FRAGMENT)
+        @pictures = Shader.new(Shader::IMAGE_VERTEX, Shader::IMAGE_FRAGMENT)
+        @images = ImageTextures.new
+        @quad_buffer = Gl.generate(:buffers)
+        @row_buffer = Gl.generate(:buffers)
+        @quad_array = create_quad_array
+        @empty_array = Gl.generate(:vertex_arrays)
+        @masks = create_atlas_texture(Gl::R8, Gl::RED)
+        @colors = create_atlas_texture(Gl::RGBA8, Gl::RGBA)
+        Gl.pixel_storei(Gl::UNPACK_ALIGNMENT, 1)
+        Gl.pixel_storei(Gl::PACK_ALIGNMENT, 1)
+        Gl.enable(Gl::BLEND)
+        Gl.blend_func(Gl::ONE, Gl::ONE_MINUS_SRC_ALPHA)
+      end
+
+      def fonts=(fonts)
+        return if fonts.equal?(@fonts)
+
+        @fonts = fonts
+        @builder = nil
+      end
+
+      # Milliseconds until an animation needs another frame, or nil.
+      def next_frame_in = @images.next_frame_in
+
+      # True when the last frame had text that blinks.
+      def blinking? = @blinking
+
+      def draw(terminal, view)
+        prepare(terminal)
+        rows = build_rows(terminal)
+        @blinking = rows.any?(&:blinking)
+        upload_atlases
+        placements = terminal.screen.visible_placements
+        @images.prepare(placements.map(&:image), view.time)
+        below, above = placements.sort_by(&:z).partition { |placement| placement.z.negative? }
+
+        clear(terminal.palette.background, view)
+        draw_rows(rows, :backgrounds, view)
+        draw_placements(below, terminal.screen, view)
+        draw_selection(view)
+        draw_rows(rows, :glyphs, view)
+        draw_placements(above, terminal.screen, view)
+        draw_cursor(terminal, view)
+      end
+
+      # Draws to an image instead of the window.
+      def capture(terminal, view)
+        target = create_target(view.width, view.height)
+        draw(terminal, view)
+        pixels = "\0".b * (view.width * view.height * 4)
+        Gl.read_pixels(0, 0, view.width, view.height, Gl::RGBA, Gl::UNSIGNED_BYTE, pixels)
+        Graphics::Image.new(width: view.width, height: view.height, channels: 4, pixels: flip(pixels, view))
+      ensure
+        release_target(target) if target
+      end
+
+      private
+
+      # -- Setup -----------------------------------------------------------
+
+      def create_quad_array
+        array = Gl.generate(:vertex_arrays)
+        Gl.bind_vertex_array(array)
+        Gl.bind_buffer(Gl::ARRAY_BUFFER, @quad_buffer)
+        ATTRIBUTES.each do |location, components, type, normalized, offset|
+          Gl.vertex_attrib_pointer(location, components, type, normalized, RowBuilder::QUAD_SIZE, offset)
+        end
+        Gl.bind_buffer(Gl::ARRAY_BUFFER, @row_buffer)
+        Gl.vertex_attrib_pointer(ROW_ATTRIBUTE, 1, Gl::FLOAT_TYPE, 0, 4, 0)
+        (0..ROW_ATTRIBUTE).each do |location|
+          Gl.enable_vertex_attrib_array(location)
+          Gl.vertex_attrib_divisor(location, 1)
+        end
+        array
+      end
+
+      def create_atlas_texture(internal, format)
+        size = Font::Collection::ATLAS_SIZE
+        texture = Gl.generate(:textures)
+        Gl.bind_texture(Gl::TEXTURE_2D, texture)
+        Gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_MIN_FILTER, Gl::NEAREST)
+        Gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_MAG_FILTER, Gl::NEAREST)
+        Gl.tex_image2d(Gl::TEXTURE_2D, 0, internal, size, size, 0, format, Gl::UNSIGNED_BYTE, nil)
+        texture
+      end
+
+      def create_target(width, height)
+        texture = Gl.generate(:textures)
+        Gl.bind_texture(Gl::TEXTURE_2D, texture)
+        Gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_MIN_FILTER, Gl::NEAREST)
+        Gl.tex_image2d(Gl::TEXTURE_2D, 0, Gl::RGBA8, width, height, 0, Gl::RGBA, Gl::UNSIGNED_BYTE, nil)
+        framebuffer = Gl.generate(:framebuffers)
+        Gl.bind_framebuffer(Gl::FRAMEBUFFER, framebuffer)
+        Gl.framebuffer_texture2d(Gl::FRAMEBUFFER, Gl::COLOR_ATTACHMENT0, Gl::TEXTURE_2D, texture, 0)
+        [framebuffer, texture]
+      end
+
+      def release_target((framebuffer, texture))
+        Gl.bind_framebuffer(Gl::FRAMEBUFFER, 0)
+        Gl.delete_framebuffers(1, [framebuffer].pack("I"))
+        Gl.delete_textures(1, [texture].pack("I"))
+      end
+
+      # OpenGL starts at the bottom row.
+      def flip(pixels, view)
+        stride = view.width * 4
+        Array.new(view.height) { |y| pixels.byteslice((view.height - 1 - y) * stride, stride) }.join
+      end
+
+      # -- Rows ------------------------------------------------------------
+
+      def prepare(terminal)
+        return if @builder && @palette.equal?(terminal.palette)
+
+        @palette = terminal.palette
+        @builder = RowBuilder.new(@fonts, @palette)
+      end
+
+      def build_rows(terminal)
+        lines = terminal.screen.visible_lines
+        ATTEMPTS.times do
+          version = [@fonts.object_id, @fonts.generation, @palette.object_id, @palette.version]
+          rows = lines.map do |line|
+            cached = line.cache
+            next cached if cached && cached.version == version
+
+            line.cache = @builder.build(line, version:)
+          end
+          return rows if version[1] == @fonts.generation
+        end
+        raise Error, "the font is too large for the glyph atlas"
+      end
+
+      def upload_atlases
+        [[@masks, @fonts.mask_atlas, Gl::RED], [@colors, @fonts.color_atlas, Gl::RGBA]].each do |texture, atlas, format|
+          uploads = atlas.take_uploads
+          next if uploads.empty?
+
+          Gl.bind_texture(Gl::TEXTURE_2D, texture)
+          uploads.each do |x, y, width, height, pixels|
+            Gl.tex_sub_image2d(Gl::TEXTURE_2D, 0, x, y, width, height, format, Gl::UNSIGNED_BYTE, pixels)
+          end
+        end
+      end
+
+      # -- Drawing ---------------------------------------------------------
+
+      def clear(color, view)
+        channels = [16, 8, 0].map { |shift| ((color >> shift) & 0xFF) / 255.0 }
+        Gl.viewport(0, 0, view.width, view.height)
+        Gl.clear_color(*channels, 1.0)
+        Gl.clear(Gl::COLOR_BUFFER_BIT)
+      end
+
+      def draw_rows(rows, layer, view)
+        data = rows.map(&layer)
+        offsets = data.each_with_index.map do |quads, index|
+          [(index * @fonts.cell_height).to_f].pack("f") * (quads.bytesize / RowBuilder::QUAD_SIZE)
+        end
+        draw_quads(data.join, offsets.join, view)
+      end
+
+      def draw_quads(data, offsets, view)
+        return if data.empty?
+
+        @quads.use
+        @quads.set(:viewport, view.width.to_f, view.height.to_f)
+        @quads.set(:origin, view.padding.to_f, view.padding.to_f)
+        @quads.set(:atlas_size, Font::Collection::ATLAS_SIZE.to_f)
+        @quads.set(:blink, view.blink ? 1.0 : 0.0)
+        bind_atlases
+        Gl.bind_vertex_array(@quad_array)
+        upload(@quad_buffer, data)
+        upload(@row_buffer, offsets)
+        Gl.draw_arrays_instanced(Gl::TRIANGLE_STRIP, 0, 4, data.bytesize / RowBuilder::QUAD_SIZE)
+      end
+
+      def bind_atlases
+        [[:colors, @colors, 1], [:masks, @masks, 0]].each do |name, texture, unit|
+          Gl.active_texture(Gl::TEXTURE0 + unit)
+          Gl.bind_texture(Gl::TEXTURE_2D, texture)
+          @quads.set(name, unit)
+        end
+      end
+
+      def upload(buffer, data)
+        Gl.bind_buffer(Gl::ARRAY_BUFFER, buffer)
+        Gl.buffer_data(Gl::ARRAY_BUFFER, data.bytesize, data, Gl::STREAM_DRAW)
+      end
+
+      # Draws rectangles that all belong to one row.
+      def draw_overlay(quads, row, view)
+        count = quads.bytesize / RowBuilder::QUAD_SIZE
+        draw_quads(quads, [(row * @fonts.cell_height).to_f].pack("f") * count, view)
+      end
+
+      def draw_placements(placements, screen, view)
+        return if placements.empty?
+
+        @pictures.use
+        @pictures.set(:viewport, view.width.to_f, view.height.to_f)
+        @pictures.set(:image, 0)
+        Gl.active_texture(Gl::TEXTURE0)
+        Gl.bind_vertex_array(@empty_array)
+        placements.each { |placement| draw_placement(placement, screen, view) }
+      end
+
+      def draw_placement(placement, screen, view)
+        image = placement.image
+        x, y, width, height = placement.source || [0, 0, image.width, image.height]
+        left = view.padding + (placement.col * @fonts.cell_width) + placement.offset_x
+        top = view.padding + ((placement.row - screen.viewport_top) * @fonts.cell_height) + placement.offset_y
+        @pictures.set(:rectangle, left.to_f, top.to_f, placement.width.to_f * @fonts.cell_width,
+                      placement.height.to_f * @fonts.cell_height)
+        @pictures.set(:source, x.fdiv(image.width), y.fdiv(image.height), width.fdiv(image.width),
+                      height.fdiv(image.height))
+        Gl.bind_texture(Gl::TEXTURE_2D, @images[image])
+        Gl.draw_arrays(Gl::TRIANGLE_STRIP, 0, 4)
+      end
+
+      def draw_selection(view)
+        view.selection.each do |row, column, count|
+          quad = @builder.rectangle(column * @fonts.cell_width, 0, count * @fonts.cell_width, @fonts.cell_height,
+                                    @palette.selection)
+          draw_overlay(quad, row, view)
+        end
+      end
+
+      def draw_cursor(terminal, view)
+        screen = terminal.screen
+        row = screen.y + screen.scroll_offset
+        return if row >= screen.rows
+        return draw_preedit(screen, row, view) if view.preedit
+
+        return unless view.cursor && terminal.cursor_visible?
+
+        line = screen.lines[screen.y]
+        width = @fonts.cell_width * (line.chars[screen.x + 1] == Line::SPACER ? 2 : 1)
+        quads = cursor_quads(terminal.cursor_shape, line, screen.x, width, view.focused)
+        upload_atlases
+        draw_overlay(quads, row, view)
+      end
+
+      def cursor_quads(shape, line, column, width, focused)
+        x = column * @fonts.cell_width
+        height = @fonts.cell_height
+        thickness = @fonts.line_thickness
+        return cursor_outline(x, width, height, thickness) unless focused
+
+        case shape
+        when :bar then @builder.rectangle(x, 0, thickness * 2, height, @palette.cursor)
+        when :underline then @builder.rectangle(x, height - (thickness * 2), width, thickness * 2, @palette.cursor)
+        else
+          block = @builder.rectangle(x, 0, width, height, @palette.cursor)
+          char = line.chars[column]
+          return block if [Line::BLANK, Line::SPACER].include?(char)
+
+          block + @builder.character(char, line.styles[column], @palette.background, x)
+        end
+      end
+
+      def cursor_outline(x, width, height, thickness)
+        [[x, 0, width, thickness], [x, height - thickness, width, thickness],
+         [x, 0, thickness, height], [x + width - thickness, 0, thickness, height]]
+          .map { |rectangle| @builder.rectangle(*rectangle, @palette.cursor) }.join
+      end
+
+      def draw_preedit(screen, row, view)
+        x = screen.x * @fonts.cell_width
+        quads = view.preedit.each_grapheme_cluster.flat_map do |cluster|
+          width = Width.of(cluster) * @fonts.cell_width
+          char = cluster.length == 1 ? cluster.ord : cluster
+          left = x
+          x += width
+          [@builder.rectangle(left, 0, width, @fonts.cell_height, @palette.background),
+           @builder.rectangle(left, @fonts.underline_y, width, @fonts.line_thickness, @palette.cursor),
+           @builder.character(char, Style::DEFAULT, @palette.foreground, left)]
+        end
+        upload_atlases
+        draw_overlay(quads.join, row, view)
+      end
+    end
+  end
+end

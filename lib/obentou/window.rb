@@ -1,0 +1,180 @@
+# frozen_string_literal: true
+
+module Obentou
+  # A window with an OpenGL context. Turns SDL events into plain arrays such as
+  # [:key, KeyPress] or [:resize].
+  class Window
+    Sdl = Native::Sdl
+
+    EVENT_SIZE = 64
+    QUIT = 0x100
+    WINDOW = 0x200
+    KEY_DOWN = 0x300
+    TEXT_EDITING = 0x302
+    TEXT_INPUT = 0x303
+    MOUSE_MOTION = 0x400
+    MOUSE_DOWN = 0x401
+    MOUSE_UP = 0x402
+    MOUSE_WHEEL = 0x403
+    DROP_FILE = 0x1000
+    WAKE_UP = 0x8000
+
+    WINDOW_EVENTS = { 3 => [:redraw], 6 => [:resize], 12 => [:focus, true], 13 => [:focus, false] }.freeze
+    BUTTONS = { 1 => :left, 2 => :middle, 3 => :right }.freeze
+    IBEAM_CURSOR = 1
+
+    HINTS = {
+      "SDL_IME_SHOW_UI" => "1", "SDL_VIDEO_ALLOW_SCREENSAVER" => "1", "SDL_APP_NAME" => "obentou",
+      "SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR" => "0", "SDL_NO_SIGNAL_HANDLERS" => "1"
+    }.freeze
+
+    def initialize(width:, height:, title:, hidden: false, vsync: false)
+      Sdl.load
+      HINTS.each { |name, value| Sdl.set_hint(name, value) }
+      Sdl.set_hint("SDL_MAC_BACKGROUND_APP", "1") if hidden
+      Sdl.check(Sdl.init(Sdl::INIT_VIDEO))
+      choose_context
+      flags = Sdl::WINDOW_OPENGL | Sdl::WINDOW_RESIZABLE | Sdl::WINDOW_ALLOW_HIGHDPI
+      flags |= Sdl::WINDOW_HIDDEN if hidden
+      center = Sdl::WINDOW_POSITION_UNDEFINED
+      @window = Sdl.check(Sdl.create_window(title, center, center, width, height, flags))
+      @context = Sdl.check(Sdl.gl_create_context(@window))
+      Sdl.gl_set_swap_interval(vsync ? 1 : 0)
+      Sdl.start_text_input
+      Sdl.set_cursor(Sdl.create_system_cursor(IBEAM_CURSOR))
+      @event = "\0".b * EVENT_SIZE
+      @wake_up = [WAKE_UP].pack("L").ljust(EVENT_SIZE, "\0")
+    end
+
+    def close
+      Sdl.del_event_watch(@watch, nil) if @watch
+      Sdl.gl_delete_context(@context)
+      Sdl.destroy_window(@window)
+      Sdl.quit
+    end
+
+    def title=(title)
+      Sdl.set_window_title(@window, title.delete("\0"))
+    end
+
+    # Sizes in pixels, which are smaller than points on dense displays.
+    def pixel_size = pair { |width, height| Sdl.gl_get_drawable_size(@window, width, height) }
+    def size = pair { |width, height| Sdl.get_window_size(@window, width, height) }
+    def resize(width, height) = Sdl.set_window_size(@window, width, height)
+    def scale = pixel_size[0].fdiv(size[0])
+    def swap = Sdl.gl_swap_window(@window)
+
+    def toggle_fullscreen
+      fullscreen = Sdl.get_window_flags(@window).allbits?(Sdl::WINDOW_FULLSCREEN_DESKTOP)
+      Sdl.set_window_fullscreen(@window, fullscreen ? 0 : Sdl::WINDOW_FULLSCREEN_DESKTOP)
+    end
+
+    # Tells the input method where to show its candidates, in points.
+    def text_area=(rectangle)
+      Sdl.set_text_input_rect(rectangle.pack("l4"))
+    end
+
+    def clipboard
+      pointer = Sdl.get_clipboard_text
+      return "" if pointer.null?
+
+      pointer.to_s.force_encoding(Encoding::UTF_8).scrub.tap { Sdl.free(pointer) }
+    end
+
+    def clipboard=(text)
+      Sdl.set_clipboard_text(text.delete("\0"))
+    end
+
+    def modifiers = Input::KeyPress.modifiers_from_sdl(Sdl.get_mod_state)
+
+    # Calls the block as soon as the size changes, even while the system keeps
+    # wait_events from returning because the user is dragging an edge.
+    def on_resize(&block)
+      main = Thread.current
+      @watch = Fiddle::Closure::BlockCaller.new(Fiddle::TYPE_INT, [Fiddle::TYPE_VOIDP] * 2) do |_, event|
+        block.call if resize_event?(event) && Thread.current == main
+        1
+      end
+      Sdl.add_event_watch(@watch, nil)
+    end
+
+    # Interrupts wait_events. Safe to call from any thread.
+    def wake_up = Sdl.push_event(@wake_up.dup)
+
+    # Waits up to +timeout+ milliseconds (nil: forever) and returns the events
+    # that are there.
+    def wait_events(timeout)
+      return [] if Sdl.wait_event_timeout(@event, timeout || -1).zero?
+
+      events = [translate(@event)]
+      events << translate(@event) while Sdl.poll_event(@event) == 1
+      events.compact
+    end
+
+    private
+
+    def choose_context
+      { Sdl::GL_CONTEXT_MAJOR_VERSION => 3, Sdl::GL_CONTEXT_MINOR_VERSION => 3,
+        Sdl::GL_CONTEXT_PROFILE_MASK => Sdl::GL_CONTEXT_PROFILE_CORE,
+        Sdl::GL_CONTEXT_FLAGS => Sdl::GL_CONTEXT_FORWARD_COMPATIBLE,
+        Sdl::GL_DOUBLEBUFFER => 1, Sdl::GL_DEPTH_SIZE => 0 }.each do |attribute, value|
+        Sdl.gl_set_attribute(attribute, value)
+      end
+    end
+
+    def resize_event?(event)
+      event[0, 4].unpack1("L") == WINDOW && WINDOW_EVENTS[event[12, 1].ord] == [:resize]
+    end
+
+    def pair
+      first = "\0".b * 4
+      second = "\0".b * 4
+      yield first, second
+      [first.unpack1("l"), second.unpack1("l")]
+    end
+
+    def translate(event)
+      case event.unpack1("L")
+      when QUIT then [:quit]
+      when WINDOW then WINDOW_EVENTS[event.getbyte(12)]
+      when KEY_DOWN then key_event(event)
+      when TEXT_INPUT then [:text, text_of(event)]
+      when TEXT_EDITING then [:preedit, text_of(event)]
+      when MOUSE_MOTION then [:mouse_move, *event.unpack("l2", offset: 20)]
+      when MOUSE_DOWN then mouse_event(:mouse_down, event)
+      when MOUSE_UP then mouse_event(:mouse_up, event)
+      when MOUSE_WHEEL then wheel_event(event)
+      when DROP_FILE then drop_event(event)
+      end
+    end
+
+    def text_of(event) = event.unpack1("Z32", offset: 12).force_encoding(Encoding::UTF_8).scrub
+
+    def key_event(event)
+      symbol, modifiers = event.unpack("lS", offset: 20)
+      press = Input::KeyPress.from_sdl(symbol, modifiers)
+      [:key, press] if press
+    end
+
+    def mouse_event(name, event)
+      button = BUTTONS[event.getbyte(16)]
+      x, y = event.unpack("l2", offset: 20)
+      [name, button, x, y, event.getbyte(18)] if button
+    end
+
+    # Touchpads report parts of a step.
+    def wheel_event(event)
+      flipped = event.unpack1("L", offset: 24) == 1
+      steps = event.unpack1("f", offset: 32)
+      steps = event.unpack1("l", offset: 20).to_f if steps.zero?
+      [:wheel, flipped ? -steps : steps]
+    end
+
+    def drop_event(event)
+      pointer = Fiddle::Pointer.new(event.unpack1("J", offset: 8))
+      path = pointer.to_s.force_encoding(Encoding::UTF_8)
+      Sdl.free(pointer)
+      [:drop, path]
+    end
+  end
+end
