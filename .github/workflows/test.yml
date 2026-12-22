@@ -29,10 +29,10 @@ jobs:
     container: opensuse/tumbleweed
     timeout-minutes: 15
     steps:
-      # The compiler and the headers are for the gems that RuboCop needs.
+      # The compiler and the headers are for fiddle and the gems of RuboCop.
       - run: >
           zypper --non-interactive --gpg-auto-import-keys install --no-recommends git-core tar gzip gcc make
-          ruby ruby-devel libyaml-devel xvfb-run xorg-x11-server-Xvfb xauth Mesa-dri Mesa-libGL1 libSDL2-2_0-0
+          ruby ruby-devel libffi-devel xvfb-run xorg-x11-server-Xvfb xauth Mesa-dri Mesa-libGL1 libSDL2-2_0-0
           libSDL2_image-2_0-0 libfreetype6 libharfbuzz0 fontconfig dejavu-fonts google-noto-coloremoji-fonts
       - uses: actions/checkout@v7
       - run: |
