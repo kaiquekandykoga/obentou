@@ -106,3 +106,7 @@ bundle exec rake test:unit
 
 Integration tests draw in a hidden window and check the pixels. They are skipped when there is no display, unless
 `OBENTOU_REQUIRE_DISPLAY=1` is set. [`AGENTS.md`](AGENTS.md) explains the architecture and how work is done here.
+
+## License
+
+[BSD 3-Clause](LICENSE)

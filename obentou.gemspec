@@ -8,9 +8,10 @@ Gem::Specification.new do |spec|
   spec.authors = ["Kaíque Kandy Koga"]
   spec.summary = "A GPU-accelerated terminal emulator written and scripted in Ruby"
   spec.homepage = "https://github.com/kaiquekandykoga/obentou"
+  spec.license = "BSD-3-Clause"
   spec.required_ruby_version = ">= 3.3"
 
-  spec.files = Dir["lib/**/*.rb", "exe/*", "examples/*", "README.md"]
+  spec.files = Dir["lib/**/*.rb", "exe/*", "examples/*", "README.md", "LICENSE"]
   spec.bindir = "exe"
   spec.executables = ["obentou"]
   spec.metadata = { "rubygems_mfa_required" => "true", "source_code_uri" => spec.homepage }
