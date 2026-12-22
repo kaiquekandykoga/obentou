@@ -34,6 +34,20 @@ module Obentou
         84 => "/", 85 => "*", 86 => "-", 87 => "+", **(1..9).to_h { |n| [88 + n, n.to_s] }, 98 => "0", 99 => ".",
         103 => "="
       }.freeze
+      SDL_NUM_LOCK = 0x1000
+      # What the keypad does without Num Lock. A Mac has no such key.
+      SDL_KEYPAD_MOVES = {
+        89 => :end, 90 => :down, 91 => :page_down, 92 => :left, 93 => nil, 94 => :right, 95 => :home, 96 => :up,
+        97 => :page_up, 98 => :insert, 99 => :delete
+      }.freeze
+      # The characters of a US keyboard by their place.
+      US_CHARACTERS = {
+        **[*"a".."z", *"1".."9", "0"].each_with_index.to_h { |character, index| [4 + index, character] },
+        45 => "-", 46 => "=", 47 => "[", 48 => "]", 49 => "\\", 51 => ";", 52 => "'", 53 => "`", 54 => ",", 55 => ".",
+        56 => "/"
+      }.freeze
+      # Signs such as "´" and "§" are on keyboards with Latin letters too.
+      OTHER_SCRIPT = /[^\p{Latin}\p{Common}]/
       SDL_MODIFIERS = { 0x003 => SHIFT, 0x0C0 => CTRL, 0x300 => ALT, 0xC00 => SUPER }.freeze
 
       class << self
@@ -49,16 +63,28 @@ module Obentou
           new(key:, modifiers: bits)
         end
 
-        # Returns nil for keys that do nothing on their own.
-        def from_sdl(symbol, state)
-          key = if symbol.anybits?(SDL_SCANCODE) then SDL_SCANCODES[symbol ^ SDL_SCANCODE]
-                else SDL_CHARACTERS[symbol] || (symbol.chr(Encoding::UTF_8) if symbol.between?(32, 0x10FFFF))
+        # Returns nil for keys that do nothing on their own. +scancode+ is the
+        # place of the key: shortcuts need it on keyboards without Latin letters.
+        def from_sdl(symbol, state, scancode = nil, platform: Platform.current)
+          modifiers = modifiers_from_sdl(state)
+          key = if symbol.anybits?(SDL_SCANCODE)
+                  named_key(symbol ^ SDL_SCANCODE, num_lock: platform == :macos || state.anybits?(SDL_NUM_LOCK))
+                else
+                  SDL_CHARACTERS[symbol] || (symbol.chr(Encoding::UTF_8) if symbol.between?(32, 0x10FFFF))
                 end
-          new(key:, modifiers: modifiers_from_sdl(state)) if key
+          key = US_CHARACTERS.fetch(scancode, key) if modifiers.anybits?(CTRL | SUPER) && key.to_s.match?(OTHER_SCRIPT)
+          new(key:, modifiers:) if key
         end
 
         def modifiers_from_sdl(state)
           SDL_MODIFIERS.sum { |mask, modifier| state.anybits?(mask) ? modifier : 0 }
+        end
+
+        private
+
+        def named_key(scancode, num_lock:)
+          keys = !num_lock && SDL_KEYPAD_MOVES.key?(scancode) ? SDL_KEYPAD_MOVES : SDL_SCANCODES
+          keys[scancode]
         end
       end
 

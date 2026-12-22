@@ -26,9 +26,11 @@ module Obentou
     end
 
     def paste(text = @app.clipboard)
+      text = text.dup.force_encoding(Encoding::UTF_8)
       text = text.b unless text.valid_encoding?
       # Control characters could run commands; a real tab or line is fine.
       text = text.gsub(/\r\n?|\n/, "\r").delete("\0-\b\v\f\x0E-\x1F\x7F")
+      text = text.delete("\u0080-\u009F") if text.encoding == Encoding::UTF_8
       show_input unless text.empty?
       @app.send_bytes(@app.terminal.mode?(:bracketed_paste) ? "\e[200~#{text}\e[201~" : text)
     end
@@ -62,9 +64,10 @@ module Obentou
       @app.redraw
     end
 
-    # Positive numbers of lines go back in history.
+    # Positive numbers of lines go back in history. Parts of a line do not count.
     def scroll(lines)
-      screen.scroll_viewport(lines)
+      limit = screen.history.size
+      screen.scroll_viewport(lines.clamp(-limit, limit).truncate)
       @app.redraw
     end
 
@@ -107,7 +110,12 @@ module Obentou
     # -- The application ---------------------------------------------------
 
     # Runs a block once, after some seconds.
-    def after(seconds, &) = @app.after(seconds, &)
+    def after(seconds, &block)
+      raise ArgumentError, "after needs a number of seconds, not #{seconds}" unless seconds.finite?
+      raise ArgumentError, "after needs a block" unless block
+
+      @app.after(seconds, &block)
+    end
 
     def open_link(address)
       Process.detach(Process.spawn(Platform.opener, address, in: File::NULL, out: File::NULL, err: File::NULL))

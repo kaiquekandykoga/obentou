@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "etc"
+require "fiddle"
 require "io/console"
 require "pty"
 
@@ -11,6 +12,17 @@ module Obentou
     READ_SIZE = 16 * 1024
     # When this many reads wait to be handled, the program has to wait too.
     BACKLOG = 64
+    # Programs would take us for another terminal or multiplexer, or prefer the
+    # size of another terminal to ours.
+    FOREIGN_VARIABLES = %w[
+      COLUMNS LINES TERMCAP WINDOWID TMUX TMUX_PANE STY WINDOW VTE_VERSION KITTY_WINDOW_ID KITTY_PID KITTY_PUBLIC_KEY
+      KITTY_LISTEN_ON ITERM_SESSION_ID ITERM_PROFILE LC_TERMINAL LC_TERMINAL_VERSION TERM_SESSION_ID WEZTERM_PANE
+      WEZTERM_UNIX_SOCKET ALACRITTY_WINDOW_ID ALACRITTY_SOCKET GHOSTTY_RESOURCES_DIR
+    ].freeze
+    # The flags for the input are the first member of every struct termios.
+    TERMIOS_SIZE = 256
+    UTF8_INPUT = 0x4000
+    APPLY_NOW = 0
 
     class << self
       # Shells know by the dash in front of their name that this is a login.
@@ -90,10 +102,9 @@ module Obentou
 
     def environment
       defaults = { "TERM" => "xterm-256color", "COLORTERM" => "truecolor", "TERM_PROGRAM" => "obentou",
-                   "TERM_PROGRAM_VERSION" => VERSION,
-                   # Programs would prefer the size of another terminal to ours.
-                   "COLUMNS" => nil, "LINES" => nil }
-      defaults["LANG"] = "en_US.UTF-8" unless %w[LANG LC_ALL LC_CTYPE].any? { |name| ENV.key?(name) }
+                   "TERM_PROGRAM_VERSION" => VERSION, **FOREIGN_VARIABLES.to_h { |name| [name, nil] } }
+      # An empty variable is like one that is not set.
+      defaults["LANG"] = "en_US.UTF-8" if %w[LANG LC_ALL LC_CTYPE].all? { |name| ENV.fetch(name, "").empty? }
       defaults
     end
 
@@ -102,9 +113,27 @@ module Obentou
       start = -> { PTY.spawn(env, *command, **options) }
       # Bundler's settings are for this program, not for the ones it runs.
       @reading, @writing_end, @pid = defined?(Bundler) ? Bundler.with_unbundled_env(&start) : start.call
+      expect_utf8
       @waiter = Process.detach(@pid)
-    rescue SystemCallError => e
+    rescue SystemCallError, ArgumentError, TypeError => e
       raise Error, "cannot run #{Array(command.first).first}: #{e.message}"
+    end
+
+    # The system edits lines for simple programs: backspace has to delete a
+    # whole character. This comes long before the program changes the terminal
+    # itself, and systems that do not know the flag ignore it.
+    def expect_utf8
+      library = Fiddle.dlopen(nil)
+      int = Fiddle::TYPE_INT
+      get = Fiddle::Function.new(library["tcgetattr"], [int, Fiddle::TYPE_VOIDP], int)
+      set = Fiddle::Function.new(library["tcsetattr"], [int, int, Fiddle::TYPE_VOIDP], int)
+      settings = "\0".b * TERMIOS_SIZE
+      return unless get.call(@reading.fileno, settings).zero?
+
+      settings[0, 4] = [settings.unpack1("I") | UTF8_INPUT].pack("I")
+      set.call(@reading.fileno, APPLY_NOW, settings)
+    rescue Fiddle::DLError
+      nil # Lines can still be edited, byte by byte.
     end
 
     def read_output

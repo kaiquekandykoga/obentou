@@ -29,6 +29,21 @@ class LinkFinderTest < Test::Unit::TestCase
     assert_equal address, link_at(text, 12)
   end
 
+  data(
+    "a box" => ["│https://e.com/a│", "https://e.com/a"], "a block" => ["https://e.com/a█b", "https://e.com/a"],
+    "a corner bracket" => ["「https://e.com/a」。", "https://e.com/a"],
+    "an opening bracket" => ["https://e.com/a（b）", "https://e.com/a"],
+    "a wide space" => ["https://e.com/a　b", "https://e.com/a"], "a comma" => ["https://e.com/a、b", "https://e.com/a"],
+    "bold in Markdown" => ["**https://e.com/a**", "https://e.com/a"],
+    "a star inside" => ["https://e.com/a*b", "https://e.com/a*b"],
+    "a wide question mark" => ["https://e.com/a？", "https://e.com/a"],
+    "Japanese" => ["https://ja.wikipedia.org/wiki/弁当", "https://ja.wikipedia.org/wiki/弁当"],
+    "a repeated kanji" => ["https://e.com/佐々木！の", "https://e.com/佐々木！の"]
+  )
+  test "ends an address where other text begins" do |(text, address)|
+    assert_equal address, link_at(text, 12)
+  end
+
   test "ignores hyperlinks that would do more than open a page" do
     assert_nil link_at("\e]8;;file:///bin/sh\alink\e]8;;\a", 1)
     assert_nil link_at("\e]8;;javascript:x\alink\e]8;;\a", 1)

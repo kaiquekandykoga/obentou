@@ -30,7 +30,7 @@ module Obentou
         # SDL also reports the text of a key; ignore it when the key was used.
         @ignore_text = true
         return if @preedit # The input method is using the key.
-        return @app.run_binding(press) if @app.binding?(press)
+        return follow_viewport { @app.run_binding(press) } if @app.binding?(press)
 
         bytes = encoder.encode(press, terminal_modes)
         return @ignore_text = false unless bytes || press.super?
@@ -54,7 +54,8 @@ module Obentou
       # Positions are in pixels from the first cell.
       def mouse_down(button, x, y, clicks, modifiers)
         @presses.delete(button) # Its release can get lost.
-        @presses[button] = press(button, cell_at(x, y), clicks, modifiers)
+        @last_cell = cell_at(x, y)
+        @presses[button] = press(button, @last_cell, clicks, modifiers)
       end
 
       def mouse_move(x, y, modifiers)
@@ -72,8 +73,9 @@ module Obentou
       end
 
       def mouse_up(button, x, y, modifiers)
+        @last_cell = cell_at(x, y)
         case @presses.delete(button)
-        when :program then report(:up, button, cell_at(x, y), modifiers)
+        when :program then report(:up, button, @last_cell, modifiers)
         when :selection then @app.api.copy if @app.config.copies_on_select && selection && !selection.empty?
         end
       end
@@ -88,7 +90,7 @@ module Obentou
         return if lines.zero?
 
         @wheel -= lines.fdiv(WHEEL_LINES)
-        scroll(lines)
+        follow_viewport { scroll(lines) }
       end
 
       private
@@ -106,6 +108,15 @@ module Obentou
       def cell_at(x, y)
         [(x / terminal.cell_width).floor.clamp(0, terminal.cols - 1),
          (y / terminal.cell_height).floor.clamp(0, terminal.rows - 1)]
+      end
+
+      # Another text is under the mouse after the block scrolled.
+      def follow_viewport
+        offset = terminal.screen.scroll_offset
+        yield
+        return if terminal.screen.scroll_offset == offset || @presses.values.last != :selection
+
+        selection&.extend_to(*@last_cell)
       end
 
       def encoder = KeyEncoder.new(alt_sends_escape: @app.config.alt_sends_escape)
@@ -129,12 +140,18 @@ module Obentou
         end
       end
 
-      # Shift keeps the mouse for the terminal, as in other terminals.
-      def program_wants_mouse?(modifiers) = terminal.mouse_tracking && !modifiers.anybits?(KeyPress::SHIFT)
+      # Shift keeps the mouse for the terminal, as in other terminals. So does
+      # the history, which the program knows nothing about.
+      def program_wants_mouse?(modifiers)
+        terminal.mouse_tracking && !modifiers.anybits?(KeyPress::SHIFT) && terminal.screen.scroll_offset.zero?
+      end
 
       def report(action, button, cell, modifiers)
-        bytes = MouseEncoder.encode(action, button, *cell, tracking: terminal.mouse_tracking,
-                                                           sgr: terminal.mode?(:mouse_sgr), modifiers:)
+        x, y = cell
+        # A button can be held while the history is shown.
+        y = (y - terminal.screen.scroll_offset).clamp(0, terminal.rows - 1)
+        bytes = MouseEncoder.encode(action, button, x, y, tracking: terminal.mouse_tracking,
+                                                          sgr: terminal.mode?(:mouse_sgr), modifiers:)
         @app.send_bytes(bytes) if bytes
       end
 

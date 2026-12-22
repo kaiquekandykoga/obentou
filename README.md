@@ -49,6 +49,7 @@ obentou                      # your login shell
 obentou -e htop              # another program
 obentou -e ls -la            # everything after the program belongs to it
 obentou --config other.rb    # another configuration
+obentou --font-size 13.5     # another size, in points
 obentou icat picture.png     # show an image, inside the terminal
 ```
 
@@ -85,7 +86,8 @@ The default theme is `:light`. The others are `:obentou` (dark), `:solarized_dar
 
 See [`examples/config.rb`](examples/config.rb) for all settings.
 
-- **Events** for `config.on`: `start`, `exit`, `title`, `bell`, `cwd`, `resize`, `focus`, `blur` and `output`.
+- **Events** for `config.on`: `start`, `exit`, `title`, `bell`, `cwd`, `resize`, `focus`, `blur` and `output`,
+  as symbols or strings.
 - **Actions** for `config.bind`: `copy`, `paste`, `clear`, `quit`, `reload_config`, `increase_font_size`,
   `decrease_font_size`, `reset_font_size`, `scroll_page_up`, `scroll_page_down`, `scroll_to_top`, `scroll_to_bottom`
   and `toggle_fullscreen`.

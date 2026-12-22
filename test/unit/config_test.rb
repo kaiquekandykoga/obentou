@@ -93,6 +93,22 @@ class ConfigTest < Test::Unit::TestCase
     assert_equal [["/bin/zsh", "-zsh"], "-i"], config.command
   end
 
+  data("nothing" => [], "nil" => [nil])
+  test "a shell without a program is the login shell" do |command|
+    config = Obentou::Config.new
+    config.shell "/bin/cat"
+    config.shell(*command)
+    assert_nil config.command
+  end
+
+  test "events and cursors can be strings" do
+    config = Obentou::Config.new
+    config.on("title") { nil }
+    config.cursor "bar"
+    assert_equal [:title], config.hooks.keys
+    assert_equal :bar, config.cursor_shape
+  end
+
   test "registers hooks and timers" do
     config = Obentou::Config.new
     config.on(:title) { |_, title| title }
@@ -108,6 +124,7 @@ class ConfigTest < Test::Unit::TestCase
     "bad size" => 'config.font "x", size: "big"', "bad cursor" => "config.cursor :triangle",
     "negative timer" => "config.every(0) { }", "typo" => "config.fnot 1",
     "unknown action as text" => 'config.bind "f1", "explode"', "no action" => 'config.bind "f1", 5',
+    "endless timer" => "config.every(Float::INFINITY) { }", "no timer" => "config.every(Float::NAN) { }",
     "hook without a block" => "config.on :title", "timer without a block" => "config.every 5"
   )
   test "explains mistakes and where they are" do |line|

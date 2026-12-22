@@ -30,6 +30,7 @@ class ControllerTest < Test::Unit::TestCase
   end
 
   KeyPress = Obentou::Input::KeyPress
+  NUM_LOCK = 0x1000
 
   setup do
     @terminal = Obentou::Terminal.new(cols: 20, rows: 4)
@@ -77,9 +78,9 @@ class ControllerTest < Test::Unit::TestCase
 
   test "keypad keys send their text once and can be bound" do
     @config.bind("ctrl+minus", :decrease_font_size)
-    @input.key(KeyPress.from_sdl((1 << 30) | 93, 0))
+    @input.key(KeyPress.from_sdl((1 << 30) | 93, NUM_LOCK))
     @input.text("5")
-    @input.key(KeyPress.from_sdl((1 << 30) | 93, 0x100))
+    @input.key(KeyPress.from_sdl((1 << 30) | 93, NUM_LOCK | 0x100))
     @input.text("5")
     @input.key(KeyPress.from_sdl((1 << 30) | 86, 0x40))
     assert_equal "5\e5", @app.sent
@@ -220,6 +221,80 @@ class ControllerTest < Test::Unit::TestCase
     @app.sent.clear
     @input.wheel(-2, 0)
     assert_equal "\e[<65;1;1M" * 2, @app.sent
+  end
+
+  test "scrolling while a selection is dragged extends it to the text under the mouse" do
+    @config.copy_on_select(true)
+    @terminal.feed((1..20).to_a.join("\r\n"))
+    @input.mouse_down(:left, 15, 65, 1, 0) # The second cell of "20".
+    @input.wheel(1, 0)
+    assert_equal "7\n18\n19\n20", @input.selection.text
+    @input.wheel(-1, 0)
+    assert_equal "0", @input.selection.text
+    @input.mouse_up(:left, 15, 65, 0)
+    @input.wheel(1, 0)
+    assert_equal "0", @input.selection.text
+  end
+
+  test "a wheel that cannot scroll any more does not turn a click into a selection" do
+    @terminal.feed("hello")
+    @input.mouse_down(:left, 5, 5, 1, 0)
+    @input.wheel(1, 0)
+    assert_true @input.selection.empty?
+  end
+
+  test "a key that scrolls extends the selection that is dragged" do
+    @terminal.feed((1..20).to_a.join("\r\n"))
+    screen = @terminal.screen
+    @app.define_singleton_method(:run_binding) { |_| screen.scroll_viewport(1) }
+    @input.mouse_down(:left, 15, 65, 1, 0)
+    type("shift+pageup")
+    assert_equal "9\n20", @input.selection.text
+  end
+
+  test "the mouse belongs to the terminal while it shows the history" do
+    @terminal.feed("\e[?1003h\e[?1006h#{(1..20).to_a.join("\r\n")}")
+    @terminal.screen.scroll_viewport(2)
+    @input.mouse_down(:left, 5, 5, 2, 0)
+    @input.mouse_up(:left, 5, 5, 0)
+    @input.mouse_move(15, 25, 0)
+    @input.wheel(1, 0)
+    assert_equal "15", @input.selection.text
+    assert_equal 5, @terminal.screen.scroll_offset
+    assert_empty @app.sent
+    @input.wheel(-2, 0)
+    @input.wheel(-1, 0)
+    assert_equal "\e[<65;2;2M", @app.sent
+  end
+
+  test "a button that a program knows is released at the row of its screen" do
+    @terminal.feed("\e[?1002h\e[?1006h#{(1..20).to_a.join("\r\n")}")
+    @input.mouse_down(:left, 5, 65, 1, 0)
+    @terminal.screen.scroll_viewport(2)
+    @app.sent.clear
+    @input.mouse_move(15, 65, 0)
+    @input.mouse_up(:left, 15, 25, 0)
+    assert_equal "\e[<32;2;2M\e[<0;2;1m", @app.sent
+  end
+
+  test "a click tells where the mouse is" do
+    @terminal.feed("\e[?1000h\e[?1006h")
+    @input.mouse_down(:left, 25, 25, 1, 0)
+    @app.sent.clear
+    @input.wheel(1, 0)
+    @input.mouse_up(:left, 45, 45, 0)
+    @input.wheel(1, 0)
+    assert_equal "\e[<64;3;2M\e[<0;5;3m\e[<64;5;3M", @app.sent
+  end
+
+  test "a movement inside the cell of a click selects nothing, but there and back does" do
+    @terminal.feed("hello")
+    @input.mouse_down(:left, 5, 5, 1, 0)
+    @input.mouse_move(6, 6, 0)
+    assert_true @input.selection.empty?
+    @input.mouse_move(25, 5, 0)
+    @input.mouse_move(5, 5, 0)
+    assert_equal "h", @input.selection.text
   end
 
   test "return follows the newline mode of the terminal" do

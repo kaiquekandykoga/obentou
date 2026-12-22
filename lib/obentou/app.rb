@@ -218,7 +218,7 @@ module Obentou
       times = @timers.map(&:time)
       times << @next_blink if blinking?
       times << (@dirty ? frame_time : @next_picture)
-      times.compact.min&.then { |time| ((time - now) * 1000).ceil.clamp(0, 60_000) }
+      times.compact.min&.then { |time| ((time - now) * 1000).clamp(0, 60_000).ceil }
     end
 
     def handle_event(event)

@@ -8,7 +8,8 @@ module Obentou
       FUNCTION_KEYS = { f1: "P", f2: "Q", f3: "R", f4: "S" }.freeze
       NUMBERED_KEYS = {
         insert: 2, delete: 3, page_up: 5, page_down: 6, f5: 15, f6: 17, f7: 18, f8: 19, f9: 20, f10: 21, f11: 23,
-        f12: 24, f13: 25, f14: 26, f15: 28, f16: 29, f17: 31, f18: 32, f19: 33, f20: 34
+        f12: 24, f13: 25, f14: 26, f15: 28, f16: 29, f17: 31, f18: 32, f19: 33, f20: 34,
+        f21: 42, f22: 43, f23: 44, f24: 45
       }.freeze
       # What Ctrl does to keys other than letters.
       CONTROLS = {
@@ -16,7 +17,7 @@ module Obentou
         "\\" => "\x1C", "5" => "\x1D", "]" => "\x1D", "6" => "\x1E", "^" => "\x1E", "7" => "\x1F", "/" => "\x1F",
         "-" => "\x1F", "_" => "\x1F", "8" => "\x7F", "?" => "\x7F"
       }.freeze
-      # The other half of the keys on a US keyboard, for Alt+Shift.
+      # The other half of the keys on a US keyboard, for Shift with Alt or Ctrl.
       SHIFTED = "`1234567890-=[]\\;',./".chars.zip("~!@\#$%^&*()_+{}|:\"<>?".chars).to_h.freeze
 
       # Without +alt_sends_escape+, Alt only composes characters.
@@ -60,7 +61,7 @@ module Obentou
       def encode_character(press)
         alt = press.alt? && @alt_sends_escape
         if press.ctrl?
-          code = control_code(press.key) or return
+          code = control_code(press) or return
           return alt ? "\e#{code}" : code
         end
         return unless alt
@@ -68,8 +69,11 @@ module Obentou
         "\e#{press.shift? ? SHIFTED.fetch(press.key) { press.key.upcase } : press.key}"
       end
 
-      def control_code(key)
-        key.match?(/\A[a-z]\z/) ? (key.ord & 0x1F).chr : CONTROLS[key]
+      def control_code(press)
+        key = press.key
+        return (key.ord & 0x1F).chr if key.match?(/\A[a-z]\z/)
+
+        (CONTROLS[SHIFTED[key]] if press.shift?) || CONTROLS[key]
       end
     end
   end

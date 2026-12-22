@@ -4,6 +4,7 @@ require "test_helper"
 
 class KeyPressTest < Test::Unit::TestCase
   KeyPress = Obentou::Input::KeyPress
+  NUM_LOCK = 0x1000
 
   test "parses chords in any order and letter case" do
     assert_equal KeyPress.new(key: "c", modifiers: KeyPress::CTRL | KeyPress::SHIFT), KeyPress.parse("Ctrl+Shift+C")
@@ -37,9 +38,38 @@ class KeyPressTest < Test::Unit::TestCase
 
   test "translates the keypad" do
     scancodes = [*84..87, *89..99, 103]
-    keys = scancodes.map { |scancode| KeyPress.from_sdl((1 << 30) | scancode, 0)&.key }
+    keys = scancodes.map { |scancode| KeyPress.from_sdl((1 << 30) | scancode, NUM_LOCK)&.key }
     assert_equal "/*-+1234567890.=".chars, keys
     assert_equal KeyPress.parse("return"), KeyPress.from_sdl((1 << 30) | 88, 0)
     assert_equal KeyPress.parse("ctrl+minus"), KeyPress.from_sdl((1 << 30) | 86, 0x40)
+  end
+
+  test "without Num Lock the keypad moves the cursor, but not on a Mac" do
+    scancodes = (89..99).map { |scancode| (1 << 30) | scancode }
+    keys = ->(state, platform) { scancodes.map { |code| KeyPress.from_sdl(code, state, platform:)&.key } }
+    moves = [:end, :down, :page_down, :left, nil, :right, :home, :up, :page_up, :insert, :delete]
+    assert_equal moves, keys.call(0, :linux)
+    assert_equal moves, keys.call(0, :bsd)
+    assert_equal "1234567890.".chars, keys.call(NUM_LOCK, :linux)
+    assert_equal "1234567890.".chars, keys.call(0, :macos)
+    assert_equal KeyPress.parse("ctrl+left"), KeyPress.from_sdl((1 << 30) | 92, 0x40, platform: :linux)
+    assert_equal "+", KeyPress.from_sdl((1 << 30) | 87, 0, platform: :linux).key
+  end
+
+  data(
+    "Cyrillic" => ["с", 0x40, 6, "ctrl+c"], "Greek with Cmd" => ["ψ", 0x400, 6, "cmd+c"],
+    "a digit" => ["१", 0x40, 30, "ctrl+1"], "zero" => ["०", 0x40, 39, "ctrl+0"], "a sign" => ["х", 0x40, 47, "ctrl+["],
+    "the last" => ["ю", 0x40, 56, "ctrl+/"], "with Shift" => ["с", 0x41, 6, "ctrl+shift+c"]
+  )
+  test "shortcuts use the US key when the layout has no Latin letters" do |(character, state, scancode, chord)|
+    assert_equal KeyPress.parse(chord), KeyPress.from_sdl(character.ord, state, scancode)
+  end
+
+  data(
+    "a Latin letter" => ["ö", 0x40, 51], "a dead key" => ["´", 0x40, 46], "ASCII" => ["a", 0x40, 20],
+    "no shortcut" => ["с", 0, 6], "an unknown place" => ["с", 0x40, 100], "no place" => ["с", 0x40, nil]
+  )
+  test "keeps the character of the layout otherwise" do |(character, state, scancode)|
+    assert_equal character, KeyPress.from_sdl(character.ord, state, scancode).key
   end
 end

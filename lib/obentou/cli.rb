@@ -65,7 +65,9 @@ module Obentou
         options.separator ""
         options.on("-c", "--config FILE", "read this configuration file") { |path| @config_path = path }
         options.on("--no-config", "do not read a configuration file") { @config_path = nil }
-        options.on("--font-size SIZE", Integer, "font size in points") { |size| @font_size = font_size(size) }
+        options.on("--font-size SIZE", OptionParser::DecimalNumeric, "font size in points") do |size|
+          @font_size = font_size(size)
+        end
         options.on("-e", "run the command that follows") { nil }
         options.on("-v", "--version", "show the version") { finish("obentou #{VERSION}") }
         options.on("-h", "--help", "show this help") { finish(options.to_s) }

@@ -101,6 +101,17 @@ class ApiTest < Test::Unit::TestCase
     assert_equal "\e[200~\xE9\e[201~".b, @app.sent.b
   end
 
+  test "pastes no control character of the second kind" do
+    ["é\u009B31m\u0080\u009F\u00A0弁", "é\u009B31m\u0080\u009F\u00A0弁".b].each do |text|
+      @app.sent.clear
+      @api.paste(text)
+      assert_equal "é31m\u00A0弁", @app.sent
+    end
+    @app.sent.clear
+    @api.paste("\x9B\xE9\e")
+    assert_equal "\x9B\xE9".b, @app.sent.b
+  end
+
   test "warns about an address that cannot be opened" do
     errors = capture_errors { @api.open_link("https://a.b/\0c") }
     assert_match(/cannot open .*null byte/, errors)
@@ -140,6 +151,29 @@ class ApiTest < Test::Unit::TestCase
     assert_equal 3, @terminal.screen.scroll_offset
     @api.scroll_to_bottom
     assert_equal 0, @terminal.screen.scroll_offset
+  end
+
+  data("half a line" => [0.5, 0], "more" => [1.9, 1], "all" => [Float::INFINITY, 3])
+  test "scrolls whole lines" do |(lines, offset)|
+    @terminal.feed("1\r\n2\r\n3\r\n4\r\n5\r\n6")
+    @api.scroll(lines)
+    assert_same offset, @terminal.screen.scroll_offset
+    @api.scroll(-lines)
+    assert_same 0, @terminal.screen.scroll_offset
+  end
+
+  test "runs a block after some seconds" do
+    block = proc {}
+    @api.after(0, &block)
+    assert_equal [[0, block]], @app.calls
+  end
+
+  test "refuses a timer that never comes or does nothing" do
+    [Float::INFINITY, -Float::INFINITY, Float::NAN].each do |seconds|
+      assert_raise(ArgumentError) { @api.after(seconds) { nil } }
+    end
+    assert_raise(ArgumentError) { @api.after(1) }
+    assert_empty @app.calls
   end
 
   test "changes the theme" do

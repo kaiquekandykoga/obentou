@@ -126,10 +126,7 @@ module Obentou
     end
 
     def cursor(shape, blink: true)
-      raise ArgumentError, "unknown cursor: #{shape} (known: #{CURSOR_SHAPES.join(", ")})" unless
-        CURSOR_SHAPES.include?(shape)
-
-      @cursor_shape = shape
+      @cursor_shape = known("cursor", shape, CURSOR_SHAPES)
       @cursor_blink = blink
     end
 
@@ -138,9 +135,11 @@ module Obentou
     end
 
     # The program to run instead of the login shell. The first word can be an
-    # array of the program and the name that it is told.
+    # array of the program and the name that it is told. Without a program, the
+    # login shell runs.
     def shell(*command)
-      @command = command.map { |word| word.is_a?(Array) ? word.map(&:to_s) : word.to_s }
+      words = command.map { |word| word.is_a?(Array) ? word.map(&:to_s) : word.to_s }
+      @command = (words if command.any?)
     end
 
     # A variable that is nil is removed.
@@ -175,15 +174,16 @@ module Obentou
 
     # Runs a block with the terminal, and what happened, on every event.
     def on(event, &block)
-      raise ArgumentError, "unknown event: #{event} (known: #{HOOKS.join(", ")})" unless HOOKS.include?(event)
+      name = known("event", event, HOOKS)
       raise ArgumentError, "on needs a block" unless block
 
-      @hooks[event] << block
+      @hooks[name] << block
     end
 
     # Runs a block again and again, with a pause in seconds.
     def every(seconds, &block)
-      raise ArgumentError, "a timer needs a positive number of seconds" unless seconds.positive?
+      raise ArgumentError, "a timer needs a positive number of seconds" unless
+        seconds.positive? && seconds.finite?
       raise ArgumentError, "every needs a block" unless block
 
       @timers << [seconds, block]
@@ -193,6 +193,11 @@ module Obentou
 
     def named_action(name)
       Api::ACTIONS.find { |action| action.to_s == name.to_s } or raise ArgumentError, "unknown action: #{name}"
+    end
+
+    def known(kind, name, names)
+      names.find { |known| known.to_s == name.to_s } or
+        raise ArgumentError, "unknown #{kind}: #{name} (known: #{names.join(", ")})"
     end
 
     def number(value, range)

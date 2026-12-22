@@ -354,6 +354,35 @@ class AppChangesTest < Test::Unit::TestCase
     assert_include calls, :new
   end
 
+  data("without an end" => Float::INFINITY, "without a number" => Float::NAN)
+  test "a timer that never comes is a mistake, and the terminal goes on" do |seconds|
+    text = nil
+    errors = capture_errors do
+      run_app("/bin/sh", "-c", "sleep 0.1; echo fine") do |config|
+        config.on(:start) { |terminal| terminal.after(seconds) { nil } }
+        config.on(:exit) { |terminal| text = terminal.text }
+      end
+    end
+    assert_equal "fine", text.strip
+    assert_match(/error in a start hook: .*needs a number of seconds/, errors)
+  end
+
+  test "a timer can be too far away for the clock" do
+    timeout = nil
+    run_app("/bin/cat") do |config|
+      config.cursor :block, blink: false
+      config.on(:start) do |terminal|
+        @app.instance_variable_set(:@timers, [])
+        @app.instance_variable_set(:@dirty, false)
+        terminal.after(1e308) { nil }
+        timeout = @app.send(:timeout)
+      ensure
+        terminal.quit
+      end
+    end
+    assert_equal 60_000, timeout
+  end
+
   test "a reload applies vsync, unless it fails" do
     applied = []
     bad = true

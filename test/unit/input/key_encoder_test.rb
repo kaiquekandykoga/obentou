@@ -19,6 +19,19 @@ class KeyEncoderTest < Test::Unit::TestCase
     assert_equal expected, encode(data_label)
   end
 
+  data(
+    "ctrl+shift+/" => "\x7F", "ctrl+shift+-" => "\x1F", "ctrl+shift+2" => "\0", "ctrl+shift+6" => "\x1E",
+    "ctrl+shift+3" => "\e", "ctrl+shift+`" => "\0", "ctrl+shift+a" => "\x01", "ctrl+alt+shift+/" => "\e\x7F"
+  )
+  test "ctrl and shift use the other half of a key when it has a control character" do |expected|
+    assert_equal expected, encode(data_label)
+  end
+
+  data("f20" => "\e[34~", "f21" => "\e[42~", "f22" => "\e[43~", "f23" => "\e[44~", "shift+f24" => "\e[45;2~")
+  test "encodes the function keys of large keyboards" do |expected|
+    assert_equal expected, encode(data_label)
+  end
+
   test "honours application cursor keys" do
     assert_equal "\eOA", encode("up", :app_cursor)
     assert_equal "\eOH", encode("home", :app_cursor)

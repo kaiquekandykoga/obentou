@@ -6,8 +6,12 @@ module Obentou
     # any text, so only the kinds that a browser handles are accepted.
     module LinkFinder
       SAFE = %r{\A(?:https?|ftp)://|\Amailto:}i
-      ADDRESS = %r{(?:https?|ftp)://[^\s<>"'`]+}i
-      PUNCTUATION = ".,;:!?"
+      # Lines and blocks of a drawn box, and the punctuation of Chinese and
+      # Japanese. Other characters can be a part of an address.
+      ENDINGS = "\u2500-\u259F\u3000-\u3002\u3008-\u3011\u3014-\u301B\u301D-\u301F" \
+                "\uFF08\uFF09\uFF0C\uFF3B\uFF3D\uFF5B\uFF5D\uFF5F-\uFF64"
+      ADDRESS = %r{(?:https?|ftp)://[^\s<>"'`#{ENDINGS}]+}i
+      PUNCTUATION = ".,;:!?*\uFF01\uFF0E\uFF1A\uFF1B\uFF1F"
       BRACKETS = { ")" => "(", "]" => "[", "}" => "{" }.freeze
       # In each direction: a program can write one line without an end.
       JOINED_ROWS = 32

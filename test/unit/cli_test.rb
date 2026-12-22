@@ -69,6 +69,17 @@ class CliTest < Test::Unit::TestCase
     end
   end
 
+  data("a fraction" => ["13.5", 13.5], "a whole number" => ["13", 13])
+  test "reads the font size" do |(text, size)|
+    assert_same size, Obentou::Cli.new(["--no-config", "--font-size", text]).config.font_size
+  end
+
+  data("text" => "big", "too small" => "3.9")
+  test "rejects a font size that is no size" do |size|
+    assert_equal 2, run_cli("--no-config", "--font-size", size)
+    assert_match(/\Aobentou: invalid argument: --font-size #{size}/, @errors.string)
+  end
+
   data("small" => "1", "large" => "201")
   test "rejects a font size out of range" do |size|
     assert_equal 2, run_cli("--no-config", "--font-size", size)

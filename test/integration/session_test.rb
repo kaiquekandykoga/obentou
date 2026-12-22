@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "pty"
 require "rbconfig"
 require "timeout"
 
@@ -76,19 +77,46 @@ class SessionTest < Test::Unit::TestCase
   # Bundler gives a program the environment that it had itself in the
   # beginning, so changes of ENV in this process would prove nothing.
   test "the size of another terminal does not reach the program" do
-    script = <<~RUBY
-      variables = ARGV.include?("set") ? { "COLUMNS" => "99" } : {}
-      session = Obentou::Session.new(command: ["/usr/bin/env"], cols: 40, rows: 10, env: variables)
-      200.times { session.closed? ? break : sleep(0.05) }
-      while (chunk = session.take) do print chunk end
-      session.close
-    RUBY
-    inherited = output_of_ruby(script, "COLUMNS" => "7", "LINES" => "3", "BENTO" => "lunch")
-    assert_match(/^BENTO=lunch/, inherited)
-    assert_no_match(/^(COLUMNS|LINES)=/, inherited)
-    configured = output_of_ruby(script, "set", "COLUMNS" => "7", "LINES" => "3")
-    assert_match(/^COLUMNS=99/, configured)
-    assert_no_match(/^LINES=/, configured)
+    foreign = { "COLUMNS" => "7", "LINES" => "3", "BENTO" => "lunch" }
+    assert_equal({ "BENTO" => "lunch" }, variables_of_program(foreign))
+    configured = variables_of_program(foreign, env: { "COLUMNS" => "99" })
+    assert_equal({ "BENTO" => "lunch", "COLUMNS" => "99" }, configured)
+  end
+
+  test "chooses a locale with UTF-8 when no variable has one" do
+    locale = ->(*values) { variables_of_program(%w[LANG LC_ALL LC_CTYPE].zip(values).to_h)["LANG"] }
+    assert_equal "en_US.UTF-8", locale.call("", "", "")
+    assert_equal "en_US.UTF-8", locale.call(nil, nil, nil)
+    assert_equal "", locale.call("", "C", "")
+    assert_equal "de_DE.UTF-8", locale.call("de_DE.UTF-8", "", "")
+  end
+
+  test "the variables of another terminal do not reach the program" do
+    foreign = %w[TMUX TMUX_PANE STY WINDOW WINDOWID VTE_VERSION KITTY_WINDOW_ID KITTY_PID KITTY_PUBLIC_KEY
+                 KITTY_LISTEN_ON ITERM_SESSION_ID ITERM_PROFILE LC_TERMINAL LC_TERMINAL_VERSION TERM_SESSION_ID
+                 WEZTERM_PANE WEZTERM_UNIX_SOCKET ALACRITTY_WINDOW_ID ALACRITTY_SOCKET GHOSTTY_RESOURCES_DIR TERMCAP]
+    variables = variables_of_program({ "BENTO" => "lunch", **foreign.to_h { |name| [name, "x"] } })
+    assert_equal({ "BENTO" => "lunch" }, variables)
+    start("/bin/sh", "-c", "echo $TMUX", env: { "TMUX" => "mine" })
+    assert_match(/mine/, read_until(/never/))
+  end
+
+  test "backspace deletes a whole character while a program reads a line" do
+    omit("this system has no flag for UTF-8 input") unless utf8_flag?
+    start("/bin/sh", "-c", "read line; echo \"<$line>\"")
+    @session.write("aé弁\x7F\x7Fb\n")
+    assert_match(/<ab>/, read_until(/<.*>/m))
+  end
+
+  data(
+    "a variable with an equals sign" => [["/bin/cat"], { "A=B" => "x" }],
+    "a NUL byte in a variable" => [["/bin/cat"], { "A" => "x\0" }],
+    "a NUL byte in the command" => [["/bin/cat", "\0"], {}],
+    "a first word of three" => [[%w[/bin/cat cat cat]], {}], "an array as an argument" => [["/bin/cat", ["-u"]], {}]
+  )
+  test "reports a program that cannot be run" do |(command, env)|
+    error = assert_raise(Obentou::Error) { start(*command, env:) }
+    assert_match(%r{\Acannot run /bin/cat: .}, error.message)
   end
 
   test "reports a program that does not exist" do
@@ -96,6 +124,22 @@ class SessionTest < Test::Unit::TestCase
   end
 
   private
+
+  def utf8_flag? = PTY.open { |_, terminal| IO.popen(%w[stty -a], in: terminal, &:read) }.include?("iutf8")
+
+  # Which of these variables a program gets when this process has them. The
+  # others stay unknown: a failure must not show the secrets among them.
+  def variables_of_program(variables, env: {})
+    script = <<~RUBY
+      session = Obentou::Session.new(command: ["/usr/bin/env"], cols: 40, rows: 10, env: #{env.inspect})
+      output = +""
+      200.times { session.closed? ? break : sleep(0.05) }
+      while (chunk = session.take) do output << chunk end
+      output.each_line(chomp: true) { |line| puts line if ARGV.include?(line[/^\\w+/]) }
+      session.close
+    RUBY
+    output_of_ruby(script, *variables.keys, **variables).lines(chomp: true).to_h { |line| line.split("=", 2) }
+  end
 
   # Runs a script in a process with these variables, without Bundler.
   def output_of_ruby(script, *arguments, **variables)
