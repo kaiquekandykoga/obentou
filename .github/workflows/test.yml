@@ -37,7 +37,6 @@ jobs:
       - uses: actions/checkout@v7
       - run: |
           ruby -v
-          gem install bundler --no-document
           bundle install --jobs 4
       # Without -noreset, Xvfb restarts whenever a test closes its last window,
       # and the next window sometimes finds no display.
