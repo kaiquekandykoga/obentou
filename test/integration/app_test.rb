@@ -6,6 +6,8 @@ require "tmpdir"
 
 # Runs the whole application in a hidden window.
 class AppTest < Test::Unit::TestCase
+  LEFT_ALT = 0x100
+
   def run_app(*command, load_config: nil, &configure)
     config = Obentou::Config.new
     config.shell(*command)
@@ -18,10 +20,6 @@ class AppTest < Test::Unit::TestCase
     raise if ENV["OBENTOU_REQUIRE_DISPLAY"] || !e.message.match?(/SDL|cannot load/)
 
     omit(e.message)
-  end
-
-  def push_event(type, layout, *values)
-    Obentou::Native::Sdl.push_event([type, *values].pack("L#{layout}").ljust(Obentou::Window::EVENT_SIZE, "\0"))
   end
 
   test "shows the output of a program and ends with it" do
@@ -53,12 +51,9 @@ class AppTest < Test::Unit::TestCase
     text = nil
     run_app("/bin/cat") do |config|
       config.on(:start) do |terminal|
-        terminal.after(0.2) { push_event(Obentou::Window::KEY_DOWN, "@20l", 13) }
-        terminal.after(0.4) { push_event(Obentou::Window::TEXT_INPUT, "@12a*", "56") }
-        terminal.after(0.8) do
-          text = terminal.text
-          terminal.quit
-        end
+        deliver(key_event("\r"))
+        deliver(text_event("56"))
+        quit_when(terminal) { (text = terminal.text).include?("56") }
       end
     end
     assert_equal "56", text.strip
@@ -125,19 +120,21 @@ class AppTest < Test::Unit::TestCase
   end
 
   test "the text of a key that reloads the configuration does not reach the program" do
-    text = nil
+    text = answered = nil
     run_app("/bin/cat") do |config|
       config.bind("alt+r", :reload_config)
       config.on(:start) do |terminal|
-        push_event(Obentou::Window::KEY_DOWN, "@20lS", "r".ord, 0x100)
-        push_event(Obentou::Window::TEXT_INPUT, "@12a*", "r")
-        terminal.after(0.2) do
+        deliver(key_event("r", modifiers: LEFT_ALT), text_event("r"))
+        # The program answers this line, and would show an "r" before it.
+        deliver(key_event("\r"))
+        quit_when(terminal) do
           text = terminal.text
-          terminal.quit
+          answered = terminal.cursor == [0, 2]
         end
       end
     end
     assert_equal "", text.strip
+    assert_true answered
   end
 
   test "a configuration with a font that does not exist changes nothing" do
@@ -231,6 +228,33 @@ class AppTest < Test::Unit::TestCase
   def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
   def window = @app.instance_variable_get(:@window)
 
+  # What SDL reports, byte for byte.
+  def key_event(character, modifiers: 0)
+    [Obentou::Window::KEY_DOWN, character.ord, modifiers].pack("L@20lS").ljust(Obentou::Window::EVENT_SIZE, "\0")
+  end
+
+  def text_event(text)
+    [Obentou::Window::TEXT_INPUT, text].pack("L@12a*").ljust(Obentou::Window::EVENT_SIZE, "\0")
+  end
+
+  # The window returns these events together, and those of the next call in
+  # another round. SDL_PushEvent is no way to do this: sdl2-compat, which
+  # Homebrew has instead of SDL2, crashes when it gets text.
+  def deliver(*events)
+    unless @batches
+      @batches = batches = []
+      window.define_singleton_method(:wait_events) { |timeout| batches.shift || super(timeout) }
+    end
+    @batches << events.filter_map { |event| window.send(:translate, event) }
+  end
+
+  # Looks again and again, but not forever. A reload drops the timer of run_app.
+  def quit_when(terminal, &done)
+    terminal.after(10, &:quit)
+    look = proc { done.call ? terminal.quit : terminal.after(0.05, &look) }
+    terminal.after(0, &look)
+  end
+
   # Remembers for every frame if an update was going on, and the first line.
   def record_frames(frames)
     @app.instance_variable_get(:@renderer).define_singleton_method(:draw) do |terminal, view|
@@ -242,13 +266,19 @@ class AppTest < Test::Unit::TestCase
   # Runs one round of the main loop as if the program wrote +chunk+ at +time+.
   # The clock of the application stands still in between.
   def output_at(time, chunk)
-    @clock_start ||= now + 1
-    time += @clock_start
-    chunks = [chunk.b]
-    @app.define_singleton_method(:now) { time }
-    window.define_singleton_method(:wait_events) { |_| [] }
-    @app.instance_variable_get(:@session).define_singleton_method(:take) { chunks.shift }
+    control_time_and_output unless @output
+    @time = @start + time
+    @output << chunk.b
     @app.send(:step)
+  end
+
+  def control_time_and_output
+    @start = now + 1
+    @output = output = []
+    time = -> { @time }
+    @app.define_singleton_method(:now) { time.call }
+    window.define_singleton_method(:wait_events) { |_| [] }
+    @app.instance_variable_get(:@session).define_singleton_method(:take) { output.shift }
   end
 
   # Some systems have a substitute for every font that does not exist.
