@@ -6,7 +6,7 @@ Obentou.configure do |config|
   # -- Looks ---------------------------------------------------------------
   config.font nil, size: 14, line_height: 1.1, ligatures: true # nil: the font of the system
   config.theme :light                                          # or :obentou (dark), :solarized_dark, :gruvbox
-  config.colors cursor: "#c8641b", bright_blue: "#3f7ac4"
+  config.colors cursor: "#c45a10", bright_blue: "#3270c2"
   config.window columns: 110, rows: 32, padding: 10
   config.cursor :bar, blink: true
 
