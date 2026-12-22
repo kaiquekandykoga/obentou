@@ -6,7 +6,7 @@ module Obentou
     module GraphicsProtocols
       PAYLOAD_LIMIT = 256 * 1024 * 1024
       PLACEMENT_LIMIT = 512 * 1024 * 1024
-      PLACEMENT_COUNT_LIMIT = 1024
+      PLACEMENT_COUNT_LIMIT = Screen::PLACEMENT_COUNT_LIMIT
       # The most columns or rows that a program can ask an image to cover.
       MAX_CELLS = 1000
 

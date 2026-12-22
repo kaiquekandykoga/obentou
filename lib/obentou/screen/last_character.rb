@@ -52,12 +52,20 @@ module Obentou
         if @edge_char == Line::SPACER && count == 1 then @edge_wide = line.chars[from - 1]
         elsif @edge_char == Line::SPACER || line.spacer?(from + 1) then @edge_char = Line::BLANK
         end
+        @edge_placements = @placements.empty? ? nil : placements_at_edge(count)
+      end
+
+      # The images before the last column is written, if that cuts one of them.
+      def placements_at_edge(count)
+        cut_images(@x, count - 1)
+        @placements.dup if image_to_cut?(@base + @y, @cols - 1, 1)
       end
 
       def restore_edge(line)
         last = @cols - 1
         line.restore(last - 1, @edge_wide, line.styles[last - 1]) if @edge_wide
         line.restore(last, @edge_char, @edge_style)
+        @placements = @edge_placements if @edge_placements
       end
     end
   end

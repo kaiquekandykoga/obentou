@@ -14,6 +14,7 @@ class TerminalFuzzTest < Test::Unit::TestCase
     "\u261D", "\u{1F3FD}", "\uFF76", "\uFF9E", "\u0915\u094D", "\u0937", "\xFF", "\xE0\x80", "\xE5",
     "\e[?47h", "\e[?47l", "\e[?1047l", "\e[2e", "\e[1;2T", "\eZ", "\u009A", "\e[22;1t", "\e[23t", "\e]2;a\nb\a",
     "\e]4;foo;red\a", "\e]104;\a", "\e]12;Dark Green\a", "\e[?1;3S",
+    "\ePq#1;2;100;0;0#1!16~-!16~\e\\", "\ePq\"1;1;24;48#1~\e\\", "\e_Ga=T,s=1,v=1,c=3,r=2,q=2;AAAAAA==\e\\",
     "\u0301" * 40, "e#{"\u0301" * 40}"
   ].freeze
 
@@ -28,6 +29,7 @@ class TerminalFuzzTest < Test::Unit::TestCase
     size = -> { [random.rand(1..12), random.rand(1..6)] }
     cols, rows = size.call
     terminal = Obentou::Terminal.new(cols:, rows:, history_limit: random.rand(0..10))
+    terminal.set_cell_size(4, 6)
     200.times do
       case random.rand(40)
       when 0, 1 then terminal.resize(*size.call)
@@ -37,6 +39,7 @@ class TerminalFuzzTest < Test::Unit::TestCase
       else terminal.feed(TOKENS.sample(random:))
       end
       assert_true consistent?(terminal.screen), "seed #{seed}"
+      assert_true consistent_placements?(terminal.screen), "seed #{seed}"
     end
   end
 
@@ -45,6 +48,12 @@ class TerminalFuzzTest < Test::Unit::TestCase
       screen.lines.size == screen.rows && screen.visible_lines.size == screen.rows &&
       screen.x.between?(0, screen.cols - 1) && screen.y.between?(0, screen.rows - 1) &&
       screen.lines.all? { |line| consistent_line?(line, screen.cols) }
+  end
+
+  def consistent_placements?(screen)
+    lines = ((screen.base - screen.history.size)...(screen.base + screen.rows))
+    screen.placements.size <= Obentou::Screen::PLACEMENT_COUNT_LIMIT &&
+      screen.placements.all? { |placement| placement.covers?(lines) && placement.width.positive? }
   end
 
   def consistent_line?(line, cols)

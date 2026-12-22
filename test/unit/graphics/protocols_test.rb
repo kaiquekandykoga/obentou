@@ -78,7 +78,7 @@ class GraphicsProtocolsTest < Test::Unit::TestCase
 
   data("id" => "i", "id and data" => "I", "number" => "n", "number and data" => "N")
   test "kitty: deletes nothing when the id or number is missing" do |target|
-    @terminal.feed("\ePq~\e\\ab")
+    @terminal.feed("\ePq~\e\\\r\nab")
     kitty("a=T,f=24,s=1,v=1", "abc")
     kitty("a=T,f=24,s=1,v=1,i=1", "abc")
     kitty("a=d,d=#{target}")

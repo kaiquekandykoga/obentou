@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
 require_relative "screen/editing"
+require_relative "screen/image_cutting"
 require_relative "screen/last_character"
 
 module Obentou
   # The grid of cells, its cursor, its scrollback history and the images on it.
   class Screen
     include Editing
+    include ImageCutting
     include LastCharacter
 
     attr_reader :cols, :rows, :lines, :history, :x, :y, :top, :bottom, :placements, :scroll_offset, :base,
@@ -43,6 +45,7 @@ module Obentou
         count = [total - offset, @cols - @x].min
         line = @lines[@y]
         remember_edge(line, count, insert) if @x + count == @cols && offset + count == total
+        cut_images(@x, count) unless @placements.empty?
         line.insert(@x, count, style.erased) if insert
         line.write(@x, count == total ? codes : codes[offset, count], style)
         offset += count
@@ -62,6 +65,7 @@ module Obentou
       end
       line = @lines[@y]
       remember_edge(line, 1, insert) if width == 1 && @x == @cols - 1
+      cut_images(@x, width) unless @placements.empty?
       line.insert(@x, width, style.erased) if insert
       line.put(@x, char, width, style)
       @last_x = @x
