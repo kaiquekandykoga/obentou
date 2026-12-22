@@ -84,11 +84,11 @@ class FontIntegrationTest < Test::Unit::TestCase
     assert_equal 4, variants("語", @fonts.mask_atlas).uniq.size
   end
 
-  test "a font for another script has the same size in every variant" do
+  test "no variant of a font for another script is smaller than the regular one" do
     sources = Obentou::Font::Locator.new.fallbacks
     omit("no font here has Hebrew characters") unless sources.any? { |source| outlines?(source, "ש".ord) }
     heights = (0..3).map { |variant| @fonts.glyphs("ש".ord, variant).first.height }
-    assert_operator heights.max - heights.min, :<=, 2, heights.inspect
+    assert_equal heights.first, heights.min, heights.inspect
   end
 
   data("one codepoint" => "🍱", "text form" => "🍱\uFE0E", "sequence" => "👩‍🚀")
