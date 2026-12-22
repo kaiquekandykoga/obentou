@@ -67,7 +67,41 @@ class SessionTest < Test::Unit::TestCase
     assert_match(%r{lunch\r\n/\r\n}, read_until(/never/))
   end
 
+  test "a program that was killed has the exit status that shells give it" do
+    start("/bin/sh", "-c", "kill -KILL $$")
+    read_until(/never/)
+    assert_equal 128 + Signal.list.fetch("KILL"), @session.exit_status
+  end
+
+  # Bundler gives a program the environment that it had itself in the
+  # beginning, so changes of ENV in this process would prove nothing.
+  test "the size of another terminal does not reach the program" do
+    script = <<~RUBY
+      variables = ARGV.include?("set") ? { "COLUMNS" => "99" } : {}
+      session = Obentou::Session.new(command: ["/usr/bin/env"], cols: 40, rows: 10, env: variables)
+      200.times { session.closed? ? break : sleep(0.05) }
+      while (chunk = session.take) do print chunk end
+      session.close
+    RUBY
+    inherited = output_of_ruby(script, "COLUMNS" => "7", "LINES" => "3", "BENTO" => "lunch")
+    assert_match(/^BENTO=lunch/, inherited)
+    assert_no_match(/^(COLUMNS|LINES)=/, inherited)
+    configured = output_of_ruby(script, "set", "COLUMNS" => "7", "LINES" => "3")
+    assert_match(/^COLUMNS=99/, configured)
+    assert_no_match(/^LINES=/, configured)
+  end
+
   test "reports a program that does not exist" do
     assert_raise(Obentou::Error) { start("/no/such/program") }
+  end
+
+  private
+
+  # Runs a script in a process with these variables, without Bundler.
+  def output_of_ruby(script, *arguments, **variables)
+    library = File.expand_path("../../lib", __dir__)
+    command = [variables, RbConfig.ruby, "-I", library, "-r", "obentou", "-e", script, *arguments]
+    run = -> { IO.popen(command, &:read) }
+    defined?(Bundler) ? Bundler.with_unbundled_env(&run) : run.call
   end
 end

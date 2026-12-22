@@ -47,9 +47,13 @@ module Obentou
     # True when the program has ended. There can still be output to take.
     def closed? = @closed
 
-    # Returns nil when the program still runs, or was killed. The end of its
-    # output is noticed a little before its own end.
-    def exit_status = @waiter.join(@closed ? 1 : 0)&.value&.exitstatus
+    # Returns nil when the program still runs, and 128 more than the signal when
+    # one ended it, as shells do. The end of its output is noticed a little
+    # before its own end.
+    def exit_status
+      status = @waiter.join(@closed ? 1 : 0)&.value or return
+      status.exitstatus || (128 + status.termsig)
+    end
 
     # Writes now if possible; the rest is written in the background.
     def write(bytes)
@@ -86,7 +90,9 @@ module Obentou
 
     def environment
       defaults = { "TERM" => "xterm-256color", "COLORTERM" => "truecolor", "TERM_PROGRAM" => "obentou",
-                   "TERM_PROGRAM_VERSION" => VERSION }
+                   "TERM_PROGRAM_VERSION" => VERSION,
+                   # Programs would prefer the size of another terminal to ours.
+                   "COLUMNS" => nil, "LINES" => nil }
       defaults["LANG"] = "en_US.UTF-8" unless %w[LANG LC_ALL LC_CTYPE].any? { |name| ENV.key?(name) }
       defaults
     end

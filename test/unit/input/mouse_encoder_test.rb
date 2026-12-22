@@ -29,6 +29,13 @@ class MouseEncoderTest < Test::Unit::TestCase
     assert_nil encode(:down, :left, 0, 0, tracking: nil)
   end
 
+  test "reports only plain presses of the buttons in X10 mode" do
+    modifiers = Obentou::Input::KeyPress::ALT | Obentou::Input::KeyPress::CTRL
+    assert_equal "\e[M\"!!".b, encode(:down, :right, 0, 0, tracking: :mouse_press, sgr: false, modifiers:)
+    assert_nil encode(:down, :wheel_up, 0, 0, tracking: :mouse_press)
+    assert_nil encode(:down, :wheel_down, 0, 0, tracking: :mouse_press)
+  end
+
   test "cannot send far positions in the old format" do
     assert_nil encode(:down, :left, 300, 0, tracking: :mouse_click, sgr: false)
   end

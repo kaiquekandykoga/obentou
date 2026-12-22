@@ -30,6 +30,60 @@ class SelectionTest < Test::Unit::TestCase
     assert_equal "hello world", select([5, 0], [5, 0], mode: :line).text
   end
 
+  test "selects the whole of a line that is wrapped" do
+    @screen = screen("one\r\necho hello world\r\ntwo")
+    [1, 2].each { |y| assert_equal "echo hello world", select([3, y], [3, y], mode: :line).text, "row #{y}" }
+    selection = select([3, 2], [3, 2], mode: :line)
+    assert_equal [[1, 0, 10], [2, 0, 10]], selection.visible_ranges
+    assert_equal "echo hello world\ntwo", select([3, 2], [0, 3], mode: :line).text
+    assert_equal "one\necho hello world", select([3, 2], [0, 0], mode: :line).text
+  end
+
+  test "selects the whole of a word that is wrapped" do
+    @screen = screen("one\r\necho helloworld x\r\ntwo")
+    [[6, 1], [9, 1], [0, 2], [4, 2]].each do |cell|
+      assert_equal "helloworld", select(cell, cell, mode: :word).text, "at #{cell}"
+    end
+    assert_equal [[1, 5, 5], [2, 0, 5]], select([6, 1], [6, 1], mode: :word).visible_ranges
+    assert_equal "one", select([0, 0], [0, 0], mode: :word).text
+  end
+
+  test "a word ends at the edge of the row when the text does not go on" do
+    @screen = screen("echo hello\r\nworld")
+    assert_equal "hello", select([6, 0], [6, 0], mode: :word).text
+    assert_equal "world", select([0, 1], [0, 1], mode: :word).text
+    @screen = screen("echo hello world")
+    assert_equal "hello", select([6, 0], [6, 0], mode: :word).text
+    @screen = screen("echo hell world")
+    assert_equal "world", select([0, 1], [0, 1], mode: :word).text
+  end
+
+  test "a word goes on after the cell where a wide character did not fit" do
+    @screen = screen("x abcdefg弁当 y")
+    assert_true @screen.lines.first.gap?
+    [[2, 0], [0, 1], [3, 1]].each do |cell|
+      assert_equal "abcdefg弁当", select(cell, cell, mode: :word).text, "at #{cell}"
+    end
+  end
+
+  test "a wide character that is not part of a word ends it" do
+    @screen = screen("a、cd")
+    assert_equal "cd", select([3, 0], [3, 0], mode: :word).text
+    @screen = screen("abcdef弁、cd")
+    assert_equal "cd", select([0, 1], [0, 1], mode: :word).text
+  end
+
+  test "selects a word that fills the whole history" do
+    @terminal = build_terminal(cols: 10, rows: 3, history_limit: 3000)
+    @terminal.feed("x" * 40_000)
+    @screen = @terminal.screen
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    selection = select([5, 1], [5, 1], mode: :word)
+    assert_equal 30_030, selection.text.length
+    assert_equal [[0, 0, 10], [1, 0, 10], [2, 0, 10]], selection.visible_ranges
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+  end
+
   test "includes both halves of a wide character" do
     assert_equal "弁当", select([1, 3], [2, 3]).text
   end
@@ -63,4 +117,8 @@ class SelectionTest < Test::Unit::TestCase
     selection.extend_to(3, 0)
     assert_false selection.empty?
   end
+
+  private
+
+  def screen(text) = build_terminal(cols: 10, rows: 4).tap { |terminal| terminal.feed(text) }.screen
 end

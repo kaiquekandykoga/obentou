@@ -43,8 +43,8 @@ module Obentou
           key = NAMES[name] || (name if name&.length == 1)
           raise ArgumentError, "unknown key: #{chord.inspect}" unless key
 
-          bits = modifiers.sum do |modifier|
-            MODIFIERS.fetch(modifier) { raise ArgumentError, "unknown modifier: #{modifier.inspect}" }
+          bits = modifiers.reduce(0) do |known, modifier|
+            known | MODIFIERS.fetch(modifier) { raise ArgumentError, "unknown modifier: #{modifier.inspect}" }
           end
           new(key:, modifiers: bits)
         end

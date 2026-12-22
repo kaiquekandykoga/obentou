@@ -12,9 +12,9 @@ module Obentou
       }.freeze
       # What Ctrl does to keys other than letters.
       CONTROLS = {
-        " " => "\0", "2" => "\0", "@" => "\0", "3" => "\e", "[" => "\e", "4" => "\x1C", "\\" => "\x1C",
-        "5" => "\x1D", "]" => "\x1D", "6" => "\x1E", "^" => "\x1E", "7" => "\x1F", "/" => "\x1F", "-" => "\x1F",
-        "_" => "\x1F", "8" => "\x7F", "?" => "\x7F"
+        " " => "\0", "2" => "\0", "@" => "\0", "`" => "\0", "3" => "\e", "[" => "\e", "4" => "\x1C",
+        "\\" => "\x1C", "5" => "\x1D", "]" => "\x1D", "6" => "\x1E", "^" => "\x1E", "7" => "\x1F", "/" => "\x1F",
+        "-" => "\x1F", "_" => "\x1F", "8" => "\x7F", "?" => "\x7F"
       }.freeze
       # The other half of the keys on a US keyboard, for Alt+Shift.
       SHIFTED = "`1234567890-=[]\\;',./".chars.zip("~!@\#$%^&*()_+{}|:\"<>?".chars).to_h.freeze
@@ -42,13 +42,13 @@ module Obentou
           modes.include?(:app_cursor) ? "\eO#{final}" : "\e[#{final}"
         elsif (final = FUNCTION_KEYS[key]) then parameter > 1 ? "\e[1;#{parameter}#{final}" : "\eO#{final}"
         elsif (number = NUMBERED_KEYS[key]) then parameter > 1 ? "\e[#{number};#{parameter}~" : "\e[#{number}~"
-        else encode_editing(press)
+        else encode_editing(press, modes)
         end
       end
 
-      def encode_editing(press)
+      def encode_editing(press, modes)
         code = case press.key
-               when :return then "\r"
+               when :return then modes.include?(:newline) ? "\r\n" : "\r"
                when :escape then "\e"
                when :tab then press.shift? ? "\e[Z" : "\t"
                when :backspace then press.ctrl? ? "\b" : "\x7F"

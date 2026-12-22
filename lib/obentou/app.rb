@@ -91,6 +91,7 @@ module Obentou
       apply_config
       use_fonts(fonts)
       fit_grid
+      @window.vsync = config.vsync
       start_timers
     rescue Error => e
       show_error(e.message)
@@ -171,12 +172,23 @@ module Obentou
       cols = (width - (padding * 2)) / @fonts.cell_width
       rows = (height - (padding * 2)) / @fonts.cell_height
       redraw
-      return if [cols, rows] == [@terminal.cols, @terminal.rows]
-
+      before = [@terminal.cols, @terminal.rows]
       @terminal.resize(cols, rows)
+      resize_session
+      return if before == [@terminal.cols, @terminal.rows]
+
       @input.selection = nil
-      @session&.resize(@terminal.cols, @terminal.rows, pixels: grid_pixels)
       run_hooks(:resize, @terminal.cols, @terminal.rows)
+    end
+
+    # Programs that draw images need the size in pixels too, which can change
+    # without the grid.
+    def resize_session
+      size = [@terminal.cols, @terminal.rows, grid_pixels]
+      return if size == @session_size
+
+      @session_size = size
+      @session&.resize(@terminal.cols, @terminal.rows, pixels: grid_pixels)
     end
 
     # macOS does not return to the main loop until the mouse is released.
@@ -336,7 +348,11 @@ module Obentou
 
       time = now
       due, @timers = @timers.partition { |timer| timer.time <= time }
+      config = @config
       due.each do |timer|
+        # The one before it can have loaded another configuration.
+        next if timer.interval && !@config.equal?(config)
+
         @timers << Timer.new(time + timer.interval, timer.interval, timer.block) if timer.interval
         guard("timer") { timer.block.call(@api) }
       end
@@ -358,7 +374,7 @@ module Obentou
     end
 
     def show_error(message)
-      @terminal.feed("\r\n\e[31mobentou: #{message.gsub(/[[:cntrl:]]+/, " ")}\e[0m\r\n")
+      @terminal.display("\r\n\e[31mobentou: #{message.gsub(/[[:cntrl:]]+/, " ")}\e[0m\r\n")
       redraw
     end
   end

@@ -13,7 +13,7 @@ class KeyEncoderTest < Test::Unit::TestCase
     "shift+end" => "\e[1;2F", "delete" => "\e[3~", "ctrl+delete" => "\e[3;5~", "pageup" => "\e[5~", "f1" => "\eOP",
     "shift+f1" => "\e[1;2P", "f5" => "\e[15~", "alt+f12" => "\e[24;3~", "ctrl+c" => "\x03", "ctrl+space" => "\0",
     "ctrl+[" => "\e", "ctrl+/" => "\x1F", "ctrl+alt+a" => "\e\x01", "alt+b" => "\eb", "alt+shift+b" => "\eB",
-    "ctrl+shift+a" => "\x01", "alt+return" => "\e\r"
+    "ctrl+shift+a" => "\x01", "alt+return" => "\e\r", "ctrl+`" => "\0"
   )
   test "encodes keys like xterm" do |expected|
     assert_equal expected, encode(data_label)
@@ -23,6 +23,12 @@ class KeyEncoderTest < Test::Unit::TestCase
     assert_equal "\eOA", encode("up", :app_cursor)
     assert_equal "\eOH", encode("home", :app_cursor)
     assert_equal "\e[1;2A", encode("shift+up", :app_cursor)
+  end
+
+  test "return sends a line feed too in newline mode" do
+    assert_equal "\r\n", encode("return", :newline)
+    assert_equal "\e\r\n", encode("alt+return", :newline)
+    assert_equal "\t", encode("tab", :newline)
   end
 
   test "leaves printable keys to text input" do

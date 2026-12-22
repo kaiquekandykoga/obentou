@@ -12,11 +12,13 @@ module Obentou
         @screen = screen
         @mode = mode
         @anchor = @head = position(x, y)
+        @bounds = nil
         @extended = mode != :cell
       end
 
       def extend_to(x, y)
         @head = position(x, y)
+        @bounds = nil
         @extended = true
       end
 
@@ -52,11 +54,14 @@ module Obentou
         [@screen.viewport_top + y.clamp(0, @screen.rows - 1), x.clamp(0, @screen.cols - 1)]
       end
 
-      def bounds
-        first, last = [@anchor, @head].sort
+      # Kept, because a word or a line can go on over the whole history, and
+      # every frame needs this.
+      def bounds = @bounds ||= find_bounds(*[@anchor, @head].sort)
+
+      def find_bounds(first, last)
         case @mode
-        when :line then [[first[0], 0], [last[0], @screen.cols - 1]]
-        when :word then [[first[0], word_edge(*first, -1)], [last[0], word_edge(*last, 1)]]
+        when :line then [[line_start(first[0]), 0], [line_end(last[0]), @screen.cols - 1]]
+        when :word then [word_start(*first), word_end(*last)]
         else [first, last]
         end
       end
@@ -71,15 +76,49 @@ module Obentou
         [from, to - from + 1]
       end
 
-      def word_edge(row, x, step)
-        line = @screen.line_at(row) or return x
-        return x unless word?(line, x)
-
-        x += step while (x + step).between?(0, @screen.cols - 1) && word?(line, x + step)
-        x
+      def line_start(row)
+        row -= 1 while @screen.line_at(row - 1)&.wrapped
+        row
       end
 
-      def word?(line, x) = line.spacer?(x) || line.text(x, 1).match?(WORD)
+      def line_end(row)
+        row += 1 while @screen.line_at(row)&.wrapped && @screen.line_at(row + 1)
+        row
+      end
+
+      def word_start(row, x)
+        line = @screen.line_at(row)
+        return [row, x] unless line && word?(line, x)
+
+        loop do
+          x -= 1 while x.positive? && word?(line, x - 1)
+          line = @screen.line_at(row - 1)
+          return [row, x] unless x.zero? && line&.wrapped && word?(line, last_cell(line))
+
+          row -= 1
+          x = last_cell(line)
+        end
+      end
+
+      def word_end(row, x)
+        line = @screen.line_at(row)
+        return [row, x] unless line && word?(line, x)
+
+        loop do
+          last = last_cell(line)
+          x += 1 while x < last && word?(line, x + 1)
+          line = (@screen.line_at(row + 1) if line.wrapped)
+          return [row, x] unless x == last && line && word?(line, 0)
+
+          row += 1
+          x = 0
+        end
+      end
+
+      # The last one with text: a wide character can leave the one after it empty.
+      def last_cell(line) = line.size - (line.gap? ? 2 : 1)
+
+      def word?(line, x) = line.text(line.spacer?(x) ? x - 1 : x, 1).match?(WORD)
     end
   end
 end

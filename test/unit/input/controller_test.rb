@@ -208,6 +208,28 @@ class ControllerTest < Test::Unit::TestCase
     assert_equal "\e[B" * 3, @app.sent
   end
 
+  test "the wheel sends one report for a step to programs that want the mouse" do
+    @terminal.feed("\e[?1000h\e[?1006h")
+    @input.wheel(1, 0)
+    assert_equal "\e[<64;1;1M", @app.sent
+    @app.sent.clear
+    @input.wheel(-0.5, 0)
+    assert_empty @app.sent
+    @input.wheel(-0.5, 0)
+    assert_equal "\e[<65;1;1M", @app.sent
+    @app.sent.clear
+    @input.wheel(-2, 0)
+    assert_equal "\e[<65;1;1M" * 2, @app.sent
+  end
+
+  test "return follows the newline mode of the terminal" do
+    @terminal.feed("\e[20h")
+    type("return")
+    @terminal.feed("\e[20l")
+    type("return")
+    assert_equal "\r\n\r", @app.sent
+  end
+
   test "opens a link with the modifier of the platform" do
     @terminal.feed("https://a.b/c")
     @input.mouse_down(:left, 15, 5, 1, link_modifier)

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "stringio"
 require "tempfile"
 
 class ApiTest < Test::Unit::TestCase
@@ -60,6 +61,49 @@ class ApiTest < Test::Unit::TestCase
     assert_equal "5", @app.sent
     assert_equal 0, @terminal.screen.scroll_offset
     assert_nil @app.selection
+  end
+
+  test "sending text goes back to the end of the screen and drops the selection, like typing" do
+    @terminal.feed((1..10).to_a.join("\r\n"))
+    @terminal.screen.scroll_viewport(3)
+    @app.selection = Obentou::Input::Selection.new(@terminal.screen, 0, 0, mode: :word)
+    @api.send_text("ls\n")
+    assert_equal "ls\n", @app.sent
+    assert_equal 0, @terminal.screen.scroll_offset
+    assert_nil @app.selection
+  end
+
+  test "text on the screen does not mix with a sequence of the program" do
+    @terminal.feed("\e[3")
+    @api.display("note ")
+    @terminal.feed("1mX")
+    assert_equal "note X", @api.text.strip
+    assert_not_equal Obentou::Style::DEFAULT.fg, @terminal.screen.lines.first.styles[5].fg
+  end
+
+  test "pastes the path of a file for a shell" do
+    @api.paste_path("/tmp/my café.txt")
+    assert_equal "/tmp/my\\ caf\\é.txt ", @app.sent
+  end
+
+  test "pastes the path of a file whose name is not UTF-8" do
+    path = "/tmp/it's caf\xE9 $HOME é.txt"
+    @api.paste_path(path)
+    assert_equal path.b, IO.popen(["/bin/sh", "-c", "printf %s #{@app.sent}".b], &:read).b
+  end
+
+  test "pastes text that is not UTF-8" do
+    @api.paste("caf\xE9\n\e")
+    assert_equal "caf\xE9\r".b, @app.sent.b
+    @app.sent.clear
+    @terminal.feed("\e[?2004h")
+    @api.paste("\xE9")
+    assert_equal "\e[200~\xE9\e[201~".b, @app.sent.b
+  end
+
+  test "warns about an address that cannot be opened" do
+    errors = capture_errors { @api.open_link("https://a.b/\0c") }
+    assert_match(/cannot open .*null byte/, errors)
   end
 
   test "copies the selection" do
@@ -135,5 +179,16 @@ class ApiTest < Test::Unit::TestCase
 
   test "every named action exists" do
     Obentou::Api::ACTIONS.each { |name| assert_true @api.respond_to?(name), name.to_s }
+  end
+
+  private
+
+  def capture_errors
+    original = $stderr
+    $stderr = StringIO.new
+    yield
+    $stderr.string
+  ensure
+    $stderr = original
   end
 end

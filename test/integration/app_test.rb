@@ -5,8 +5,8 @@ require "stringio"
 require "tmpdir"
 
 # Runs the whole application in a hidden window.
-class AppTest < Test::Unit::TestCase
-  LEFT_ALT = 0x100
+module AppHelpers
+  private
 
   def run_app(*command, load_config: nil, &configure)
     config = Obentou::Config.new
@@ -21,6 +21,108 @@ class AppTest < Test::Unit::TestCase
 
     omit(e.message)
   end
+
+  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  def window = @app.instance_variable_get(:@window)
+
+  def select_first_cell
+    @app.selection = Obentou::Input::Selection.new(@app.terminal.screen, 0, 0)
+  end
+
+  # The window has the size of the block, in pixels, on the same display.
+  def fix_window(&)
+    scale = window.scale
+    window.define_singleton_method(:scale) { scale }
+    window.define_singleton_method(:pixel_size, &)
+  end
+
+  def record_resizes(resizes)
+    @app.instance_variable_get(:@session).define_singleton_method(:resize) do |cols, rows, pixels:|
+      resizes << [cols, rows, pixels]
+      super(cols, rows, pixels:)
+    end
+  end
+
+  # What SDL reports, byte for byte.
+  def key_event(character, modifiers: 0)
+    [Obentou::Window::KEY_DOWN, character.ord, modifiers].pack("L@20lS").ljust(Obentou::Window::EVENT_SIZE, "\0")
+  end
+
+  def text_event(text)
+    [Obentou::Window::TEXT_INPUT, text].pack("L@12a*").ljust(Obentou::Window::EVENT_SIZE, "\0")
+  end
+
+  # The window returns these events together, and those of the next call in
+  # another round. SDL_PushEvent is no way to do this: sdl2-compat, which
+  # Homebrew has instead of SDL2, crashes when it gets text.
+  def deliver(*events)
+    unless @batches
+      @batches = batches = []
+      window.define_singleton_method(:wait_events) { |timeout| batches.shift || super(timeout) }
+    end
+    @batches << events.filter_map { |event| window.send(:translate, event) }
+  end
+
+  # Looks again and again, but not forever. A reload drops the timer of run_app.
+  def quit_when(terminal, &done)
+    terminal.after(10, &:quit)
+    look = proc { done.call ? terminal.quit : terminal.after(0.05, &look) }
+    terminal.after(0, &look)
+  end
+
+  # Remembers for every frame if an update was going on, and the first line.
+  def record_frames(frames)
+    @app.instance_variable_get(:@renderer).define_singleton_method(:draw) do |terminal, view|
+      frames << [terminal.synchronized?, terminal.screen.lines.first.text.strip]
+      super(terminal, view)
+    end
+  end
+
+  # Runs one round of the main loop as if the program wrote +chunk+ at +time+.
+  # The clock of the application stands still in between.
+  def output_at(time, chunk)
+    control_time_and_output unless @output
+    @time = @start + time
+    @output << chunk.b
+    @app.send(:step)
+  end
+
+  def control_time_and_output
+    @start = now + 1
+    @output = output = []
+    time = -> { @time }
+    @app.define_singleton_method(:now) { time.call }
+    window.define_singleton_method(:wait_events) { |_| [] }
+    @app.instance_variable_get(:@session).define_singleton_method(:take) { output.shift }
+  end
+
+  # Some systems have a substitute for every font that does not exist.
+  def without_font(name)
+    collection = Obentou::Font::Collection
+    collection.define_singleton_method(:new) do |family: nil, **options|
+      raise Obentou::Font::NotFound, "font not found: #{name}" if family == name
+
+      super(family:, **options)
+    end
+    yield
+  ensure
+    collection.singleton_class.remove_method(:new)
+  end
+
+  def capture_errors
+    original = $stderr
+    $stderr = StringIO.new
+    yield
+    $stderr.string
+  ensure
+    $stderr = original
+  end
+end
+
+class AppTest < Test::Unit::TestCase
+  include AppHelpers
+
+  LEFT_ALT = 0x100
 
   test "shows the output of a program and ends with it" do
     text = title = nil
@@ -92,6 +194,11 @@ class AppTest < Test::Unit::TestCase
 
   test "a script can end the program" do
     assert_raise(SystemExit) { run_app("/bin/cat") { |config| config.on(:start) { exit } } }
+  end
+
+  test "a program that was killed is not a success" do
+    assert_equal 128 + Signal.list.fetch("KILL"), run_app("/bin/sh", "-c", "kill -KILL $$")
+    assert_equal(0, run_app("/bin/cat") { |config| config.on(:start, &:quit) })
   end
 
   test "quits at once while the program still runs" do
@@ -222,84 +329,110 @@ class AppTest < Test::Unit::TestCase
     end
     assert_equal [[true, "one two three"]], frames
   end
+end
 
-  private
+# What happens when the configuration or the size changes.
+class AppChangesTest < Test::Unit::TestCase
+  include AppHelpers
 
-  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  def window = @app.instance_variable_get(:@window)
-
-  # What SDL reports, byte for byte.
-  def key_event(character, modifiers: 0)
-    [Obentou::Window::KEY_DOWN, character.ord, modifiers].pack("L@20lS").ljust(Obentou::Window::EVENT_SIZE, "\0")
-  end
-
-  def text_event(text)
-    [Obentou::Window::TEXT_INPUT, text].pack("L@12a*").ljust(Obentou::Window::EVENT_SIZE, "\0")
-  end
-
-  # The window returns these events together, and those of the next call in
-  # another round. SDL_PushEvent is no way to do this: sdl2-compat, which
-  # Homebrew has instead of SDL2, crashes when it gets text.
-  def deliver(*events)
-    unless @batches
-      @batches = batches = []
-      window.define_singleton_method(:wait_events) { |timeout| batches.shift || super(timeout) }
+  test "a reload in a timer ends the other repeating timers that are due" do
+    calls = []
+    load_config = -> { Obentou::Config.new.tap { |config| config.every(0.01) { calls << :new } } }
+    run_app("/bin/cat", load_config:) do |config|
+      config.every(0.01) do |terminal|
+        calls << :reload
+        terminal.reload_config
+      end
+      config.every(0.01) { calls << :old }
+      config.on(:start) do |terminal|
+        terminal.after(0.01) { calls << :once }
+        terminal.after(0.3, &:quit)
+        sleep 0.05 # Now all of them are due, but not the one that quits.
+      end
     end
-    @batches << events.filter_map { |event| window.send(:translate, event) }
+    assert_equal [0, 1, 1], [calls.count(:old), calls.count(:reload), calls.count(:once)]
+    assert_include calls, :new
   end
 
-  # Looks again and again, but not forever. A reload drops the timer of run_app.
-  def quit_when(terminal, &done)
-    terminal.after(10, &:quit)
-    look = proc { done.call ? terminal.quit : terminal.after(0.05, &look) }
-    terminal.after(0, &look)
-  end
-
-  # Remembers for every frame if an update was going on, and the first line.
-  def record_frames(frames)
-    @app.instance_variable_get(:@renderer).define_singleton_method(:draw) do |terminal, view|
-      frames << [terminal.synchronized?, terminal.screen.lines.first.text.strip]
-      super(terminal, view)
+  test "a reload applies vsync, unless it fails" do
+    applied = []
+    bad = true
+    load_config = lambda do
+      Obentou::Config.new.tap do |config|
+        config.performance vsync: true
+        config.font "No Such Font" if bad
+      end
     end
-  end
-
-  # Runs one round of the main loop as if the program wrote +chunk+ at +time+.
-  # The clock of the application stands still in between.
-  def output_at(time, chunk)
-    control_time_and_output unless @output
-    @time = @start + time
-    @output << chunk.b
-    @app.send(:step)
-  end
-
-  def control_time_and_output
-    @start = now + 1
-    @output = output = []
-    time = -> { @time }
-    @app.define_singleton_method(:now) { time.call }
-    window.define_singleton_method(:wait_events) { |_| [] }
-    @app.instance_variable_get(:@session).define_singleton_method(:take) { output.shift }
-  end
-
-  # Some systems have a substitute for every font that does not exist.
-  def without_font(name)
-    collection = Obentou::Font::Collection
-    collection.define_singleton_method(:new) do |family: nil, **options|
-      raise Obentou::Font::NotFound, "font not found: #{name}" if family == name
-
-      super(family:, **options)
+    without_font("No Such Font") do
+      run_app("/bin/cat", load_config:) do |config|
+        config.on(:start) do |terminal|
+          window.define_singleton_method(:vsync=) { |enabled| applied << enabled }
+          terminal.reload_config
+          applied << :failed
+          bad = false
+          terminal.reload_config
+          terminal.quit
+        end
+      end
     end
-    yield
-  ensure
-    collection.singleton_class.remove_method(:new)
+    assert_equal [:failed, true], applied
   end
 
-  def capture_errors
-    original = $stderr
-    $stderr = StringIO.new
-    yield
-    $stderr.string
-  ensure
-    $stderr = original
+  test "an error message does not mix with a sequence of the program" do
+    text = nil
+    run_app("/bin/cat", load_config: -> { raise Obentou::Error, "oops" }) do |config|
+      config.on(:start) do |terminal|
+        @app.terminal.feed("\e[3")
+        terminal.reload_config
+        @app.terminal.feed("1mX")
+        text = terminal.text
+        terminal.quit
+      end
+    end
+    assert_equal "obentou: oops\nX", text.strip
+  end
+
+  test "tells the program the new size in pixels when only the cells change" do
+    resizes = []
+    hooks = 0
+    cell = kept = nil
+    run_app("/bin/cat") do |config|
+      config.on(:resize) { hooks += 1 }
+      config.on(:start) do |terminal|
+        hooks = 0
+        app = @app
+        fix_window { app.send(:grid_size, 40, 10) }
+        record_resizes(resizes)
+        select_first_cell
+        terminal.font_size = 28
+        cell = [@app.terminal.cell_width, @app.terminal.cell_height]
+        @app.send(:fit_grid)
+        kept = !@app.selection.nil?
+        terminal.quit
+      end
+    end
+    assert_equal [[40, 10, [40 * cell[0], 10 * cell[1]]]], resizes
+    assert_equal [0, true], [hooks, kept]
+  end
+
+  test "a tiny window changes the size only once" do
+    resizes = []
+    hooks = []
+    kept = nil
+    run_app("/bin/cat") do |config|
+      config.on(:resize) { |_, *size| hooks << size }
+      config.on(:start) do |terminal|
+        hooks.clear
+        fix_window { [1, 1] }
+        record_resizes(resizes)
+        @app.send(:fit_grid)
+        select_first_cell
+        2.times { @app.send(:fit_grid) }
+        kept = !@app.selection.nil?
+        terminal.quit
+      end
+    end
+    assert_equal [[2, 1]], hooks
+    assert_equal [1, true], [resizes.size, kept]
   end
 end

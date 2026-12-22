@@ -20,22 +20,26 @@ module Obentou
     # -- The program -------------------------------------------------------
 
     # Sends text as if it was typed.
-    def send_text(text) = @app.send_bytes(text)
+    def send_text(text)
+      show_input
+      @app.send_bytes(text)
+    end
 
     def paste(text = @app.clipboard)
+      text = text.b unless text.valid_encoding?
       # Control characters could run commands; a real tab or line is fine.
       text = text.gsub(/\r\n?|\n/, "\r").delete("\0-\b\v\f\x0E-\x1F\x7F")
       show_input unless text.empty?
       @app.send_bytes(@app.terminal.mode?(:bracketed_paste) ? "\e[200~#{text}\e[201~" : text)
     end
 
-    def paste_path(path) = paste("#{Shellwords.escape(path)} ")
+    def paste_path(path) = paste("#{path.valid_encoding? ? Shellwords.escape(path) : quote_bytes(path.b)} ")
 
     # -- The screen --------------------------------------------------------
 
     # Shows text, with any escape sequences, without sending it to the program.
     def display(text)
-      @app.terminal.feed(text)
+      @app.terminal.display(text)
       @app.redraw
     end
 
@@ -107,7 +111,7 @@ module Obentou
 
     def open_link(address)
       Process.detach(Process.spawn(Platform.opener, address, in: File::NULL, out: File::NULL, err: File::NULL))
-    rescue SystemCallError => e
+    rescue SystemCallError, ArgumentError => e # A program can put a NUL byte into it.
       warn "obentou: cannot open #{address}: #{e.message}"
     end
 
@@ -116,6 +120,9 @@ module Obentou
     def quit = @app.quit
 
     private
+
+    # Shellwords only knows valid text, but the name of a file can be any bytes.
+    def quote_bytes(bytes) = "'#{bytes.gsub("'", "'\\\\''")}'"
 
     def screen = @app.terminal.screen
 

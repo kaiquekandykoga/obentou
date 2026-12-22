@@ -7,6 +7,7 @@ module Obentou
       BUTTONS = { left: 0, middle: 1, right: 2, nil => 3, wheel_up: 64, wheel_down: 65 }.freeze
       MOTION = 32
       RELEASE = 3
+      WHEEL = %i[wheel_up wheel_down].freeze
       # The old format has one byte per coordinate.
       OLD_FORMAT_LIMIT = 222
 
@@ -16,7 +17,8 @@ module Obentou
         def encode(action, button, x, y, tracking:, sgr:, modifiers: 0)
           return unless wanted?(action, button, tracking)
 
-          code = BUTTONS.fetch(button) + modifier_bits(modifiers)
+          code = BUTTONS.fetch(button)
+          code += modifier_bits(modifiers) unless tracking == :mouse_press
           code += MOTION if action == :move
           return "\e[<#{code};#{x + 1};#{y + 1}#{action == :up ? "m" : "M"}" if sgr
           return if x > OLD_FORMAT_LIMIT || y > OLD_FORMAT_LIMIT
@@ -30,7 +32,7 @@ module Obentou
         def wanted?(action, button, tracking)
           case tracking
           when nil then false
-          when :mouse_press then action == :down
+          when :mouse_press then action == :down && !WHEEL.include?(button)
           when :mouse_click then action != :move
           when :mouse_drag then action != :move || !button.nil?
           else true

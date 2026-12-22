@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "fileutils"
+require "pathname"
 require "tempfile"
 require "tmpdir"
 
@@ -72,6 +74,25 @@ class ConfigTest < Test::Unit::TestCase
     assert_nil config.binding_for(Obentou::Input::KeyPress.parse("shift+pageup"))
   end
 
+  test "an action can be a string, or anything that can be called" do
+    config = Obentou::Config.new
+    config.bind("ctrl+shift+x", "copy")
+    config.bind("ctrl+shift+y", method(:puts))
+    assert_equal :copy, config.binding_for(Obentou::Input::KeyPress.parse("ctrl+shift+x"))
+    assert_equal method(:puts), config.binding_for(Obentou::Input::KeyPress.parse("ctrl+shift+y"))
+  end
+
+  test "turns the environment and the command into strings" do
+    config = Obentou::Config.new
+    config.env EDITOR: "vim", "N" => 1
+    config.env "EDITOR" => :vi, PAGER: nil
+    assert_equal({ "EDITOR" => "vi", "N" => "1", "PAGER" => nil }, config.environment)
+    config.shell Pathname("/bin/zsh"), :"-c", 5
+    assert_equal ["/bin/zsh", "-c", "5"], config.command
+    config.shell [Pathname("/bin/zsh"), "-zsh"], "-i"
+    assert_equal [["/bin/zsh", "-zsh"], "-i"], config.command
+  end
+
   test "registers hooks and timers" do
     config = Obentou::Config.new
     config.on(:title) { |_, title| title }
@@ -85,7 +106,9 @@ class ConfigTest < Test::Unit::TestCase
     "unknown color" => 'config.colors purpleish: "#fff"', "unknown hook" => "config.on(:nope) { }",
     "unknown action" => 'config.bind "f1", :explode', "bad key" => 'config.bind("ctrl+nope") { }',
     "bad size" => 'config.font "x", size: "big"', "bad cursor" => "config.cursor :triangle",
-    "negative timer" => "config.every(0) { }", "typo" => "config.fnot 1"
+    "negative timer" => "config.every(0) { }", "typo" => "config.fnot 1",
+    "unknown action as text" => 'config.bind "f1", "explode"', "no action" => 'config.bind "f1", 5',
+    "hook without a block" => "config.on :title", "timer without a block" => "config.every 5"
   )
   test "explains mistakes and where they are" do |line|
     error = assert_raise(Obentou::Config::Invalid) { load_config("Obentou.configure do |config|\n  #{line}\nend\n") }
@@ -114,7 +137,44 @@ class ConfigTest < Test::Unit::TestCase
     end
   end
 
+  data("empty" => "", "relative" => "settings", "missing" => nil)
+  test "ignores a directory for the configuration that is not absolute" do |value|
+    with_home do |home|
+      path = write_config(File.join(home, ".config"))
+      write_config(File.join(home, "settings"))
+      ENV["XDG_CONFIG_HOME"] = value
+      Dir.chdir(home) { assert_equal path, Obentou::Config.default_path }
+    end
+  end
+
+  test "finds the configuration in the directory of the environment" do
+    with_home do |home|
+      write_config(File.join(home, ".config"))
+      path = write_config(ENV["XDG_CONFIG_HOME"] = File.join(home, "settings"))
+      assert_equal path, Obentou::Config.default_path
+    end
+  end
+
   test "a missing default file is not an error" do
     assert_kind_of Obentou::Config, Obentou::Config.load(nil)
+  end
+
+  private
+
+  def with_home
+    before = ENV.to_h.slice("HOME", "XDG_CONFIG_HOME")
+    Dir.mktmpdir do |home|
+      ENV["HOME"] = home
+      yield home
+    end
+  ensure
+    %w[HOME XDG_CONFIG_HOME].each { |name| ENV[name] = before[name] }
+  end
+
+  def write_config(directory)
+    File.join(directory, "obentou", "config.rb").tap do |path|
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, "")
+    end
   end
 end

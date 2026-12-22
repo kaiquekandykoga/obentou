@@ -7,6 +7,8 @@ module Obentou
     class Controller
       CLICK_MODES = { 1 => :cell, 2 => :word, 0 => :line }.freeze
       WHEEL_LINES = 3
+      # The modes that change what a key sends.
+      KEY_MODES = %i[app_cursor newline].freeze
 
       attr_writer :selection
       attr_reader :preedit
@@ -79,18 +81,20 @@ module Obentou
       # +steps+ can be a part of a step; positive values go up.
       def wheel(steps, modifiers)
         @wheel = 0.0 if (@wheel * steps).negative? # The direction changed.
-        @wheel += steps * WHEEL_LINES
-        lines = @wheel.truncate
+        @wheel += steps
+        return report_wheel(modifiers) if program_wants_mouse?(modifiers)
+
+        lines = (@wheel * WHEEL_LINES).truncate
         return if lines.zero?
 
-        @wheel -= lines
-        scroll(lines, modifiers)
+        @wheel -= lines.fdiv(WHEEL_LINES)
+        scroll(lines)
       end
 
       private
 
       def terminal = @app.terminal
-      def terminal_modes = terminal.mode?(:app_cursor) ? [:app_cursor] : []
+      def terminal_modes = KEY_MODES.select { |name| terminal.mode?(name) }
 
       def send_input(bytes)
         @selection = nil
@@ -148,11 +152,16 @@ module Obentou
         @app.redraw
       end
 
-      def scroll(lines, modifiers)
-        button = lines.positive? ? :wheel_up : :wheel_down
-        if program_wants_mouse?(modifiers)
-          lines.abs.times { report(:down, button, @last_cell || [0, 0], modifiers) }
-        elsif terminal.alternate? && terminal.mode?(:alternate_scroll)
+      # Programs decide how far a step goes.
+      def report_wheel(modifiers)
+        steps = @wheel.truncate
+        @wheel -= steps
+        button = steps.positive? ? :wheel_up : :wheel_down
+        steps.abs.times { report(:down, button, @last_cell || [0, 0], modifiers) }
+      end
+
+      def scroll(lines)
+        if terminal.alternate? && terminal.mode?(:alternate_scroll)
           key = KeyPress.new(key: lines.positive? ? :up : :down, modifiers: 0)
           @app.send_bytes(encoder.encode(key, terminal_modes) * lines.abs)
         else

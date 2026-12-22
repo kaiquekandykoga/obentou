@@ -49,7 +49,9 @@ module Obentou
       end
 
       def default_path
-        directory = ENV.fetch("XDG_CONFIG_HOME") { File.join(Dir.home, ".config") }
+        directory = ENV.fetch("XDG_CONFIG_HOME", "")
+        # The specification says to ignore anything else.
+        directory = File.join(Dir.home, ".config") unless directory.start_with?("/")
         path = File.join(directory, "obentou", "config.rb")
         path if File.file?(path)
       end
@@ -135,13 +137,15 @@ module Obentou
       @history_limit = number(lines, 0..10_000_000)
     end
 
-    # The program to run instead of the login shell.
+    # The program to run instead of the login shell. The first word can be an
+    # array of the program and the name that it is told.
     def shell(*command)
-      @command = command
+      @command = command.map { |word| word.is_a?(Array) ? word.map(&:to_s) : word.to_s }
     end
 
+    # A variable that is nil is removed.
     def env(variables)
-      @environment = @environment.merge(variables)
+      @environment = @environment.merge(variables.to_h { |name, value| [name.to_s, value&.to_s] })
     end
 
     # Without +vsync+, a frame is shown as soon as it is ready.
@@ -163,9 +167,7 @@ module Obentou
     # Runs an action of Api::ACTIONS, or a block, when a chord is pressed.
     def bind(chord, action = nil, &block)
       action ||= block or raise ArgumentError, "bind needs an action or a block"
-      raise ArgumentError, "unknown action: #{action}" if action.is_a?(Symbol) && !Api::ACTIONS.include?(action)
-
-      @bindings[Input::KeyPress.parse(chord)] = action
+      @bindings[Input::KeyPress.parse(chord)] = action.respond_to?(:call) ? action : named_action(action)
     end
 
     def unbind(chord) = @bindings.delete(Input::KeyPress.parse(chord))
@@ -174,6 +176,7 @@ module Obentou
     # Runs a block with the terminal, and what happened, on every event.
     def on(event, &block)
       raise ArgumentError, "unknown event: #{event} (known: #{HOOKS.join(", ")})" unless HOOKS.include?(event)
+      raise ArgumentError, "on needs a block" unless block
 
       @hooks[event] << block
     end
@@ -181,11 +184,16 @@ module Obentou
     # Runs a block again and again, with a pause in seconds.
     def every(seconds, &block)
       raise ArgumentError, "a timer needs a positive number of seconds" unless seconds.positive?
+      raise ArgumentError, "every needs a block" unless block
 
       @timers << [seconds, block]
     end
 
     private
+
+    def named_action(name)
+      Api::ACTIONS.find { |action| action.to_s == name.to_s } or raise ArgumentError, "unknown action: #{name}"
+    end
 
     def number(value, range)
       return value if value.is_a?(Numeric) && range.cover?(value)

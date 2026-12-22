@@ -18,6 +18,11 @@ class KeyPressTest < Test::Unit::TestCase
     assert_equal KeyPress.parse("super+x"), KeyPress.parse("command+x")
   end
 
+  test "a repeated modifier counts once" do
+    assert_equal KeyPress.parse("ctrl+c"), KeyPress.parse("ctrl+control+c")
+    assert_equal KeyPress.parse("alt+x"), KeyPress.parse("alt+option+x")
+  end
+
   data("unknown modifier" => "hyper+x", "unknown key" => "ctrl+banana", "empty" => "")
   test "rejects chords it does not understand" do |chord|
     assert_raise(ArgumentError) { KeyPress.parse(chord) }
