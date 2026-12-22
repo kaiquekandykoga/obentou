@@ -6,21 +6,22 @@ require "tmpdir"
 
 # Runs the whole application in a hidden window.
 class AppTest < Test::Unit::TestCase
-  def run_app(*command, &configure)
+  def run_app(*command, load_config: nil, &configure)
     config = Obentou::Config.new
     config.shell(*command)
     config.window(columns: 40, rows: 10, padding: 0)
     configure&.call(config)
     config.every(20, &:quit) # Never hang.
-    Obentou::App.new(config, hidden: true).run
+    @app = Obentou::App.new(config, hidden: true, &load_config)
+    @app.run
   rescue Obentou::Native::MissingLibrary, Obentou::Error => e
     raise if ENV["OBENTOU_REQUIRE_DISPLAY"] || !e.message.match?(/SDL|cannot load/)
 
     omit(e.message)
   end
 
-  def push_event(type, layout, value)
-    Obentou::Native::Sdl.push_event([type, value].pack("L#{layout}").ljust(Obentou::Window::EVENT_SIZE, "\0"))
+  def push_event(type, layout, *values)
+    Obentou::Native::Sdl.push_event([type, *values].pack("L#{layout}").ljust(Obentou::Window::EVENT_SIZE, "\0"))
   end
 
   test "shows the output of a program and ends with it" do
@@ -77,17 +78,197 @@ class AppTest < Test::Unit::TestCase
     end
   end
 
-  test "a hook that fails does not stop the terminal" do
+  data(
+    "an error" => proc { raise "oops" }, "a missing library" => proc { require "oops" },
+    "something not implemented" => proc { raise NotImplementedError, "oops" },
+    "endless recursion" => proc { raise SystemStackError, "oops" }
+  )
+  test "a hook that fails does not stop the terminal" do |mistake|
     text = nil
-    errors = StringIO.new
-    original = $stderr
-    $stderr = errors
-    run_app("/bin/sh", "-c", "sleep 0.1; echo fine") do |config|
-      config.on(:start) { raise "oops" }
-      config.on(:exit) { |terminal| text = terminal.text }
+    errors = capture_errors do
+      run_app("/bin/sh", "-c", "sleep 0.1; echo fine") do |config|
+        config.on(:start, &mistake)
+        config.on(:exit) { |terminal| text = terminal.text }
+      end
     end
     assert_equal "fine", text.strip
-    assert_match(/oops/, errors.string)
+    assert_match(/oops/, errors)
+  end
+
+  test "a script can end the program" do
+    assert_raise(SystemExit) { run_app("/bin/cat") { |config| config.on(:start) { exit } } }
+  end
+
+  test "quits at once while the program still runs" do
+    started = nil
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        started = now
+        terminal.quit
+      end
+    end
+    assert_operator now - started, :<, 1 # It waited a whole second for the program.
+  end
+
+  test "reads the configuration again with the block it was given" do
+    sizes = []
+    load_config = -> { Obentou::Config.new.tap { |config| config.font nil, size: 21 } }
+    run_app("/bin/cat", load_config:) do |config|
+      config.on(:start) do |terminal|
+        sizes << terminal.font_size
+        terminal.reload_config
+        sizes << terminal.font_size
+        terminal.quit
+      end
+    end
+    assert_equal [14, 21], sizes
+  end
+
+  test "the text of a key that reloads the configuration does not reach the program" do
+    text = nil
+    run_app("/bin/cat") do |config|
+      config.bind("alt+r", :reload_config)
+      config.on(:start) do |terminal|
+        push_event(Obentou::Window::KEY_DOWN, "@20lS", "r".ord, 0x100)
+        push_event(Obentou::Window::TEXT_INPUT, "@12a*", "r")
+        terminal.after(0.2) do
+          text = terminal.text
+          terminal.quit
+        end
+      end
+    end
+    assert_equal "", text.strip
+  end
+
+  test "a configuration with a font that does not exist changes nothing" do
+    text = config = nil
+    sizes = []
+    ticks = 0
+    bad = -> { Obentou::Config.new.tap { |changed| changed.font "No Such Font", size: 30 } }
+    errors = capture_errors do
+      without_font("No Such Font") do
+        run_app("/bin/cat", load_config: bad) do |current|
+          config = current
+          current.every(0.05) { ticks += 1 }
+          current.on(:start) do |terminal|
+            terminal.reload_config
+            sizes << terminal.font_size
+            terminal.font_size = 20
+            sizes << terminal.font_size
+            terminal.font_size = 14
+            text = terminal.text
+            terminal.after(0.2, &:quit)
+          end
+        end
+      end
+    end
+    assert_empty errors
+    assert_match(/No Such Font/, text)
+    assert_equal [14, 20], sizes
+    assert_same config, @app.config
+    assert_operator ticks, :>, 0
+  end
+
+  test "moves the input method when the size of the cells changes" do
+    areas = []
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        window.define_singleton_method(:text_area=) do |area|
+          areas << area
+          areas.one? ? terminal.after(0) { terminal.font_size = 40 } : terminal.quit
+        end
+        terminal.after(5, &:quit)
+      end
+    end
+    assert_equal 2, areas.size
+    assert_operator areas[1][3], :>, areas[0][3] * 2
+  end
+
+  test "sleeps while a program holds a synchronized update" do
+    rounds = 0
+    run_app("/bin/sh", "-c", "printf '\\033[?2026hx'; sleep 0.4") do |config|
+      config.on(:start) do
+        window.define_singleton_method(:wait_events) do |timeout|
+          rounds += 1
+          super(timeout)
+        end
+      end
+    end
+    assert_operator rounds, :<, 500 # It was many thousands.
+  end
+
+  test "every synchronized update has its own time limit" do
+    frames = []
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        record_frames(frames)
+        output_at(0, "\e[?2026hone")
+        output_at(0.1, "\e[?2026l\e[?2026h two")
+        output_at(0.2, " three") # Too late for the first update, but not for the second.
+        output_at(0.22, "\e[?2026l")
+        terminal.quit
+      end
+    end
+    assert_equal [[false, "one"], [false, "one two three"]], frames
+  end
+
+  test "draws a synchronized update that does not end in time" do
+    frames = []
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        record_frames(frames)
+        output_at(0, "\e[?2026hone")
+        output_at(0.14, " two")
+        output_at(0.16, " three")
+        terminal.quit
+      end
+    end
+    assert_equal [[true, "one two three"]], frames
+  end
+
+  private
+
+  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  def window = @app.instance_variable_get(:@window)
+
+  # Remembers for every frame if an update was going on, and the first line.
+  def record_frames(frames)
+    @app.instance_variable_get(:@renderer).define_singleton_method(:draw) do |terminal, view|
+      frames << [terminal.synchronized?, terminal.screen.lines.first.text.strip]
+      super(terminal, view)
+    end
+  end
+
+  # Runs one round of the main loop as if the program wrote +chunk+ at +time+.
+  # The clock of the application stands still in between.
+  def output_at(time, chunk)
+    @clock_start ||= now + 1
+    time += @clock_start
+    chunks = [chunk.b]
+    @app.define_singleton_method(:now) { time }
+    window.define_singleton_method(:wait_events) { |_| [] }
+    @app.instance_variable_get(:@session).define_singleton_method(:take) { chunks.shift }
+    @app.send(:step)
+  end
+
+  # Some systems have a substitute for every font that does not exist.
+  def without_font(name)
+    collection = Obentou::Font::Collection
+    collection.define_singleton_method(:new) do |family: nil, **options|
+      raise Obentou::Font::NotFound, "font not found: #{name}" if family == name
+
+      super(family:, **options)
+    end
+    yield
+  ensure
+    collection.singleton_class.remove_method(:new)
+  end
+
+  def capture_errors
+    original = $stderr
+    $stderr = StringIO.new
+    yield
+    $stderr.string
   ensure
     $stderr = original
   end

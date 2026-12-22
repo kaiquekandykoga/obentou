@@ -44,6 +44,8 @@ class ControllerTest < Test::Unit::TestCase
     @input = Obentou::Input::Controller.new(@app)
   end
 
+  def link_modifier = Obentou::Platform.macos? ? KeyPress::SUPER : KeyPress::CTRL
+
   # What SDL reports for a key: the key itself and, often, its text.
   def type(chord, text = nil)
     @input.key(KeyPress.parse(chord))
@@ -145,6 +147,56 @@ class ControllerTest < Test::Unit::TestCase
     assert_not_nil @input.selection
   end
 
+  test "never reports a press that opened a link" do
+    @terminal.feed("\e[?1002h\e[?1006hhttps://a.b/c")
+    @input.mouse_down(:left, 15, 5, 1, link_modifier)
+    @input.mouse_move(25, 25, 0)
+    @input.mouse_up(:left, 25, 25, 0)
+    assert_empty @app.sent
+  end
+
+  test "a press that opened a link does not change the selection" do
+    @terminal.feed("https://a.b/c")
+    @input.mouse_down(:left, 5, 5, 1, 0)
+    @input.mouse_move(45, 5, 0)
+    @input.mouse_up(:left, 45, 5, 0)
+    @input.mouse_down(:left, 15, 5, 1, link_modifier)
+    @input.mouse_move(75, 5, 0)
+    assert_equal "https", @input.selection.text
+  end
+
+  test "a selection that started with shift goes on without it" do
+    @config.copy_on_select(true)
+    @terminal.feed("\e[?1002h\e[?1006hhello")
+    @input.mouse_down(:left, 5, 5, 1, KeyPress::SHIFT)
+    @input.mouse_move(15, 5, KeyPress::SHIFT)
+    @input.mouse_move(25, 5, 0)
+    @input.mouse_up(:left, 25, 5, 0)
+    assert_empty @app.sent
+    assert_equal "hel", @input.selection.text
+    assert_equal [:copy], @app.api.calls
+  end
+
+  test "a press that was reported stays with the program" do
+    @config.copy_on_select(true)
+    @terminal.feed("\e[?1002h\e[?1006hhello")
+    @input.mouse_down(:left, 5, 5, 1, 0)
+    @input.mouse_move(15, 5, KeyPress::SHIFT)
+    @input.mouse_up(:left, 15, 5, KeyPress::SHIFT)
+    assert_equal "\e[<0;1;1M\e[<36;2;1M\e[<4;2;1m", @app.sent
+    assert_empty @app.api.calls
+  end
+
+  test "remembers every button that is held" do
+    @terminal.feed("\e[?1002h\e[?1006hhello")
+    @input.mouse_down(:left, 5, 5, 1, KeyPress::SHIFT)
+    @input.mouse_down(:right, 5, 5, 1, 0)
+    @input.mouse_up(:right, 5, 5, 0)
+    @input.mouse_move(15, 5, 0)
+    assert_equal "\e[<2;1;1M\e[<2;1;1m", @app.sent
+    assert_equal "he", @input.selection.text
+  end
+
   test "the wheel scrolls the history, and moves the cursor of full screen programs" do
     @terminal.feed((1..20).to_a.join("\r\n"))
     @input.wheel(0.2, 0)
@@ -158,7 +210,7 @@ class ControllerTest < Test::Unit::TestCase
 
   test "opens a link with the modifier of the platform" do
     @terminal.feed("https://a.b/c")
-    @input.mouse_down(:left, 15, 5, 1, Obentou::Platform.macos? ? KeyPress::SUPER : KeyPress::CTRL)
+    @input.mouse_down(:left, 15, 5, 1, link_modifier)
     assert_equal ["https://a.b/c"], @app.api.calls
   end
 end

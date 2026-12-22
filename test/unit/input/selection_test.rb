@@ -34,6 +34,15 @@ class SelectionTest < Test::Unit::TestCase
     assert_equal "弁当", select([1, 3], [2, 3]).text
   end
 
+  test "leaves out the cell where a wide character did not fit" do
+    @screen = build_terminal(cols: 5, rows: 3).tap { |terminal| terminal.feed("abcd弁e") }.screen
+    assert_equal "abcd弁e", select([0, 0], [4, 1]).text
+    assert_equal "弁e", select([4, 0], [4, 1]).text
+    assert_equal "abcd", select([0, 0], [4, 0]).text
+    @screen = build_terminal(cols: 5, rows: 3).tap { |terminal| terminal.feed("abcd e") }.screen
+    assert_equal "abcd e", select([0, 0], [4, 1]).text
+  end
+
   test "lists the visible cells" do
     assert_equal [[0, 6, 6], [1, 0, 12], [2, 0, 4]], select([6, 0], [3, 2]).visible_ranges
   end

@@ -17,6 +17,18 @@ class LinkFinderTest < Test::Unit::TestCase
     assert_equal "http://a.b", link_at("\e]8;;http://a.b\alink\e]8;;\a", 1)
   end
 
+  data(
+    "a pair" => ["https://en.wikipedia.org/wiki/Ruby_(language)", "https://en.wikipedia.org/wiki/Ruby_(language)"],
+    "around it" => ["(see https://a.b/c)", "https://a.b/c"],
+    "both" => ["(see https://a.b/c_(d)).", "https://a.b/c_(d)"],
+    "square" => ["[https://a.b/c[d]]", "https://a.b/c[d]"], "curly" => ["{https://a.b/{c}}", "https://a.b/{c}"],
+    "the wrong way round" => ["https://a.b/c)(d)", "https://a.b/c)(d)"],
+    "another kind" => ["https://a.b/(c]", "https://a.b/(c"]
+  )
+  test "keeps a closing bracket that was opened in the address" do |(text, address)|
+    assert_equal address, link_at(text, 12)
+  end
+
   test "ignores hyperlinks that would do more than open a page" do
     assert_nil link_at("\e]8;;file:///bin/sh\alink\e]8;;\a", 1)
     assert_nil link_at("\e]8;;javascript:x\alink\e]8;;\a", 1)
@@ -40,6 +52,14 @@ class LinkFinderTest < Test::Unit::TestCase
     screen = wrapped_screen("1\r\n2\r\nhttps://example.com/a/long/path")
     screen.scroll_viewport(1)
     assert_equal "https://example.com/a/long/path", find(screen, 2, 2)
+  end
+
+  test "leaves out the cell where a wide character did not fit" do
+    screen = build_terminal(cols: 16, rows: 3).tap { |terminal| terminal.feed("https://a.b/abc弁/d e") }.screen
+    [[3, 0], [15, 0], [0, 1], [1, 1], [3, 1]].each do |x, y|
+      assert_equal "https://a.b/abc弁/d", find(screen, x, y), "at #{x}, #{y}"
+    end
+    assert_nil find(screen, 4, 1)
   end
 
   test "does not join rows that are not wrapped" do

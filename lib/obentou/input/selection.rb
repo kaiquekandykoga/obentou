@@ -30,8 +30,9 @@ module Obentou
         (first[0]..last[0]).map do |row|
           line = @screen.line_at(row) or next ""
           from, count = cells(row, first, last)
-          text = line.text(from, count)
-          line.wrapped && row < last[0] ? text : "#{text.rstrip}\n"
+          next "#{line.text(from, count).rstrip}\n" unless line.wrapped && row < last[0]
+
+          line.text(from, line.gap? ? count - 1 : count)
         end.join.chomp
       end
 

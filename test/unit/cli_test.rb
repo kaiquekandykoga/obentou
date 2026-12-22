@@ -42,6 +42,33 @@ class CliTest < Test::Unit::TestCase
     assert_empty output.string
   end
 
+  # Stands in for the application, which needs a display.
+  class FakeApp
+    class << self
+      attr_accessor :last
+    end
+    attr_reader :config, :load_config
+
+    def initialize(config, &load_config)
+      @config = config
+      @load_config = load_config
+      self.class.last = self
+    end
+
+    def run = 0
+  end
+
+  test "applies its options again when the configuration is read again" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "config.rb")
+      File.write(path, "Obentou.configure { |config| config.font 'A', size: 15 }")
+      Obentou::Cli.new(["--config", path, "--font-size", "20", "top", "-x"], app: FakeApp).run
+      File.write(path, "Obentou.configure { |config| config.font 'B', size: 16 }")
+      config = FakeApp.last.load_config.call
+      assert_equal ["B", 20, ["top", "-x"]], [config.font_family, config.font_size, config.command]
+    end
+  end
+
   data("small" => "1", "large" => "201")
   test "rejects a font size out of range" do |size|
     assert_equal 2, run_cli("--no-config", "--font-size", size)

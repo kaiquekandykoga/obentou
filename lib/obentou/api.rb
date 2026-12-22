@@ -25,6 +25,7 @@ module Obentou
     def paste(text = @app.clipboard)
       # Control characters could run commands; a real tab or line is fine.
       text = text.gsub(/\r\n?|\n/, "\r").delete("\0-\b\v\f\x0E-\x1F\x7F")
+      show_input unless text.empty?
       @app.send_bytes(@app.terminal.mode?(:bracketed_paste) ? "\e[200~#{text}\e[201~" : text)
     end
 
@@ -53,6 +54,7 @@ module Obentou
     # Removes everything but the line of the cursor.
     def clear
       screen.clear_above_cursor
+      @app.selection = nil
       @app.redraw
     end
 
@@ -116,5 +118,10 @@ module Obentou
     private
 
     def screen = @app.terminal.screen
+
+    def show_input
+      @app.selection = nil
+      scroll_to_bottom
+    end
   end
 end

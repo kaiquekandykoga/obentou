@@ -9,14 +9,17 @@ module Obentou
     BLINK_INTERVAL = 0.53
     # A program that forgets to end a synchronized update must not freeze us.
     SYNCHRONIZED_LIMIT = 0.15
+    SYNCHRONIZED_END = "\e[?2026l".b.freeze
 
     Timer = Struct.new(:time, :interval, :block)
 
     attr_reader :config, :terminal, :api, :font_size
 
-    def initialize(config, config_path: nil, hidden: false)
+    # The block returns the configuration again when it is reloaded. Without
+    # it, +config_path+ is read.
+    def initialize(config, config_path: nil, hidden: false, &load_config)
       @config = config
-      @config_path = config_path
+      @load_config = load_config || -> { Config.load(config_path) }
       @hidden = hidden
       @api = Api.new(self)
       @timers = []
@@ -51,6 +54,10 @@ module Obentou
     def toggle_fullscreen = @window.toggle_fullscreen
     def binding?(press) = !@config.binding_for(press).nil?
 
+    def selection=(selection)
+      @input.selection = selection
+    end
+
     def clipboard=(text)
       @window.clipboard = text
     end
@@ -58,8 +65,8 @@ module Obentou
     def font_size=(size)
       return if size == @font_size
 
+      use_fonts(open_fonts(@config, size))
       @font_size = size
-      load_fonts
       fit_grid
     end
 
@@ -75,11 +82,14 @@ module Obentou
       redraw
     end
 
+    # Everything that can fail comes first: a mistake changes nothing.
     def reload_config
-      @config = Config.load(@config_path)
-      @font_size = @config.font_size
+      config = @load_config.call
+      fonts = open_fonts(config, config.font_size)
+      @config = config
+      @font_size = config.font_size
       apply_config
-      load_fonts
+      use_fonts(fonts)
       fit_grid
       start_timers
     rescue Error => e
@@ -98,7 +108,7 @@ module Obentou
       @terminal = Terminal.new(cols: @config.columns, rows: @config.rows, history_limit: @config.history_limit)
       Graphics::Decoder.fallback = Native::SdlImage.method(:decode) if Native::SdlImage.load
       apply_config
-      load_fonts
+      use_fonts(open_fonts(@config, @font_size))
       width, height = grid_size(@config.columns, @config.rows).map { |pixels| (pixels / @window.scale).ceil }
       @window.resize(width, height)
       fit_grid
@@ -109,7 +119,7 @@ module Obentou
       @terminal.palette.apply(@config.color_theme)
       @terminal.history_limit = @config.history_limit
       @terminal.set_default_cursor(@config.cursor_shape, blink: @config.cursor_blink)
-      @input = Input::Controller.new(self)
+      @input ||= Input::Controller.new(self)
       redraw
     end
 
@@ -133,9 +143,12 @@ module Obentou
 
     # -- Sizes -------------------------------------------------------------
 
-    def load_fonts
-      fonts = Font::Collection.new(size: (@font_size * @window.scale).round, family: @config.font_family,
-                                   line_height: @config.line_height, ligatures: @config.ligatures)
+    def open_fonts(config, size)
+      Font::Collection.new(size: (size * @window.scale).round, family: config.font_family,
+                           line_height: config.line_height, ligatures: config.ligatures)
+    end
+
+    def use_fonts(fonts)
       @fonts&.close
       @fonts = @renderer.fonts = fonts
       @scale = @window.scale
@@ -152,7 +165,8 @@ module Obentou
 
     # Gives the terminal as many cells as fit in the window.
     def fit_grid
-      load_fonts if @window.scale != @scale # The window moved to another display.
+      # The window can move to another display.
+      use_fonts(open_fonts(@config, @font_size)) if @window.scale != @scale
       width, height = @window.pixel_size
       cols = (width - (padding * 2)) / @fonts.cell_width
       rows = (height - (padding * 2)) / @fonts.cell_height
@@ -180,7 +194,8 @@ module Obentou
       read_output
       run_timers
       update_blink
-      draw if @dirty && drawable?
+      limit_synchronized_update
+      draw if @dirty && now >= frame_time
       finish if @session.closed? && !@session.output?
     end
 
@@ -190,10 +205,8 @@ module Obentou
 
       times = @timers.map(&:time)
       times << @next_blink if blinking?
-      times << @next_frame if @dirty
-      times << @synchronized_until if @synchronized_until
-      times << @next_picture if @next_picture
-      times.min&.then { |time| ((time - now) * 1000).ceil.clamp(0, 60_000) }
+      times << (@dirty ? frame_time : @next_picture)
+      times.compact.min&.then { |time| ((time - now) * 1000).ceil.clamp(0, 60_000) }
     end
 
     def handle_event(event)
@@ -228,11 +241,24 @@ module Obentou
     def read_output
       deadline = now + OUTPUT_BUDGET
       while (chunk = @session.take)
-        @terminal.feed(chunk)
+        feed(chunk)
         run_hooks(:output, chunk) if @config.hooks.key?(:output)
         redraw
         break if now > deadline
       end
+    end
+
+    # Output often has the end of one synchronized update and the start of the
+    # next. The finished one is drawn in between, when it is time for a frame.
+    def feed(chunk)
+      if @synchronized_until && (index = chunk.rindex(SYNCHRONIZED_END))
+        size = index + SYNCHRONIZED_END.bytesize
+        @terminal.feed(chunk.byteslice(0, size))
+        limit_synchronized_update
+        draw if now >= frame_time
+        chunk = chunk.byteslice(size..)
+      end
+      @terminal.feed(chunk)
     end
 
     def terminal_event(name, *arguments)
@@ -250,14 +276,12 @@ module Obentou
 
     # -- Drawing -----------------------------------------------------------
 
-    def drawable?
-      time = now
-      return false if time < @next_frame
-      return true unless @terminal.synchronized?
-
-      @synchronized_until ||= time + SYNCHRONIZED_LIMIT
-      time >= @synchronized_until
+    def limit_synchronized_update
+      @synchronized_until = (@synchronized_until || (now + SYNCHRONIZED_LIMIT) if @terminal.synchronized?)
     end
+
+    # When the next frame can be drawn.
+    def frame_time = [@next_frame, @synchronized_until || 0].max
 
     def draw
       @dirty = false
@@ -278,14 +302,13 @@ module Obentou
     end
 
     def place_input_method
-      position = [@terminal.screen.x, @terminal.screen.y]
-      return if position == @input_position
-
-      @input_position = position
       scale = @window.scale
-      x = padding + (position[0] * @fonts.cell_width)
-      y = padding + (position[1] * @fonts.cell_height)
-      @window.text_area = [x, y, @fonts.cell_width, @fonts.cell_height].map { |pixels| (pixels / scale).round }
+      x = padding + (@terminal.screen.x * @fonts.cell_width)
+      y = padding + (@terminal.screen.y * @fonts.cell_height)
+      area = [x, y, @fonts.cell_width, @fonts.cell_height].map { |pixels| (pixels / scale).round }
+      return if area == @text_area
+
+      @window.text_area = @text_area = area
     end
 
     # -- Time --------------------------------------------------------------
@@ -330,7 +353,7 @@ module Obentou
     # A mistake in a script must not take the terminal down.
     def guard(what)
       yield
-    rescue StandardError => e
+    rescue StandardError, ScriptError, SystemStackError => e
       warn "obentou: error in a #{what}: #{e.full_message(highlight: false)}"
     end
 

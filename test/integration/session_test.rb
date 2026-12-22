@@ -45,6 +45,13 @@ class SessionTest < Test::Unit::TestCase
     assert_equal 3, @session.exit_status
   end
 
+  test "does not wait for a program that still runs" do
+    start("/bin/cat")
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_nil @session.exit_status
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 0.9
+  end
+
   test "writes a lot of input without blocking" do
     count = "print STDIN.read(500_000).bytesize" # Not every system has `head -c`.
     start("/bin/sh", "-c", "stty raw -echo; echo ready; sleep 0.3; '#{RbConfig.ruby}' -e '#{count}'")

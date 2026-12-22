@@ -7,7 +7,8 @@ module Obentou
     module LinkFinder
       SAFE = %r{\A(?:https?|ftp)://|\Amailto:}i
       ADDRESS = %r{(?:https?|ftp)://[^\s<>"'`]+}i
-      TRAILING = /[.,;:!?)\]}]+\z/
+      PUNCTUATION = ".,;:!?"
+      BRACKETS = { ")" => "(", "]" => "[", "}" => "{" }.freeze
       # In each direction: a program can write one line without an end.
       JOINED_ROWS = 32
 
@@ -19,32 +20,55 @@ module Obentou
         return link[SAFE] && link if link
 
         before = text_before(screen, row)
-        address_at(before + line.text + text_after(screen, row), before.length + line.text(0, x + 1).length - 1)
+        address_at(before + text_of(line) + text_after(screen, row), before.length + line.text(0, x + 1).length - 1)
       end
 
       def self.address_at(text, index)
         offset = 0
         while (match = ADDRESS.match(text, offset))
-          address = match[0].sub(TRAILING, "")
+          address = without_trailing(match[0])
           return address if index.between?(match.begin(0), match.begin(0) + address.length - 1)
 
           offset = match.end(0)
         end
       end
 
+      # Leaves out the punctuation after an address, and the closing brackets
+      # that were not opened in it.
+      def self.without_trailing(address)
+        opened = Hash.new(0)
+        length = 0
+        address.each_char.with_index(1) do |char, count|
+          next if PUNCTUATION.include?(char)
+
+          if (opening = BRACKETS[char])
+            next if opened[opening].zero?
+
+            opened[opening] -= 1
+          else
+            opened[char] += 1
+          end
+          length = count
+        end
+        address[0, length]
+      end
+
+      # The text of a row that can go on in the next one.
+      def self.text_of(line) = line.text(0, line.gap? ? line.size - 1 : line.size)
+
       # The rows above that go on in +row+.
       def self.text_before(screen, row)
         (1..JOINED_ROWS).lazy.map { |distance| screen.line_at(row - distance) }
-                        .take_while { |line| line&.wrapped }.map(&:text).to_a.reverse.join
+                        .take_while { |line| line&.wrapped }.map { |line| text_of(line) }.to_a.reverse.join
       end
 
       # The rows below that +row+ goes on in.
       def self.text_after(screen, row)
         (1..JOINED_ROWS).lazy.take_while { |distance| screen.line_at(row + distance - 1)&.wrapped }
-                        .filter_map { |distance| screen.line_at(row + distance)&.text }.to_a.join
+                        .filter_map { |distance| screen.line_at(row + distance) }.map { |line| text_of(line) }.to_a.join
       end
 
-      private_class_method :address_at, :text_before, :text_after
+      private_class_method :address_at, :without_trailing, :text_of, :text_before, :text_after
     end
   end
 end

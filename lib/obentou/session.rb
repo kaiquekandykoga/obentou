@@ -47,7 +47,9 @@ module Obentou
     # True when the program has ended. There can still be output to take.
     def closed? = @closed
 
-    def exit_status = @waiter.join(1)&.value&.exitstatus
+    # Returns nil when the program still runs, or was killed. The end of its
+    # output is noticed a little before its own end.
+    def exit_status = @waiter.join(@closed ? 1 : 0)&.value&.exitstatus
 
     # Writes now if possible; the rest is written in the background.
     def write(bytes)

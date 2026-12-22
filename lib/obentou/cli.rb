@@ -5,10 +5,11 @@ require "optparse"
 module Obentou
   # The command line.
   class Cli
-    def initialize(arguments, output: $stdout, errors: $stderr)
+    def initialize(arguments, output: $stdout, errors: $stderr, app: App)
       @arguments = arguments.dup
       @output = output
       @errors = errors
+      @app = app
       @config_path = Config.default_path
     end
 
@@ -36,7 +37,7 @@ module Obentou
       parse_options
       return 0 if @finished
 
-      App.new(load_config, config_path: @config_path).run
+      @app.new(load_config) { load_config }.run
     end
 
     def load_config

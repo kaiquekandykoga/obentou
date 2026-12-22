@@ -13,8 +13,8 @@ module Obentou
 
       def initialize(app)
         @app = app
-        @encoder = KeyEncoder.new(alt_sends_escape: app.config.alt_sends_escape)
         @wheel = 0.0
+        @presses = {} # What the held buttons are for, the last one at the end.
       end
 
       # A program can switch to another screen, or start again with a new one.
@@ -30,7 +30,7 @@ module Obentou
         return if @preedit # The input method is using the key.
         return @app.run_binding(press) if @app.binding?(press)
 
-        bytes = @encoder.encode(press, terminal_modes)
+        bytes = encoder.encode(press, terminal_modes)
         return @ignore_text = false unless bytes || press.super?
 
         send_input(bytes) if bytes
@@ -51,15 +51,8 @@ module Obentou
 
       # Positions are in pixels from the first cell.
       def mouse_down(button, x, y, clicks, modifiers)
-        cell = cell_at(x, y)
-        @button = button
-        return if open_link(button, cell, modifiers)
-        return if report(:down, button, cell, modifiers)
-
-        case button
-        when :left then start_selection(cell, clicks)
-        when :middle then @app.api.paste
-        end
+        @presses.delete(button) # Its release can get lost.
+        @presses[button] = press(button, cell_at(x, y), clicks, modifiers)
       end
 
       def mouse_move(x, y, modifiers)
@@ -67,18 +60,20 @@ module Obentou
         return if cell == @last_cell
 
         @last_cell = cell
-        return if report(:move, @button, cell, modifiers)
-        return unless @button == :left && selection
+        button, use = @presses.to_a.last
+        use = :program if button.nil? && program_wants_mouse?(modifiers)
+        return report(:move, button, cell, modifiers) if use == :program
+        return unless use == :selection && selection
 
         selection.extend_to(*cell)
         @app.redraw
       end
 
       def mouse_up(button, x, y, modifiers)
-        @button = nil
-        return if report(:up, button, cell_at(x, y), modifiers)
-
-        @app.api.copy if button == :left && @app.config.copies_on_select && selection && !selection.empty?
+        case @presses.delete(button)
+        when :program then report(:up, button, cell_at(x, y), modifiers)
+        when :selection then @app.api.copy if @app.config.copies_on_select && selection && !selection.empty?
+        end
       end
 
       # +steps+ can be a part of a step; positive values go up.
@@ -109,14 +104,34 @@ module Obentou
          (y / terminal.cell_height).floor.clamp(0, terminal.rows - 1)]
       end
 
-      # Shift keeps the mouse for the terminal, as in other terminals.
-      def report(action, button, cell, modifiers)
-        return false if terminal.mouse_tracking.nil? || modifiers.anybits?(KeyPress::SHIFT)
+      def encoder = KeyEncoder.new(alt_sends_escape: @app.config.alt_sends_escape)
 
+      # Returns what the movement and the release of the button are for.
+      def press(button, cell, clicks, modifiers)
+        return :link if open_link(button, cell, modifiers)
+
+        if program_wants_mouse?(modifiers)
+          report(:down, button, cell, modifiers)
+          return :program
+        end
+
+        case button
+        when :left
+          start_selection(cell, clicks)
+          :selection
+        when :middle
+          @app.api.paste
+          :paste
+        end
+      end
+
+      # Shift keeps the mouse for the terminal, as in other terminals.
+      def program_wants_mouse?(modifiers) = terminal.mouse_tracking && !modifiers.anybits?(KeyPress::SHIFT)
+
+      def report(action, button, cell, modifiers)
         bytes = MouseEncoder.encode(action, button, *cell, tracking: terminal.mouse_tracking,
                                                            sgr: terminal.mode?(:mouse_sgr), modifiers:)
         @app.send_bytes(bytes) if bytes
-        true
       end
 
       def open_link(button, cell, modifiers)
@@ -135,11 +150,11 @@ module Obentou
 
       def scroll(lines, modifiers)
         button = lines.positive? ? :wheel_up : :wheel_down
-        if terminal.mouse_tracking && !modifiers.anybits?(KeyPress::SHIFT)
+        if program_wants_mouse?(modifiers)
           lines.abs.times { report(:down, button, @last_cell || [0, 0], modifiers) }
         elsif terminal.alternate? && terminal.mode?(:alternate_scroll)
           key = KeyPress.new(key: lines.positive? ? :up : :down, modifiers: 0)
-          @app.send_bytes(@encoder.encode(key, terminal_modes) * lines.abs)
+          @app.send_bytes(encoder.encode(key, terminal_modes) * lines.abs)
         else
           terminal.screen.scroll_viewport(lines)
           @app.redraw

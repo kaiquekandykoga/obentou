@@ -49,6 +49,19 @@ class ApiTest < Test::Unit::TestCase
     assert_equal "\e[200~a\rb[201~c\e[201~", @app.sent
   end
 
+  test "pasting goes back to the end of the screen and drops the selection" do
+    @terminal.feed((1..10).to_a.join("\r\n"))
+    @terminal.screen.scroll_viewport(3)
+    @app.selection = Obentou::Input::Selection.new(@terminal.screen, 0, 0, mode: :word)
+    @api.paste("")
+    assert_equal 3, @terminal.screen.scroll_offset
+    assert_not_nil @app.selection
+    @api.paste(@api.selection)
+    assert_equal "5", @app.sent
+    assert_equal 0, @terminal.screen.scroll_offset
+    assert_nil @app.selection
+  end
+
   test "copies the selection" do
     @terminal.feed("bento")
     @app.selection = Obentou::Input::Selection.new(@terminal.screen, 0, 0).tap { |selection| selection.extend_to(2, 0) }
@@ -96,6 +109,13 @@ class ApiTest < Test::Unit::TestCase
     assert_empty @terminal.screen.history
     assert_equal "$ x", @api.text.strip
     assert_equal [3, 0], [@terminal.screen.x, @terminal.screen.y]
+  end
+
+  test "clearing drops the selection" do
+    @terminal.feed("one\r\ntwo")
+    @app.selection = Obentou::Input::Selection.new(@terminal.screen, 0, 0, mode: :word)
+    @api.clear
+    assert_nil @app.selection
   end
 
   test "shows an image file" do
