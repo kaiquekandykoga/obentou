@@ -87,7 +87,7 @@ module Obentou
       def erase_display(params)
         case mode = params[0].to_i
         when 0..2 then @screen.erase_display(mode, @style.erased)
-        when 3 then @screen.clear_history
+        when 3 then @primary.clear_history # Also while the alternate screen, which has none, is shown.
         end
       end
 
@@ -121,6 +121,7 @@ module Obentou
       def toggle_mode(name, enabled)
         return unless name
 
+        @modes.subtract(Modes::MOUSE_TRACKING) if Modes::MOUSE_TRACKING.include?(name)
         enabled ? @modes.add(name) : @modes.delete(name)
         case name
         when :origin then move_cursor(0, 0)
@@ -206,7 +207,8 @@ module Obentou
       end
 
       def soft_reset(_params)
-        @modes = Modes.defaults | (@modes & %i[alternate alternate_clear alternate_saved])
+        kept = Modes::KEPT_BY_SOFT_RESET
+        @modes = (Modes.defaults - kept) | (@modes & kept)
         @style = Style::DEFAULT
         @charsets = %i[ascii ascii]
         @charset = 0

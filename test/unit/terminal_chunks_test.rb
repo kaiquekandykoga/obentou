@@ -7,7 +7,8 @@ class TerminalChunksTest < Test::Unit::TestCase
   include TerminalHelpers
 
   CHARACTERS = ["a", "1", " ", "弁", "👩", "👩", "💻", "❤", "❤", "\u200D", "\u200D", "\uFE0F", "\uFE0F", "🇧", "🇷",
-                "\u{1F3FD}", "\u0301", "\u0600", "\u0661", "\u200B", "\u1112", "\u1161"].freeze
+                "\u{1F3FD}", "\u0301", "\u0600", "\u0661", "\u200B", "\u1112", "\u1161", "\u{D7B0}", "\u{D7CB}",
+                "ก", "\u0E49", "\u0E33", "\u0EB3"].freeze
   MODES = ["", "\e[?7l", "\e[4h", "\e[?7l\e[4h"].freeze
 
   def grid(terminal)
@@ -40,6 +41,14 @@ class TerminalChunksTest < Test::Unit::TestCase
     chunks.each { |chunk| terminal.feed(chunk) }
     drawn = terminal.screen.lines[0].chars - [Obentou::Line::BLANK, Obentou::Line::SPACER]
     assert_equal chunks.join.grapheme_clusters.size, drawn.size
+  end
+
+  data("consonant" => ["ก\u0E33"], "tone mark" => ["น\u0E49\u0E33"], "in pieces" => %W[น \u0E49 \u0E33])
+  test "a Thai cluster with the vowel am takes the cells that programs count" do |chunks|
+    assert_same_grid(chunks)
+    terminal = build_terminal
+    chunks.each { |chunk| terminal.feed(chunk) }
+    assert_equal [2, 0], cursor(terminal)
   end
 
   test "a character that becomes wide at the right edge moves to the next row" do

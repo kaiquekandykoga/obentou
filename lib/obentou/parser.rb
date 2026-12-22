@@ -21,8 +21,16 @@ module Obentou
 
     CSI_FRAME = "\e[m".bytesize
     ESCAPE = "\e"
+    BELL = "\a"
+    STRING_TERMINATOR = "\e\\"
+    # Each is short for ESC and the character 0x40 below it.
+    C1_CONTROLS = (0x80..0x9F)
+    C1_OFFSET = 0x40
     CANCEL = /\A[\x18\x1A]/
-    private_constant :CSI_FRAME, :ESCAPE, :CANCEL
+    private_constant :CSI_FRAME, :ESCAPE, :BELL, :STRING_TERMINATOR, :C1_CONTROLS, :C1_OFFSET, :CANCEL
+
+    # How the last string ended: BEL or ST. A reply to it ends in the same way.
+    attr_reader :terminator
 
     def initialize(handler, string_limit: STRING_LIMIT)
       @handler = handler
@@ -31,6 +39,7 @@ module Obentou
       @buffer = +""
       @state = :ground
       @overflow = false
+      @terminator = BELL
     end
 
     def feed(bytes)
@@ -77,8 +86,9 @@ module Obentou
       end
     end
 
-    def escape(scanner)
-      char = scanner.getch
+    def escape(scanner) = continue_escape(scanner.getch)
+
+    def continue_escape(char)
       case char
       when "[" then @buffer.empty? ? enter(:control_sequence) : finish_escape(char)
       when "]", "P", "_", "^", "X" then @buffer.empty? ? enter_string(char) : finish_escape(char)
@@ -116,18 +126,19 @@ module Obentou
 
       case char = scanner.getch
       when ESCAPE then @state = :string_end
-      when "\u009C" then finish_string
-      when "\a" then @kind == :osc ? finish_string : nil
+      when "\u009C" then finish_string(STRING_TERMINATOR)
+      when BELL then @kind == :osc ? finish_string(BELL) : nil
       else interrupt(char)
       end
     end
 
     def string_end(scanner)
       # Any other character starts a new sequence and abandons the string.
-      scanner.skip(/\\/) ? finish_string : enter(:escape)
+      scanner.skip(/\\/) ? finish_string(STRING_TERMINATOR) : enter(:escape)
     end
 
-    def finish_string
+    def finish_string(terminator)
+      @terminator = terminator
       kind = @kind
       body = @buffer
       overflow = @overflow
@@ -140,17 +151,22 @@ module Obentou
     end
 
     # A control character inside a sequence is executed; some of them, and the
-    # start of another sequence, also end it.
+    # start of another sequence, also end it. So does, like in xterm, a
+    # character above ASCII, which is lost.
     def interrupt(char)
       if char == ESCAPE then enter(:escape)
-      elsif char.match?(CANCEL) then enter(:ground)
+      elsif char.match?(CANCEL) || char.ord > C1_CONTROLS.end then enter(:ground)
       else execute(char)
       end
     end
 
     def execute(char)
       code = char.ord
-      @handler.execute(code) if code < 0x20
+      if code < 0x20 then @handler.execute(code)
+      elsif C1_CONTROLS.cover?(code)
+        enter(:escape)
+        continue_escape((code - C1_OFFSET).chr)
+      end
     end
 
     def enter(state)

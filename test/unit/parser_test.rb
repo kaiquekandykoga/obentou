@@ -110,4 +110,50 @@ class ParserTest < Test::Unit::TestCase
     each_split("\e#{" " * (LIMIT + 1)}0ok") { |calls| assert_equal "ok", calls.map(&:last).join }
     each_split("\e#{" " * LIMIT}0") { |calls| assert_equal [[:esc, " " * LIMIT, "0"]], calls }
   end
+
+  # Cuts the input after every byte, and also not at all.
+  def assert_calls(expected, input)
+    [[input], input.b.chars].each do |chunks|
+      @recorder = Recorder.new
+      @parser = Obentou::Parser.new(@recorder)
+      calls = parse(*chunks).chunk_while { |a, b| a[0] == :print && b[0] == :print }
+      assert_equal(expected, calls.map { |group| [*group[0][0...-1], group.map(&:last).join] })
+    end
+  end
+
+  data("control sequence" => "\e[3é", "wide character" => "\e[3弁", "escape sequence" => "\eé",
+       "intermediates" => "\e(é", "invalid byte" => "\e[3\xFF", "no-break space" => "\e[\u00A0")
+  test "a character above ASCII abandons a sequence" do |input|
+    assert_calls([[:print, "Hello"]], "#{input}Hello")
+  end
+
+  data(
+    "IND" => ["\u0084", [:esc, "", "D"]],
+    "NEL" => ["\u0085", [:esc, "", "E"]],
+    "HTS" => ["\u0088", [:esc, "", "H"]],
+    "RI" => ["\u008D", [:esc, "", "M"]],
+    "CSI" => ["\u009B1;2m", [:csi, "", "1;2", "", "m"]],
+    "OSC" => ["\u009D0;é\u009C", [:osc, "0;é"]],
+    "DCS" => ["\u0090q#0\e\\", [:dcs, "", "", "", "q", "#0"]],
+    "APC" => ["\u009FGa=t\u009C", [:apc, "Ga=t"]],
+    "SOS" => ["\u0098text\u009C", nil],
+    "PM" => ["\u009Etext\u009C", nil]
+  )
+  test "a C1 control is an escape sequence" do |(input, call)|
+    after = [call, [:print, "x"]].compact
+    assert_calls(call ? [[:print, "a"], *after] : [[:print, "ax"]], "a#{input}x")
+    ["\e", "\e(", "\e[1", "\u009B1"].each { |unfinished| assert_calls(after, "#{unfinished}#{input}x") }
+  end
+
+  test "a string contains C1 controls other than its end" do
+    assert_calls([[:osc, "0;a\u0085\u009Bb"], [:print, "x"]], "\e]0;a\u0085\u009Bb\u009Cx")
+  end
+
+  test "remembers how the last string ended" do
+    endings = { "\a" => "\a", "\e\\" => "\e\\", "\u009C" => "\e\\" }
+    endings.each do |ending, expected|
+      parse("\e]0;x#{ending}")
+      assert_equal expected, @parser.terminator
+    end
+  end
 end

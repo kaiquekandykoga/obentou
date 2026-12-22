@@ -16,8 +16,8 @@ module Obentou
     SavedCursor = Data.define(:style, :charsets, :charset, :origin)
 
     # The printable range that the DEC special graphics set replaces.
-    LINE_DRAWING_FROM = "`-~"
-    LINE_DRAWING_TO = "◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·"
+    LINE_DRAWING_FROM = "_-~"
+    LINE_DRAWING_TO = " ◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·"
     STYLE_CACHE_LIMIT = 4096
     TAB_WIDTH = 8
     MIN_COLS = 2 # A wide character has to fit.
@@ -31,7 +31,7 @@ module Obentou
       @alternate = Screen.new(cols:, rows:)
       @screen = @primary
       @palette = palette
-      @parser = Parser.new(self)
+      @parser = @active_parser = Parser.new(self)
       @images = Graphics::Store.new
       @cell_width = 8
       @cell_height = 16
@@ -40,6 +40,7 @@ module Obentou
       @title = ""
       @title_stack = []
       @style_cache = {}
+      @style_count = 0
       reset_state
     end
 
@@ -52,6 +53,18 @@ module Obentou
     def on_event(&block) = @on_event = block
 
     def feed(bytes) = @parser.feed(bytes)
+
+    # Shows text that does not come from the program, whose output can have
+    # ended inside a sequence, a character or a cluster. Callbacks can use it.
+    def display(text)
+      interrupted = @active_parser
+      @active_parser = Parser.new(self)
+      @tail = nil
+      @active_parser.feed(text)
+    ensure
+      @active_parser = interrupted
+      @tail = nil
+    end
 
     def resize(cols, rows)
       cols = [cols, MIN_COLS].max
@@ -154,6 +167,7 @@ module Obentou
 
     def emit(name, *) = @on_event&.call(name, *)
     def reply(bytes) = @on_reply&.call(bytes)
+    def terminator = @active_parser.terminator
 
     def print_cluster(cluster, insert, again: false)
       @tail = cluster
@@ -209,7 +223,10 @@ module Obentou
       @tab_columns = [@tab_columns, cols].max
     end
 
+    # In the last column, a tab does nothing: like in xterm, a wrap stays pending.
     def tab_forward(count)
+      return if @screen.x == cols - 1
+
       stop = @tab_stops.select { |x| x > @screen.x }.min(count).last
       stop = cols - 1 if stop.nil? || @tab_stops.count { |x| x > @screen.x } < count
       @screen.move_to(stop, @screen.y)
@@ -260,8 +277,7 @@ module Obentou
     end
 
     def restore_cursor
-      saved = @saved_cursors[@screen]
-      return @screen.move_to(0, 0) unless saved
+      saved = @saved_cursors[@screen] or return reset_cursor
 
       @style = saved.style
       @charsets = saved.charsets
@@ -270,10 +286,29 @@ module Obentou
       @screen.restore_position
     end
 
+    def reset_cursor
+      @style = Style::DEFAULT
+      @charsets = %i[ascii ascii]
+      @charset = 0
+      @modes.delete(:origin)
+      @screen.move_to(0, 0)
+    end
+
     def change_style(params)
-      @style_cache.clear if @style_cache.size > STYLE_CACHE_LIMIT
+      known = @style_cache[params]
+      @style = (known && known[@style]) || remember_style(params)
+    end
+
+    # Every hyperlink makes new styles, so all results count, not only the
+    # parameters.
+    def remember_style(params)
+      if @style_count >= STYLE_CACHE_LIMIT
+        @style_cache.clear
+        @style_count = 0
+      end
+      @style_count += 1
       known = @style_cache[params] ||= {}.compare_by_identity
-      @style = known[@style] ||= Sgr.apply(@style, params)
+      known[@style] = Sgr.apply(@style, params)
     end
   end
 end

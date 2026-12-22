@@ -261,4 +261,15 @@ class TerminalTest < Test::Unit::TestCase
     feed("\e]52;c;#{encoded}\a")
     assert_empty @events
   end
+
+  test "the underscore is a blank in the DEC line drawing set" do
+    feed("\e(0_q")
+    assert_equal " ─", screen_text(@terminal)[0]
+  end
+
+  test "obeys C1 controls" do
+    feed("a\u0085b\u009B1mc\u0084d\u008De\r\u0088")
+    assert_equal ["a", "bc e", "  d"], screen_text(@terminal).first(3)
+    assert_equal([false, true], [0, 1].map { |x| style_at(@terminal, x, 1).bold? })
+  end
 end

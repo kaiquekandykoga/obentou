@@ -6,6 +6,8 @@ class ColorTest < Test::Unit::TestCase
   data(
     "long hex" => ["#1a2b3c", 0x1a2b3c],
     "short hex" => ["#abc", 0xaabbcc],
+    "9 digits" => ["#fff000808", 0xff0080],
+    "12 digits" => ["#ffff00008080", 0xff0080],
     "x11" => ["rgb:12/34/56", 0x123456],
     "x11 16 bit" => ["rgb:1212/3434/5656", 0x123456],
     "integer" => [0x010203, 0x010203]
@@ -17,6 +19,7 @@ class ColorTest < Test::Unit::TestCase
   test "rejects an unknown specification" do
     assert_raise(ArgumentError) { Obentou::Color.parse("blurple") }
     assert_nil Obentou::Color.try_parse("blurple")
+    [0, 1, 2, 4, 5, 7, 8, 10, 11, 13, 15].each { |size| assert_nil Obentou::Color.try_parse("##{"a" * size}") }
   end
 
   test "formats a color for an OSC reply" do

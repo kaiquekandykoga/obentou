@@ -8,6 +8,10 @@ module Obentou
     module Osc
       DYNAMIC_COLORS = { 10 => :foreground, 11 => :background, 12 => :cursor, 17 => :selection }.freeze
       CLIPBOARD_LIMIT = 8 * 1024 * 1024
+      # Characters. The title stack keeps several of them.
+      TITLE_LIMIT = 1024
+      # Bytes, as in VTE. The address stays in memory as long as its cells.
+      LINK_LIMIT = 2083
 
       def osc(body)
         @tail = nil
@@ -29,6 +33,7 @@ module Obentou
       private
 
       def change_title(text)
+        text = text[0, TITLE_LIMIT]
         return if text == @title
 
         @title = text
@@ -40,7 +45,7 @@ module Obentou
           index = index.to_i
           next unless spec && index.between?(0, 255)
 
-          if spec == "?" then reply("\e]4;#{index};#{Color.to_x11(@palette[index])}\a")
+          if spec == "?" then reply("\e]4;#{index};#{Color.to_x11(@palette[index])}#{terminator}")
           elsif (color = Color.try_parse(spec)) then @palette[index] = color
           end
         end
@@ -56,7 +61,7 @@ module Obentou
       def dynamic_colors(code, text)
         text.split(";").each.with_index(code) do |spec, current|
           name = DYNAMIC_COLORS[current] or next
-          if spec == "?" then reply("\e]#{current};#{Color.to_x11(@palette.public_send(name))}\a")
+          if spec == "?" then reply("\e]#{current};#{Color.to_x11(@palette.public_send(name))}#{terminator}")
           elsif (color = Color.try_parse(spec)) then @palette.public_send(:"#{name}=", color)
           end
         end
@@ -72,7 +77,8 @@ module Obentou
 
       def change_link(text)
         uri = text.split(";", 2)[1].to_s
-        @style = @style.with(link: uri.empty? ? nil : uri.freeze)
+        # Interning copies the address, which would keep the whole sequence alive.
+        @style = @style.with(link: uri.empty? || uri.bytesize > LINK_LIMIT ? nil : -uri)
         @style = Style::DEFAULT if @style == Style::DEFAULT
       end
 

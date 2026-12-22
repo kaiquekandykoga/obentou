@@ -1,14 +1,16 @@
 # frozen_string_literal: true
 
+require_relative "screen/editing"
 require_relative "screen/last_character"
 
 module Obentou
   # The grid of cells, its cursor, its scrollback history and the images on it.
   class Screen
+    include Editing
     include LastCharacter
 
     attr_reader :cols, :rows, :lines, :history, :x, :y, :top, :bottom, :placements, :scroll_offset, :base,
-                :pending_wrap, :history_limit, :autowrap
+                :history_limit, :autowrap
 
     # +base+ is the absolute number of the first line of the grid. It grows
     # with every line that scrolls off the top.
@@ -21,10 +23,14 @@ module Obentou
       @placements = []
       @x = @y = @base = @scroll_offset = 0
       @autowrap = true
-      @pending_wrap = false
+      @at_end = false
       @saved_position = [0, 0]
       set_region(0, rows - 1)
     end
+
+    # The last column was written and the cursor has not moved since: the next
+    # character starts a new row.
+    def pending_wrap = @at_end && @autowrap
 
     # -- Text --------------------------------------------------------------
 
@@ -33,7 +39,7 @@ module Obentou
       total = codes.size
       offset = 0
       while offset < total
-        wrap if @pending_wrap
+        wrap if @at_end && @autowrap
         count = [total - offset, @cols - @x].min
         line = @lines[@y]
         remember_edge(line, count, insert) if @x + count == @cols && offset + count == total
@@ -48,7 +54,7 @@ module Obentou
 
     # Writes one character that can be wide or made of several codepoints.
     def put(char, width, style, insert: false)
-      wrap if @pending_wrap
+      wrap if @at_end && @autowrap
       if @x + width > @cols
         return if width > @cols
 
@@ -63,8 +69,8 @@ module Obentou
     end
 
     def autowrap=(enabled)
+      @at_end = false if enabled && !@autowrap
       @autowrap = enabled
-      @pending_wrap &&= enabled
     end
 
     # -- Cursor ------------------------------------------------------------
@@ -72,7 +78,7 @@ module Obentou
     def move_to(x, y)
       @x = x.clamp(0, @cols - 1)
       @y = y.clamp(0, @rows - 1)
-      @pending_wrap = false
+      @at_end = false
     end
 
     # Vertical movement stops at the scroll region when it starts inside.
@@ -89,14 +95,14 @@ module Obentou
     def restore_position = place(*@saved_position)
 
     def linefeed(style = Style::DEFAULT)
-      @pending_wrap = false
+      @at_end = false
       if @y == @bottom then scroll_up(1, style)
       elsif @y < @rows - 1 then @y += 1
       end
     end
 
     def reverse_linefeed(style = Style::DEFAULT)
-      @pending_wrap = false
+      @at_end = false
       if @y == @top then scroll_down(1, style)
       elsif @y.positive? then @y -= 1
       end
@@ -159,62 +165,7 @@ module Obentou
       carriage_return
     end
 
-    # -- Editing -----------------------------------------------------------
-
-    def insert_chars(count, style)
-      @lines[@y].insert(@x, count.clamp(0, @cols - @x), style)
-    end
-
-    def delete_chars(count, style)
-      @lines[@y].delete(@x, count.clamp(0, @cols - @x), style)
-    end
-
-    def erase_chars(count, style)
-      @lines[@y].erase(@x, count.clamp(0, @cols - @x), style)
-    end
-
-    # +mode+: 0 erases after the cursor, 1 before it, 2 everything.
-    def erase_line(mode, style)
-      from = mode.zero? ? @x : 0
-      to = mode == 1 ? @x : @cols - 1
-      @lines[@y].erase(from, to - from + 1, style)
-      if to == @cols - 1
-        @lines[@y].unwrap
-        # Shells erase after the cursor while they print a long command, right
-        # after it wrapped, so that keeps the rows joined.
-        unwrap_above(@y) if from.zero? && !mode.zero?
-      end
-      @pending_wrap = false
-    end
-
-    def erase_display(mode, style)
-      rows = case mode # The row of the cursor counts when nothing of it is left.
-             when 0 then (@x.zero? ? @y : @y + 1)...@rows
-             when 1 then 0...(@x == @cols - 1 ? @y + 1 : @y)
-             else 0...@rows
-             end
-      erase_line(mode, style) unless mode == 2
-      rows.each do |row|
-        @lines[row].erase(0, @cols, style)
-        @lines[row].unwrap
-      end
-      return if rows.none?
-
-      unwrap_above(rows.begin)
-      covered = ((@base + rows.min)..(@base + rows.max))
-      @placements.reject! { |placement| placement.covers?(covered) }
-    end
-
-    # The alignment test (DECALN) shows the letter E everywhere.
-    def fill(code)
-      @lines.each do |line|
-        line.write(0, [code] * @cols, Style::DEFAULT)
-        line.unwrap
-      end
-      unwrap_above(0)
-      set_region(0, @rows - 1)
-      move_to(0, 0)
-    end
+    # -- History ----------------------------------------------------------
 
     def history_limit=(limit)
       @history_limit = limit
@@ -225,17 +176,6 @@ module Obentou
       @history.clear
       @scroll_offset = 0
       drop_old_placements
-    end
-
-    # Moves the line of the cursor to the top and forgets everything above.
-    def clear_above_cursor
-      line = @lines[@y]
-      @lines.each_index { |row| @lines[row] = Line.new(@cols) }
-      @lines[0] = line
-      line.unwrap
-      @y = 0
-      @placements.clear
-      clear_history
     end
 
     # -- Viewport ----------------------------------------------------------
@@ -285,11 +225,11 @@ module Obentou
     private
 
     # Where the next character goes: past the last column while a wrap is pending.
-    def next_x = @pending_wrap ? @cols : @x
+    def next_x = pending_wrap ? @cols : @x
 
     def place(x, y)
       move_to(x, y)
-      @pending_wrap = @autowrap && x == @cols
+      @at_end = @autowrap && x == @cols
     end
 
     def advance(count)
@@ -297,7 +237,7 @@ module Obentou
       return if @x < @cols
 
       @x = @cols - 1
-      @pending_wrap = @autowrap
+      @at_end = true
     end
 
     # The line is marked last, since scrolling separates it from what follows.

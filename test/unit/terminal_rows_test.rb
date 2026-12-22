@@ -93,4 +93,56 @@ class TerminalRowsTest < Test::Unit::TestCase
     terminal.resize(10, 4)
     assert_empty terminal.screen.placements
   end
+
+  data(
+    "characters erased up to the end of a row" => ["aaaaabb\e[1;3H\e[9X", [false, false]],
+    "characters erased inside a row" => ["aaaaabb\e[1;3H\e[2X", [true, false]],
+    "deleted characters" => ["aaaaabb\e[1;3H\e[P", [false, false]]
+  )
+  test "a row continues only when its end is kept" do |(input, expected)|
+    feed(input)
+    assert_equal expected, @terminal.screen.lines.first(2).map(&:wrapped)
+  end
+
+  # -- Clearing above the cursor -------------------------------------------
+
+  data("in its first row" => 2, "in its middle row" => 3, "in its last row" => 4)
+  test "clearing above the cursor keeps the whole wrapped line with the cursor" do |row|
+    terminal = build_terminal(cols: 5, rows: 6)
+    terminal.feed("old\r\naaaaabbbbbcc\r\nbelow\e[#{row};3H")
+    terminal.screen.clear_above_cursor
+    assert_equal ["aaaaa", "bbbbb", "cc", "", "", ""], screen_text(terminal)
+    assert_equal [true, true, false], terminal.screen.lines.first(3).map(&:wrapped)
+    assert_equal [2, row - 2], cursor(terminal)
+  end
+
+  test "clearing above the cursor forgets the part of its line in the history" do
+    terminal = build_terminal(cols: 5, rows: 2)
+    terminal.feed("aaaaabbbbbcc")
+    terminal.screen.clear_above_cursor
+    assert_equal %w[bbbbb cc], screen_text(terminal)
+    assert_empty terminal.screen.history
+    assert_equal [2, 1], cursor(terminal)
+  end
+
+  data("in the line" => ["\e[3;2H", ["aaaaa", "bXb", "", ""]],
+       "above the line" => ["\e[1;2H", ["aXaaa", "bbb", "", ""]])
+  test "clearing above the cursor moves the saved cursor" do |(position, expected)|
+    feed("old\r\naaaaabbb#{position}\e7\e[3;4H")
+    @terminal.screen.clear_above_cursor
+    feed("\e8X")
+    assert_equal expected, screen_text(@terminal)
+  end
+
+  # -- Erasing the history -------------------------------------------------
+
+  test "erasing the saved lines works on the alternate screen" do
+    feed("#{PIXEL}1\r\n2\r\n3\r\n4\r\n5\r\n6")
+    @terminal.screen.scroll_viewport(2)
+    feed("\e[?1049h\e[3J\e[?1049l")
+    assert_empty @terminal.screen.history
+    assert_empty @terminal.screen.placements
+    assert_equal 0, @terminal.screen.scroll_offset
+    assert_equal %w[3 4 5 6], screen_text(@terminal)
+  end
 end

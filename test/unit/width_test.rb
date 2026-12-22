@@ -37,4 +37,36 @@ class WidthTest < Test::Unit::TestCase
   test "measures the first character of a cluster that has a width" do |(cluster, expected)|
     assert_equal expected, Obentou::Width.of(cluster)
   end
+
+  data(
+    "letter" => ["a\uFE0F", 1],
+    "letter with a mark" => ["e\u0301\uFE0F", 1],
+    "keycap" => ["1\uFE0F\u20E3", 2],
+    "symbol" => ["©\uFE0F", 2],
+    "symbol after a prepended character" => ["\u0600❤\uFE0F", 2],
+    "ideograph" => ["弁\uFE0F", 2]
+  )
+  test "emoji presentation makes only emoji wide" do |(cluster, expected)|
+    assert_equal expected, Obentou::Width.of(cluster)
+  end
+
+  data("first vowel" => "\u{D7B0}", "last vowel" => "\u{D7C6}", "first final" => "\u{D7CB}", "last final" => "\u{D7FB}")
+  test "the extended Hangul letters join the syllable before" do |letter|
+    assert_equal 0, Obentou::Width.of(letter)
+    assert_equal 2, Obentou::Width.of("\u1100#{letter}")
+    assert_false Obentou::Width.simple?(letter)
+  end
+
+  data(
+    "Thai" => ["ก\u0E33", 2],
+    "Thai with a tone mark" => ["น\u0E49\u0E33", 2],
+    "Lao" => ["ກ\u0EB3", 2],
+    "Lao with a tone mark" => ["ກ\u0EC9\u0EB3", 2],
+    "repeated" => ["ก\u0E33\u0E33", 2],
+    "alone" => ["\u0E33", 1],
+    "alone after a prepended character" => ["\u0600\u0E33", 1]
+  )
+  test "the vowel am takes one more cell" do |(cluster, expected)|
+    assert_equal expected, Obentou::Width.of(cluster)
+  end
 end

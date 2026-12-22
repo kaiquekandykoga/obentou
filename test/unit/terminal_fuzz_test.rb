@@ -7,6 +7,9 @@ class TerminalFuzzTest < Test::Unit::TestCase
   TOKENS = [
     *"\e[]?;19hlmHJKrSTLMP@Xb弁\u0301\n\r\t".chars, "\e[?1049h", "\e[?1049l", "\e[2;3r", "\e[r", "\e[4h",
     "\e[?7l", "\e[?7h", "abc", "👨‍👩‍👧", "\ec", "\e[3J", "\eM", "\e[?6h", "\e[?6l", "\e7", "\e8", "\e#8", "\e[!p", "\eH",
+    "\u0084", "\u0085", "\u0088", "\u008D", "\u0090", "\u0098", "\u009B", "\u009C", "\u009D", "é",
+    "\e[I", "\e[?1000h", "\e[?1003l", "\e(0", "\e(B_", "\e]8;;http://a.b\a", "\e]2;title\e\\", "\e]11;?\u009C",
+    "\u{D7B0}", "ก", "\u0E49", "\u0E33", "a\uFE0F",
     "❤", "\uFE0F", "\u200D", "🇧", "\u0600",
     "\u0301" * 40, "e#{"\u0301" * 40}"
   ].freeze
@@ -26,6 +29,8 @@ class TerminalFuzzTest < Test::Unit::TestCase
       case random.rand(40)
       when 0, 1 then terminal.resize(*size.call)
       when 2 then terminal.history_limit = random.rand(0..10)
+      when 3 then terminal.display(TOKENS.sample(random:))
+      when 4 then terminal.screen.clear_above_cursor
       else terminal.feed(TOKENS.sample(random:))
       end
       assert_true consistent?(terminal.screen), "seed #{seed}"

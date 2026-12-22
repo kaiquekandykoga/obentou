@@ -12,7 +12,7 @@ module Obentou
         return line.put(@last_x, char, width, style) if width == 1 || line.spacer?(@last_x + 1)
 
         @x = @last_x
-        @pending_wrap = false
+        @at_end = false
         if @x == @cols - 1 && @autowrap then restore_edge(line)
         elsif insert then line.delete(@x, 1, style.erased)
         end
@@ -22,7 +22,7 @@ module Obentou
       # Adds a combining mark to the last character written.
       def combine(mark)
         @combined_x = nil
-        x = @pending_wrap ? @x : @x - 1
+        x = @at_end ? @x : @x - 1
         return if x.negative?
 
         x -= 1 if x.positive? && @lines[@y].spacer?(x)

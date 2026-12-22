@@ -6,7 +6,7 @@ module Obentou
   module Color
     DIRECT = 1 << 24
 
-    HEX = /\A#(\h{6}|\h{3})\z/
+    HEX = /\A#((?:\h{3}){1,4})\z/
     X11 = %r{\Argb:(\h{1,4})/(\h{1,4})/(\h{1,4})\z}
     private_constant :HEX, :X11
 
@@ -42,9 +42,10 @@ module Obentou
       end
     end
 
+    # One to four digits for each part. As in X11, the first ones count most.
     def parse_hex(digits)
-      digits = digits.gsub(/./) { |digit| digit * 2 } if digits.length == 3
-      digits.hex
+      parts = digits.scan(/.{#{digits.length / 3}}/)
+      rgb(*parts.map { |part| (part * 2)[0, 2].hex })
     end
     private_class_method :parse_hex
 
