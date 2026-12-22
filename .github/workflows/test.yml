@@ -1,0 +1,65 @@
+name: Test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  OBENTOU_REQUIRE_DISPLAY: "1"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.3", "4.0"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libsdl2-2.0-0
+          libsdl2-image-2.0-0 libfreetype6 libharfbuzz0b libgl1-mesa-dri fontconfig fonts-dejavu-core
+          fonts-noto-color-emoji
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+      # Without -noreset, Xvfb restarts whenever a test closes its last window,
+      # and the next window sometimes finds no display.
+      - run: xvfb-run -a -s "-screen 0 1280x800x24 -noreset" bundle exec rake
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install sdl2 freetype harfbuzz sdl2_image
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+      - run: bundle exec rake test
+
+  freebsd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          envs: OBENTOU_REQUIRE_DISPLAY
+          usesh: true
+          prepare: |
+            pkg install -y ruby rubygem-rake rubygem-test-unit sdl2 sdl2_image freetype2 harfbuzz fontconfig \
+              dejavu noto-emoji xorg-vfbserver xauth mesa-dri
+          run: |
+            Xvfb :99 -screen 0 1280x800x24 +extension GLX -noreset >/dev/null 2>&1 &
+            sleep 2
+            export DISPLAY=:99
+            ruby -v
+            for file in $(find test -name "*_test.rb"); do ruby -Itest "$file" || exit 1; done
