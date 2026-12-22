@@ -37,8 +37,18 @@ module Obentou
         case @platform
         when :macos then with_directories("lib#{@name}.dylib") + frameworks
         when :linux then [@linux, "lib#{@name}.so"]
-        when :bsd then newest_versions + ["lib#{@name}.so"]
+        when :bsd then installed + ["lib#{@name}.so"]
         end
+      end
+
+      # Full paths of the files on BSD, the newest version first. Programs from
+      # packages do not search every directory, and OpenBSD has no link without
+      # a version. Other systems find a library by its name.
+      def installed
+        return [] unless @platform == :bsd
+
+        files = @directories.flat_map { |directory| Dir[File.join(directory, "lib#{@name}{,-2.0}.so*")] }
+        files.sort_by { |file| file[/\.so\.?(.*)\z/, 1].split(".").map(&:to_i) }.reverse
       end
 
       private
@@ -48,12 +58,6 @@ module Obentou
       end
 
       def frameworks = ["/Library/Frameworks/#{@name}.framework/#{@name}"]
-
-      # OpenBSD has no link without a version, and the version changes often.
-      def newest_versions
-        files = @directories.flat_map { |directory| Dir[File.join(directory, "lib#{@name}{,-2.0}.so*")] }
-        files.sort_by { |file| file[/\.so\.?(.*)\z/, 1].split(".").map(&:to_i) }.reverse
-      end
     end
   end
 end

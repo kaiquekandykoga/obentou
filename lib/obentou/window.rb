@@ -34,6 +34,7 @@ module Obentou
       Sdl.set_hint("SDL_MAC_BACKGROUND_APP", "1") if hidden
       Sdl.check(Sdl.init(Sdl::INIT_VIDEO))
       choose_context
+      Sdl.load_opengl
       flags = Sdl::WINDOW_OPENGL | Sdl::WINDOW_RESIZABLE | Sdl::WINDOW_ALLOW_HIGHDPI
       flags |= Sdl::WINDOW_HIDDEN if hidden
       center = Sdl::WINDOW_POSITION_UNDEFINED
@@ -50,6 +51,7 @@ module Obentou
       Sdl.del_event_watch(@watch, nil) if @watch
       Sdl.gl_delete_context(@context)
       Sdl.destroy_window(@window)
+      Sdl.gl_unload_library
       Sdl.quit
     end
 

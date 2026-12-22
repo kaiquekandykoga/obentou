@@ -9,6 +9,7 @@ module Obentou
       include CFunctions
 
       LIBRARY = Library.new("SDL2", linux: "libSDL2-2.0.so.0", package: "sdl2")
+      OPENGL = Library.new("GL", linux: "libGL.so.1")
 
       INIT_VIDEO = 0x20
       WINDOW_OPENGL = 0x2
@@ -38,6 +39,7 @@ module Obentou
         SDL_SetWindowSize: [[POINTER, INT, INT], VOID],
         SDL_GL_SetAttribute: [[INT, INT], INT], SDL_GL_CreateContext: [[POINTER], POINTER],
         SDL_GL_DeleteContext: [[POINTER], VOID], SDL_GL_SetSwapInterval: [[INT], INT],
+        SDL_GL_LoadLibrary: [[POINTER], INT], SDL_GL_UnloadLibrary: [[], VOID],
         SDL_GL_GetProcAddress: [[POINTER], POINTER],
         SDL_GL_GetDrawableSize: [[POINTER, POINTER, POINTER], VOID],
         SDL_StartTextInput: [[], VOID], SDL_SetTextInputRect: [[POINTER], VOID],
@@ -68,6 +70,15 @@ module Obentou
           raise Error, "SDL: #{error}" if failed
 
           result
+        end
+
+        # SDL opens OpenGL by name, which fails on NetBSD: its libGL is in a
+        # directory that Ruby does not search. Needs gl_unload_library later.
+        def load_opengl(library = OPENGL)
+          result = gl_load_library(nil)
+          return if result.zero? || library.installed.any? { |file| gl_load_library(file).zero? }
+
+          check(result)
         end
 
         private
