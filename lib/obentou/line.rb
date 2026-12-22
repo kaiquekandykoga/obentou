@@ -7,26 +7,46 @@ module Obentou
     BLANK = 32
     SPACER = 0
 
-    attr_reader :chars, :styles
-    attr_accessor :wrapped, :cache
+    # The longest emoji sequences have about 10 codepoints. Without a limit, a
+    # program could grow a cell forever.
+    CODEPOINT_LIMIT = 32
+
+    attr_reader :chars, :styles, :wrapped
+    attr_accessor :cache
 
     def initialize(cols, style = Style::DEFAULT)
       @chars = Array.new(cols, BLANK)
       @styles = Array.new(cols, style)
       @wrapped = false
+      @gap = false
       @cache = nil
     end
 
-    def self.from(chars, styles, wrapped: false)
-      new(0).tap { |line| line.replace(chars, styles, wrapped:) }
+    def self.from(chars, styles)
+      new(0).tap { |line| line.replace(chars, styles) }
     end
 
-    def replace(chars, styles, wrapped:)
+    def replace(chars, styles)
       @chars = chars
       @styles = styles
-      @wrapped = wrapped
       @cache = nil
+      unwrap
     end
+
+    # Marks the next line as the continuation of this one. +gap+ says that the
+    # last cell is empty because a wide character did not fit in it.
+    def wrap(gap: false)
+      @wrapped = true
+      @gap = gap
+    end
+
+    def unwrap
+      @wrapped = false
+      @gap = false
+    end
+
+    # A program can still write into the gap, and then it is text.
+    def gap? = @gap && @chars.last == BLANK && @styles.last.equal?(Style::DEFAULT)
 
     def size = @chars.size
 
@@ -44,10 +64,14 @@ module Obentou
       write(x, width == 2 ? [char, SPACER] : [char], style)
     end
 
-    # Adds a combining mark to the character at +x+.
-    def combine(x, mark)
+    # Adds combining marks to the character at +x+, as many as a cell can hold.
+    def combine(x, marks)
       char = @chars[x]
-      @chars[x] = (char.is_a?(String) ? char : char.chr(Encoding::UTF_8)) + mark
+      room = CODEPOINT_LIMIT - (char.is_a?(String) ? char.length : 1)
+      return unless room.positive?
+
+      marks = marks[0, room] if marks.length > room
+      @chars[x] = (char.is_a?(String) ? char : char.chr(Encoding::UTF_8)) + marks
       @cache = nil
     end
 

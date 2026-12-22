@@ -6,7 +6,8 @@ require "test_helper"
 class TerminalFuzzTest < Test::Unit::TestCase
   TOKENS = [
     *"\e[]?;19hlmHJKrSTLMP@Xb弁\u0301\n\r\t".chars, "\e[?1049h", "\e[?1049l", "\e[2;3r", "\e[r", "\e[4h",
-    "\e[?7l", "\e[?7h", "abc", "👨‍👩‍👧", "\ec", "\e[3J", "\eM", "\e[?6h", "\e[?6l"
+    "\e[?7l", "\e[?7h", "abc", "👨‍👩‍👧", "\ec", "\e[3J", "\eM", "\e[?6h", "\e[?6l", "\e7", "\e8",
+    "\u0301" * 40, "e#{"\u0301" * 40}"
   ].freeze
 
   test "random input keeps the grid consistent" do
@@ -21,19 +22,25 @@ class TerminalFuzzTest < Test::Unit::TestCase
     cols, rows = size.call
     terminal = Obentou::Terminal.new(cols:, rows:, history_limit: random.rand(0..10))
     200.times do
-      random.rand(20).zero? ? terminal.resize(*size.call) : terminal.feed(TOKENS.sample(random:))
+      case random.rand(40)
+      when 0, 1 then terminal.resize(*size.call)
+      when 2 then terminal.history_limit = random.rand(0..10)
+      else terminal.feed(TOKENS.sample(random:))
+      end
       assert_true consistent?(terminal.screen), "seed #{seed}"
     end
   end
 
   def consistent?(screen)
-    screen.lines.size == screen.rows && screen.visible_lines.size == screen.rows &&
+    screen.history.size <= screen.history_limit && (!screen.pending_wrap || screen.x == screen.cols - 1) &&
+      screen.lines.size == screen.rows && screen.visible_lines.size == screen.rows &&
       screen.x.between?(0, screen.cols - 1) && screen.y.between?(0, screen.rows - 1) &&
       screen.lines.all? { |line| consistent_line?(line, screen.cols) }
   end
 
   def consistent_line?(line, cols)
     orphan = (0...cols).any? { |x| line.spacer?(x) && (x.zero? || [0, 32].include?(line.chars[x - 1])) }
-    line.chars.size == cols && line.styles.size == cols && line.styles.none?(&:nil?) && !orphan
+    long = line.chars.any? { |char| char.is_a?(String) && char.length > Obentou::Line::CODEPOINT_LIMIT }
+    line.chars.size == cols && line.styles.size == cols && line.styles.none?(&:nil?) && !orphan && !long
   end
 end

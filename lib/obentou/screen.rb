@@ -4,8 +4,8 @@ module Obentou
   # The grid of cells, its cursor, its scrollback history and the images on it.
   class Screen
     attr_reader :cols, :rows, :lines, :history, :x, :y, :top, :bottom, :placements, :scroll_offset, :base,
-                :pending_wrap
-    attr_accessor :autowrap, :history_limit
+                :pending_wrap, :history_limit
+    attr_accessor :autowrap
 
     # +base+ is the absolute number of the first line of the grid. It grows
     # with every line that scrolls off the top.
@@ -19,6 +19,7 @@ module Obentou
       @x = @y = @base = @scroll_offset = 0
       @autowrap = true
       @pending_wrap = false
+      @saved_position = [0, 0]
       set_region(0, rows - 1)
     end
 
@@ -46,7 +47,7 @@ module Obentou
       if @x + width > @cols
         return if width > @cols
 
-        @autowrap ? wrap : @x = @cols - width
+        @autowrap ? wrap(gap: true) : @x = @cols - width
       end
       line = @lines[@y]
       line.insert(@x, width, style.erased) if insert
@@ -79,6 +80,10 @@ module Obentou
     end
 
     def carriage_return = move_to(0, @y)
+
+    # Like xterm, this also saves whether a wrap is pending.
+    def save_position = @saved_position = [next_x, @y]
+    def restore_position = place(*@saved_position)
 
     def linefeed(style = Style::DEFAULT)
       @pending_wrap = false
@@ -160,7 +165,7 @@ module Obentou
       from = mode.zero? ? @x : 0
       to = mode == 1 ? @x : @cols - 1
       @lines[@y].erase(from, to - from + 1, style)
-      @lines[@y].wrapped = false unless mode == 1
+      @lines[@y].unwrap unless mode == 1
       @pending_wrap = false
     end
 
@@ -169,12 +174,17 @@ module Obentou
       erase_line(mode, style) unless mode == 2
       rows.each do |row|
         @lines[row].erase(0, @cols, style)
-        @lines[row].wrapped = false
+        @lines[row].unwrap
       end
       return if rows.none?
 
       covered = ((@base + rows.min)..(@base + rows.max))
       @placements.reject! { |placement| placement.covers?(covered) }
+    end
+
+    def history_limit=(limit)
+      @history_limit = limit
+      trim_history
     end
 
     def clear_history
@@ -226,15 +236,26 @@ module Obentou
     # -- Size --------------------------------------------------------------
 
     def resize(cols, rows, reflow: true)
-      reflow ? resize_with_reflow(cols, rows) : resize_grid(cols, rows)
+      positions = [@saved_position, [next_x, @y]]
+      saved, cursor = reflow ? resize_with_reflow(cols, rows, positions) : resize_grid(cols, rows, positions)
       @cols = cols
       @rows = rows
       set_region(0, rows - 1)
-      @scroll_offset = @scroll_offset.clamp(0, @history.size)
-      move_to(@x, @y)
+      trim_history
+      place(*saved)
+      save_position
+      place(*cursor)
     end
 
     private
+
+    # Where the next character goes: past the last column while a wrap is pending.
+    def next_x = @pending_wrap ? @cols : @x
+
+    def place(x, y)
+      move_to(x, y)
+      @pending_wrap = @autowrap && x == @cols
+    end
 
     def advance(count)
       @x += count
@@ -244,8 +265,8 @@ module Obentou
       @pending_wrap = @autowrap
     end
 
-    def wrap
-      @lines[@y].wrapped = true
+    def wrap(gap: false)
+      @lines[@y].wrap(gap:)
       linefeed
       @x = 0
     end
@@ -288,35 +309,39 @@ module Obentou
       end
     end
 
-    def resize_grid(cols, rows)
+    # Returns where the +positions+ are now, and so does resize_with_reflow.
+    def resize_grid(cols, rows, positions)
+      above = 0
       extra = @lines.size - rows
       if extra.positive?
         above = (@y - rows + 1).clamp(0, extra)
         @lines.shift(above)
         @lines.pop(extra - above)
-        @y -= above
       end
       @lines.each { |line| line.resize(cols) }
       @lines << Line.new(cols) while @lines.size < rows
+      positions.map { |x, y| [x, y - above] }
     end
 
-    def resize_with_reflow(cols, rows)
-      first = @base - @history.size
+    def resize_with_reflow(cols, rows, positions)
+      older = @history.size
+      first = @base - older
       all = @history + @lines
-      cursor = @history.size + @y
+      cursor = older + @y
       all.pop while all.size > cursor + 1 && all.last.empty?
-      full = all.size - @history.size >= @rows
+      full = all.size - older >= @rows
 
       reflow = Reflow.new(all, cols)
-      row, @x = reflow.locate(cursor, @x)
       lines = reflow.lines
-      top = full ? [lines.size - rows, 0].max : reflow.locate(@history.size, 0).first
-      top = [top, row - rows + 1].max
+      top = full ? [lines.size - rows, 0].max : reflow.locate(older, 0).first
+      top = [top, reflow.locate(cursor, next_x).first - rows + 1].max
       relocate_placements(reflow, first, all.size)
       split_at(lines, top, cols, rows)
-      @y = row - top
       @base = first + top
-      trim_history
+      positions.map do |x, y|
+        row, x = reflow.locate(older + y, x)
+        [x, row - top]
+      end
     end
 
     def split_at(lines, top, cols, rows)
@@ -328,6 +353,8 @@ module Obentou
     def trim_history
       excess = @history.size - @history_limit
       @history.shift(excess) if excess.positive?
+      @scroll_offset = @scroll_offset.clamp(0, @history.size)
+      drop_old_placements
     end
 
     def relocate_placements(reflow, first, count)

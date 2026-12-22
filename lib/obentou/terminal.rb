@@ -13,7 +13,7 @@ module Obentou
     include Osc
     include GraphicsProtocols
 
-    SavedCursor = Data.define(:x, :y, :style, :charsets, :charset, :origin)
+    SavedCursor = Data.define(:style, :charsets, :charset, :origin)
 
     # The printable range that the DEC special graphics set replaces.
     LINE_DRAWING_FROM = "`-~"
@@ -137,6 +137,7 @@ module Obentou
     def reply(bytes) = @on_reply&.call(bytes)
 
     def print_cluster(cluster, insert)
+      cluster = cluster[0, Line::CODEPOINT_LIMIT] if cluster.length > Line::CODEPOINT_LIMIT
       width = Width.of(cluster)
       return @screen.combine(cluster) if width.zero?
 
@@ -205,8 +206,9 @@ module Obentou
     end
 
     def save_cursor
-      @saved_cursors[@screen] = SavedCursor.new(x: @screen.x, y: @screen.y, style: @style, charsets: @charsets,
-                                                charset: @charset, origin: mode?(:origin))
+      @screen.save_position
+      @saved_cursors[@screen] = SavedCursor.new(style: @style, charsets: @charsets, charset: @charset,
+                                                origin: mode?(:origin))
     end
 
     def restore_cursor
@@ -217,7 +219,7 @@ module Obentou
       @charsets = saved.charsets
       @charset = saved.charset
       toggle_mode(:origin, saved.origin)
-      @screen.move_to(saved.x, saved.y)
+      @screen.restore_position
     end
 
     def change_style(params)

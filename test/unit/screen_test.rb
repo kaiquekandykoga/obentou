@@ -103,4 +103,33 @@ class ScreenTest < Test::Unit::TestCase
     type(screen, "\n4\n5")
     assert_empty screen.placements
   end
+
+  test "a lower history limit forgets the oldest lines at once" do
+    screen = build(rows: 2, text: "1\n2\n3\n4\n5\n6")
+    screen.history_limit = 2
+    assert_equal %w[3 4], history(screen)
+    type(screen, "\n7")
+    assert_equal %w[4 5], history(screen)
+  end
+
+  test "a history limit of zero forgets everything above the grid" do
+    screen = build(rows: 2, text: "1\n2\n3\n4")
+    screen.history_limit = 0
+    type(screen, "\n5")
+    assert_empty history(screen)
+    assert_equal "4", screen.line_at(screen.base).text.rstrip
+    assert_nil screen.line_at(screen.base - 1)
+  end
+
+  test "a lower history limit keeps the viewport and the placements inside the history" do
+    screen = build(rows: 2, text: "1\n2\n3\n4\n5\n6")
+    old, recent = [0, 3].map do |row|
+      Obentou::Graphics::Placement.new(image: nil, row:, col: 0, cols: 1, rows: 1)
+    end
+    screen.placements.push(old, recent)
+    screen.scroll_viewport(4)
+    screen.history_limit = 2
+    assert_equal 2, screen.scroll_offset
+    assert_equal [recent], screen.placements
+  end
 end

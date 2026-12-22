@@ -13,8 +13,12 @@ module Obentou
       build
     end
 
-    # Maps a [row, column] of the source to the new lines.
+    # Maps a [row, column] of the source to the new lines. The column is not
+    # limited: it can be past the end of the new line, and so can the row when
+    # it was below the last line of the source.
     def locate(row, col)
+      return [@lines.size + row - @source.size, col] if row >= @source.size
+
       first, offset = @starts.fetch(row)
       offset += col
       index = first
@@ -22,7 +26,7 @@ module Obentou
         offset -= used(line)
         index += 1
       end
-      [index, [offset, @cols - 1].min]
+      [index, offset]
     end
 
     private
@@ -43,7 +47,7 @@ module Obentou
         @starts << [start, 0]
         @lines << @source[first].tap do |line|
           line.resize(@cols)
-          line.wrapped = false
+          line.unwrap
         end
       else
         split(*join(first, last, start))
@@ -67,11 +71,13 @@ module Obentou
       offset = 0
       loop do
         count = chunk_size(chars, offset)
-        line = Line.from(chars[offset, count], styles[offset, count], wrapped: offset + count < chars.size)
+        line = Line.from(chars[offset, count], styles[offset, count])
         line.resize(@cols)
         @lines << line
         offset += count
         break if offset >= chars.size
+
+        line.wrap(gap: count < @cols)
       end
     end
 
@@ -81,10 +87,6 @@ module Obentou
       chars[offset + @cols] == Line::SPACER && @cols > 1 ? @cols - 1 : @cols
     end
 
-    # A wrapped line has a blank last cell when a wide character did not fit.
-    def used(line)
-      following_gap = line.wrapped && line.chars.last == Line::BLANK && line.styles.last.equal?(Style::DEFAULT)
-      following_gap ? line.size - 1 : line.size
-    end
+    def used(line) = line.gap? ? line.size - 1 : line.size
   end
 end

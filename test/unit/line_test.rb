@@ -57,4 +57,12 @@ class LineTest < Test::Unit::TestCase
     @line.write(0, "abcdef".codepoints, Style::DEFAULT)
     assert_equal "cde", @line.text(2, 3)
   end
+
+  test "limits the codepoints of a cell" do
+    limit = Obentou::Line::CODEPOINT_LIMIT
+    @line.write(0, "ab".codepoints, Style::DEFAULT)
+    (limit + 5).times { @line.combine(0, "\u0301") }
+    @line.combine(1, "\u0301" * 1000)
+    assert_equal [limit, limit], @line.chars.first(2).map(&:length)
+  end
 end
