@@ -11,7 +11,7 @@ module Obentou
 
     attr_reader :version, :theme, *SPECIAL
 
-    def initialize(theme = Theme.fetch(:obentou))
+    def initialize(theme = Theme.default)
       @version = 0
       apply(theme)
     end

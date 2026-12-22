@@ -52,7 +52,7 @@ class AppTest < Test::Unit::TestCase
         end
       end
       image = Obentou::Graphics::Png.decode(File.binread(path))
-      red = Obentou::Theme.fetch(:obentou).ansi[1]
+      red = Obentou::Theme.default.ansi[1]
       assert_equal [red >> 16, (red >> 8) & 0xFF, red & 0xFF], image.pixels.byteslice(0, 3).bytes
     end
   end

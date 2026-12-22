@@ -29,6 +29,7 @@ module Obentou
     }.freeze
 
     def self.names = BUILT_IN.keys
+    def self.default = fetch(:light)
 
     def self.fetch(name)
       BUILT_IN.fetch(name.to_sym) { raise ArgumentError, "unknown theme: #{name} (known: #{names.join(", ")})" }

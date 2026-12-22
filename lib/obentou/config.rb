@@ -74,7 +74,7 @@ module Obentou
       copy_on_select(false)
       # On a Mac, Option types characters such as "é" and "€".
       option_as_alt(!Platform.macos?)
-      @theme = Theme.fetch(:obentou)
+      @theme = Theme.default
       @color_changes = {}
       @environment = {}
       @hooks = Hash.new { |hooks, name| hooks[name] = [] }

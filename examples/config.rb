@@ -5,8 +5,8 @@
 Obentou.configure do |config|
   # -- Looks ---------------------------------------------------------------
   config.font nil, size: 14, line_height: 1.1, ligatures: true # nil: the font of the system
-  config.theme :obentou                                        # or :light, :solarized_dark, :gruvbox
-  config.colors cursor: "#f2a65a", bright_blue: "#93bcec"
+  config.theme :light                                          # or :obentou (dark), :solarized_dark, :gruvbox
+  config.colors cursor: "#c8641b", bright_blue: "#3f7ac4"
   config.window columns: 110, rows: 32, padding: 10
   config.cursor :bar, blink: true
 
@@ -29,7 +29,7 @@ Obentou.configure do |config|
   end
 
   # -- Events and timers ---------------------------------------------------
-  config.on(:cwd) { |terminal, path| terminal.theme = path.include?("production") ? :light : :obentou }
+  config.on(:cwd) { |terminal, path| terminal.theme = path.include?("production") ? :obentou : :light }
 
   config.every(60 * 50) do |terminal|
     terminal.display("\r\n\e[1;33m🍱 Time for a break.\e[0m\r\n")

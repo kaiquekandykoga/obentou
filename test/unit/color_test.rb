@@ -57,8 +57,12 @@ class PaletteTest < Test::Unit::TestCase
     assert_equal versions.uniq, versions
   end
 
+  test "uses the light theme by default" do
+    assert_equal Obentou::Theme.fetch(:light), @palette.theme
+  end
+
   test "loads a theme" do
-    @palette.apply(Obentou::Theme.fetch(:light))
-    assert_equal Obentou::Theme.fetch(:light).background, @palette.background
+    @palette.apply(Obentou::Theme.fetch(:gruvbox))
+    assert_equal Obentou::Theme.fetch(:gruvbox).background, @palette.background
   end
 end

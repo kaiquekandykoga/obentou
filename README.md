@@ -81,6 +81,8 @@ Obentou.configure do |config|
 end
 ```
 
+The default theme is `:light`. The others are `:obentou` (dark), `:solarized_dark` and `:gruvbox`.
+
 See [`examples/config.rb`](examples/config.rb) for all settings.
 
 - **Events** for `config.on`: `start`, `exit`, `title`, `bell`, `cwd`, `resize`, `focus`, `blur` and `output`.

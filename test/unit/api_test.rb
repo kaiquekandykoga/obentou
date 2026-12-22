@@ -78,8 +78,8 @@ class ApiTest < Test::Unit::TestCase
   end
 
   test "changes the theme" do
-    @api.theme = :light
-    assert_equal Obentou::Theme.fetch(:light).background, @terminal.palette.background
+    @api.theme = :gruvbox
+    assert_equal Obentou::Theme.fetch(:gruvbox).background, @terminal.palette.background
   end
 
   test "clears the screen and the history" do

@@ -20,6 +20,16 @@ class ConfigTest < Test::Unit::TestCase
     assert_not_nil config.bindings[Obentou::Input::KeyPress.parse("shift+pageup")]
   end
 
+  test "uses the light theme by default" do
+    assert_equal Obentou::Theme.fetch(:light), Obentou::Config.new.color_theme
+  end
+
+  test "selects the dark theme by name" do
+    config = Obentou::Config.new
+    config.theme :obentou
+    assert_equal Obentou::Theme.fetch(:obentou), config.color_theme
+  end
+
   test "reads every setting" do
     config = load_config(<<~RUBY)
       Obentou.configure do |config|
