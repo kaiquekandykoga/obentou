@@ -1,0 +1,219 @@
+# frozen_string_literal: true
+
+module Obentou
+  class Terminal
+    # Control sequences: "CSI prefix parameters intermediates final".
+    module Csi
+      # Sequence without its parameters => method that receives the parameters.
+      SEQUENCES = {
+        "@" => :insert_blanks, "A" => :cursor_up, "B" => :cursor_down, "C" => :cursor_right, "D" => :cursor_left,
+        "E" => :cursor_next_line, "F" => :cursor_previous_line, "G" => :cursor_column, "H" => :cursor_position,
+        "I" => :tabs, "J" => :erase_display, "K" => :erase_line, "L" => :insert_lines, "M" => :delete_lines,
+        "P" => :delete_chars, "S" => :scroll_up, "T" => :scroll_down, "X" => :erase_chars, "Z" => :back_tabs,
+        "`" => :cursor_column, "a" => :cursor_right, "b" => :repeat, "c" => :primary_attributes,
+        "d" => :cursor_row, "e" => :cursor_down, "f" => :cursor_position, "g" => :clear_tabs, "h" => :enable_modes,
+        "l" => :disable_modes, "n" => :status_report, "r" => :scroll_region, "s" => :save_cursor_sequence,
+        "t" => :window_operation, "u" => :restore_cursor_sequence, "?h" => :enable_private_modes,
+        "?l" => :disable_private_modes, "?n" => :private_status_report, "?J" => :erase_display,
+        "?K" => :erase_line, "?S" => :graphics_attributes, "?$p" => :report_private_mode,
+        "$p" => :report_mode, ">c" => :secondary_attributes, ">q" => :report_version, " q" => :select_cursor,
+        "!p" => :soft_reset
+      }.freeze
+
+      PARAMETER_LIMIT = 65_535
+
+      def csi(prefix, params, intermediates, final)
+        return change_style(params) if final == "m" && prefix.empty? && intermediates.empty?
+
+        name = SEQUENCES["#{prefix}#{intermediates}#{final}"]
+        send(name, numbers(params)) if name
+      end
+
+      private
+
+      def numbers(params) = params.split(/[;:]/).map { |param| [param.to_i, PARAMETER_LIMIT].min }
+
+      # A missing count and a count of zero both mean one.
+      def count(params) = [params[0] || 1, 1].max
+
+      def cursor_up(params) = @screen.move_by(0, -count(params))
+      def cursor_down(params) = @screen.move_by(0, count(params))
+      def cursor_right(params) = @screen.move_by(count(params), 0)
+      def cursor_left(params) = @screen.move_by(-count(params), 0)
+      def cursor_column(params) = @screen.move_to(count(params) - 1, @screen.y)
+      def cursor_row(params) = move_cursor(@screen.x, count(params) - 1)
+      def cursor_position(params) = move_cursor([params[1].to_i, 1].max - 1, count(params) - 1)
+
+      def cursor_next_line(params)
+        cursor_down(params)
+        @screen.carriage_return
+      end
+
+      def cursor_previous_line(params)
+        cursor_up(params)
+        @screen.carriage_return
+      end
+
+      # In origin mode, rows count from the top of the scroll region.
+      def move_cursor(x, y)
+        y = (y + @screen.top).clamp(@screen.top, @screen.bottom) if mode?(:origin)
+        @screen.move_to(x, y)
+      end
+
+      def tabs(params) = tab_forward(count(params))
+      def back_tabs(params) = tab_backward(count(params))
+
+      def clear_tabs(params)
+        case params[0].to_i
+        when 0 then @tab_stops -= [@screen.x]
+        when 3 then @tab_stops = []
+        end
+      end
+
+      def insert_blanks(params) = @screen.insert_chars(count(params), @style.erased)
+      def delete_chars(params) = @screen.delete_chars(count(params), @style.erased)
+      def erase_chars(params) = @screen.erase_chars(count(params), @style.erased)
+      def insert_lines(params) = @screen.insert_lines(count(params), @style.erased)
+      def delete_lines(params) = @screen.delete_lines(count(params), @style.erased)
+      def scroll_up(params) = @screen.scroll_up(count(params), @style.erased)
+      def scroll_down(params) = @screen.scroll_down(count(params), @style.erased)
+
+      def erase_line(params)
+        mode = params[0].to_i
+        @screen.erase_line(mode, @style.erased) if mode <= 2
+      end
+
+      def erase_display(params)
+        case mode = params[0].to_i
+        when 0..2 then @screen.erase_display(mode, @style.erased)
+        when 3 then @screen.clear_history
+        end
+      end
+
+      def repeat(params)
+        return unless @last_char
+
+        times = count(params).clamp(1, cols * rows)
+        text = @last_char.is_a?(String) ? @last_char : @last_char.chr(Encoding::UTF_8)
+        times.times { @screen.put(@last_char, Width.of(text), @style, insert: mode?(:insert)) }
+      end
+
+      def scroll_region(params)
+        top = count(params) - 1
+        bottom = params[1].to_i.zero? ? rows - 1 : [params[1], rows].min - 1
+        return if top >= bottom
+
+        @screen.set_region(top, bottom)
+        move_cursor(0, 0)
+      end
+
+      def save_cursor_sequence(_params) = save_cursor
+      def restore_cursor_sequence(_params) = restore_cursor
+
+      # -- Modes -----------------------------------------------------------
+
+      def enable_modes(params) = params.each { |code| toggle_mode(Modes::ANSI[code], true) }
+      def disable_modes(params) = params.each { |code| toggle_mode(Modes::ANSI[code], false) }
+      def enable_private_modes(params) = params.each { |code| toggle_mode(Modes::PRIVATE[code], true) }
+      def disable_private_modes(params) = params.each { |code| toggle_mode(Modes::PRIVATE[code], false) }
+
+      def toggle_mode(name, enabled)
+        return unless name
+
+        enabled ? @modes.add(name) : @modes.delete(name)
+        case name
+        when :origin then move_cursor(0, 0)
+        when :autowrap then [@primary, @alternate].each { |screen| screen.autowrap = enabled }
+        when :saved_cursor then enabled ? save_cursor : restore_cursor
+        when :alternate, :alternate_clear, :alternate_saved then switch_screen(name, enabled)
+        end
+      end
+
+      def switch_screen(name, alternate)
+        return if alternate == alternate?
+
+        save_cursor if alternate && name == :alternate_saved
+        x = @screen.x
+        y = @screen.y
+        @screen = alternate ? @alternate : @primary
+        @alternate.erase_display(2, Style::DEFAULT) unless name == :alternate
+        if !alternate && name == :alternate_saved then restore_cursor
+        else @screen.move_to(x, y)
+        end
+      end
+
+      def report_mode(params) = reply_mode("", params[0].to_i, Modes::ANSI)
+      def report_private_mode(params) = reply_mode("?", params[0].to_i, Modes::PRIVATE)
+
+      def reply_mode(prefix, code, names)
+        name = names[code]
+        state = if name then mode?(name) ? 1 : 2
+                else 0
+                end
+        reply("\e[#{prefix}#{code};#{state}$y")
+      end
+
+      # -- Reports ---------------------------------------------------------
+
+      def primary_attributes(params) = params[0].to_i.zero? && reply("\e[?62;4;22c")
+      def secondary_attributes(_params) = reply("\e[>1;100;0c")
+      def report_version(_params) = reply("\eP>|obentou #{VERSION}\e\\")
+
+      def status_report(params)
+        case params[0]
+        when 5 then reply("\e[0n")
+        when 6 then reply("\e[#{cursor_report}R")
+        end
+      end
+
+      def private_status_report(params)
+        reply("\e[?#{cursor_report}R") if params[0] == 6
+      end
+
+      def cursor_report
+        y = mode?(:origin) ? @screen.y - @screen.top : @screen.y
+        "#{y + 1};#{@screen.x + 1}"
+      end
+
+      def window_operation(params)
+        case params[0]
+        when 14 then reply("\e[4;#{rows * @cell_height};#{cols * @cell_width}t")
+        when 16 then reply("\e[6;#{@cell_height};#{@cell_width}t")
+        when 18 then reply("\e[8;#{rows};#{cols}t")
+        when 22 then @title_stack = [*@title_stack, @title].last(10)
+        when 23 then change_title(@title_stack.pop || @title)
+        end
+      end
+
+      # Tells programs how many colors and pixels a sixel image can have.
+      def graphics_attributes(params)
+        item, action = params
+        value = case item
+                when 1 then Graphics::Sixel::COLOR_REGISTERS
+                when 2 then "#{cols * @cell_width};#{rows * @cell_height}"
+                end
+        reply(value && [1, 4].include?(action) ? "\e[?#{item};0;#{value}S" : "\e[?#{item};1;0S")
+      end
+
+      def select_cursor(params)
+        code = params[0].to_i
+        return reset_cursor_shape if code.zero?
+        return if code > 6
+
+        @cursor_shape = %i[block underline bar][(code - 1) / 2]
+        toggle_mode(:cursor_blink, code.odd?)
+      end
+
+      def soft_reset(_params)
+        @modes = Modes.defaults | (@modes & %i[alternate alternate_clear alternate_saved])
+        @style = Style::DEFAULT
+        @charsets = %i[ascii ascii]
+        @charset = 0
+        @saved_cursors.delete(@screen)
+        @screen.autowrap = true
+        @screen.set_region(0, rows - 1)
+        reset_cursor_shape
+      end
+    end
+  end
+end

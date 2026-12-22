@@ -1,0 +1,106 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class ScreenTest < Test::Unit::TestCase
+  def build(cols: 5, rows: 3, history: 100, text: nil)
+    Obentou::Screen.new(cols:, rows:, history_limit: history).tap { |screen| type(screen, text) if text }
+  end
+
+  def type(screen, text)
+    text.each_line do |line|
+      screen.write(line.chomp.codepoints, Obentou::Style::DEFAULT)
+      next unless line.end_with?("\n")
+
+      screen.linefeed
+      screen.carriage_return
+    end
+  end
+
+  def visible(screen) = screen.lines.map { |line| line.text.rstrip }
+  def history(screen) = screen.history.map { |line| line.text.rstrip }
+
+  test "wraps long text only when another character arrives" do
+    screen = build(text: "abcde")
+    assert_equal [4, 0], [screen.x, screen.y]
+    type(screen, "f")
+    assert_equal %w[abcde f], visible(screen).first(2)
+    assert_true screen.lines[0].wrapped
+  end
+
+  test "scrolls lines into the history" do
+    screen = build(text: "1\n2\n3\n4\n5")
+    assert_equal %w[3 4 5], visible(screen)
+    assert_equal %w[1 2], history(screen)
+  end
+
+  test "limits the history" do
+    screen = build(history: 2, text: "1\n2\n3\n4\n5\n6")
+    assert_equal %w[2 3], history(screen)
+  end
+
+  test "keeps the viewport on the same text while output arrives" do
+    screen = build(text: "1\n2\n3\n4\n5")
+    screen.scroll_viewport(1)
+    assert_equal(%w[2 3 4], screen.visible_lines.map { |line| line.text.rstrip })
+    type(screen, "\n6")
+    assert_equal(%w[2 3 4], screen.visible_lines.map { |line| line.text.rstrip })
+    screen.scroll_viewport(-100)
+    assert_equal 0, screen.scroll_offset
+  end
+
+  test "scrolls inside a region without touching the rest" do
+    screen = build(rows: 4, text: "1\n2\n3\n4")
+    screen.set_region(1, 2)
+    screen.scroll_up(1, Obentou::Style::DEFAULT)
+    assert_equal ["1", "3", "", "4"], visible(screen)
+    screen.scroll_down(1, Obentou::Style::DEFAULT)
+    assert_equal ["1", "", "3", "4"], visible(screen)
+    assert_empty history(screen)
+  end
+
+  test "rewraps text when the width changes and restores it afterwards" do
+    screen = build(text: "abcdefgh\nxy")
+    screen.resize(3, 3)
+    assert_equal %w[def gh xy], visible(screen)
+    assert_equal ["abc"], history(screen)
+    assert_equal [2, 2], [screen.x, screen.y]
+    screen.resize(8, 3)
+    assert_equal ["abcdefgh", "xy", ""], visible(screen)
+    assert_equal [2, 1], [screen.x, screen.y]
+  end
+
+  test "does not split a wide character when it rewraps" do
+    screen = build(cols: 6)
+    3.times { screen.put("弁".ord, 2, Obentou::Style::DEFAULT) }
+    screen.resize(5, 3)
+    assert_equal ["弁弁", "弁", ""], visible(screen)
+  end
+
+  test "shrinking the height keeps the cursor line" do
+    screen = build(rows: 4, text: "1\n2\n3")
+    screen.resize(5, 2)
+    assert_equal %w[2 3], visible(screen)
+    assert_equal %w[1], history(screen)
+    screen.resize(5, 3)
+    assert_equal %w[1 2 3], visible(screen)
+  end
+
+  test "an anchored placement follows its line" do
+    screen = build(text: "1\n2\n3")
+    placement = Obentou::Graphics::Placement.new(image: nil, row: screen.base + 1, col: 0, cols: 2, rows: 1)
+    screen.placements << placement
+    type(screen, "\n4")
+    assert_equal 0, placement.row - screen.base
+    assert_equal [placement], screen.visible_placements
+    type(screen, "\n5")
+    assert_empty screen.visible_placements
+  end
+
+  test "drops placements that left the history" do
+    screen = build(history: 1, text: "1\n2\n3")
+    screen.placements << Obentou::Graphics::Placement.new(image: nil, row: screen.base, col: 0, cols: 1, rows: 1)
+    type(screen, "\n4\n5")
+    assert_empty screen.placements
+  end
+end

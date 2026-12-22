@@ -1,0 +1,60 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class LineTest < Test::Unit::TestCase
+  Style = Obentou::Style
+
+  setup { @line = Obentou::Line.new(6) }
+
+  test "writes text" do
+    @line.write(1, "abc".codepoints, Style::DEFAULT)
+    assert_equal " abc  ", @line.text
+    assert_equal 4, @line.length
+  end
+
+  test "a wide character uses two cells" do
+    @line.put(0, "弁".ord, 2, Style::DEFAULT)
+    assert_equal "弁    ", @line.text
+    assert_true @line.spacer?(1)
+  end
+
+  test "overwriting half of a wide character blanks the other half" do
+    @line.put(0, "弁".ord, 2, Style::DEFAULT)
+    @line.write(1, [97], Style::DEFAULT)
+    assert_equal " a    ", @line.text
+
+    @line.put(2, "弁".ord, 2, Style::DEFAULT)
+    @line.write(2, [98], Style::DEFAULT)
+    assert_equal " ab   ", @line.text
+  end
+
+  test "inserts and deletes cells" do
+    @line.write(0, "abcdef".codepoints, Style::DEFAULT)
+    @line.insert(1, 2, Style::DEFAULT)
+    assert_equal "a  bcd", @line.text
+    @line.delete(1, 2, Style::DEFAULT)
+    assert_equal "abcd  ", @line.text
+  end
+
+  test "attaches combining marks to a cell" do
+    @line.write(0, "e".codepoints, Style::DEFAULT)
+    @line.combine(0, "\u0301")
+    assert_equal "e\u0301     ", @line.text
+  end
+
+  test "every change drops the cached geometry" do
+    changes = [-> { @line.write(0, [97], Style::DEFAULT) }, -> { @line.erase(0, 2, Style::DEFAULT) },
+               -> { @line.insert(0, 1, Style::DEFAULT) }, -> { @line.resize(8) }]
+    changes.each do |change|
+      @line.cache = :geometry
+      change.call
+      assert_nil @line.cache
+    end
+  end
+
+  test "slices text for a selection" do
+    @line.write(0, "abcdef".codepoints, Style::DEFAULT)
+    assert_equal "cde", @line.text(2, 3)
+  end
+end

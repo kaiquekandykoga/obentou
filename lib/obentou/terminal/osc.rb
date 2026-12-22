@@ -1,0 +1,90 @@
+# frozen_string_literal: true
+
+require "uri"
+
+module Obentou
+  class Terminal
+    # Operating system commands: "OSC code ; text".
+    module Osc
+      DYNAMIC_COLORS = { 10 => :foreground, 11 => :background, 12 => :cursor, 17 => :selection }.freeze
+      CLIPBOARD_LIMIT = 8 * 1024 * 1024
+
+      def osc(body)
+        code, text = body.split(";", 2)
+        text ||= ""
+        case code
+        when "0", "2" then change_title(text)
+        when "4" then palette_colors(text)
+        when "7" then change_cwd(text)
+        when "8" then change_link(text)
+        when "10", "11", "12", "17" then dynamic_colors(code.to_i, text)
+        when "52" then write_clipboard(text)
+        when "104" then reset_palette(text)
+        when "110", "111", "112", "117" then @palette.reset(DYNAMIC_COLORS.fetch(code.to_i - 100))
+        when "1337" then iterm_command(text)
+        end
+      end
+
+      private
+
+      def change_title(text)
+        return if text == @title
+
+        @title = text
+        emit(:title, text)
+      end
+
+      def palette_colors(text)
+        text.split(";").each_slice(2) do |index, spec|
+          index = index.to_i
+          next unless spec && index.between?(0, 255)
+
+          if spec == "?" then reply("\e]4;#{index};#{Color.to_x11(@palette[index])}\a")
+          elsif (color = Color.try_parse(spec)) then @palette[index] = color
+          end
+        end
+      end
+
+      def reset_palette(text)
+        return @palette.reset_indexed if text.empty?
+
+        text.split(";").map(&:to_i).each { |index| @palette.reset(index) if index.between?(0, 255) }
+      end
+
+      # One command can carry the values of consecutive codes.
+      def dynamic_colors(code, text)
+        text.split(";").each.with_index(code) do |spec, current|
+          name = DYNAMIC_COLORS[current] or next
+          if spec == "?" then reply("\e]#{current};#{Color.to_x11(@palette.public_send(name))}\a")
+          elsif (color = Color.try_parse(spec)) then @palette.public_send(:"#{name}=", color)
+          end
+        end
+      end
+
+      def change_cwd(text)
+        path = text[%r{\Afile://[^/]*(/.*)\z}, 1] or return
+        @cwd = URI.decode_uri_component(path)
+        emit(:cwd, @cwd)
+      rescue ArgumentError
+        nil # A malformed URI is not worth stopping for.
+      end
+
+      def change_link(text)
+        uri = text.split(";", 2)[1].to_s
+        @style = @style.with(link: uri.empty? ? nil : uri.freeze)
+        @style = Style::DEFAULT if @style == Style::DEFAULT
+      end
+
+      # Programs may write the clipboard. A request to read it is ignored,
+      # because any text shown on the screen could make that request.
+      def write_clipboard(text)
+        data = text.split(";", 2)[1].to_s
+        return if data == "?" || data.bytesize > CLIPBOARD_LIMIT
+
+        emit(:clipboard, data.unpack1("m0").force_encoding(Encoding::UTF_8).scrub)
+      rescue ArgumentError
+        nil # Not valid Base64.
+      end
+    end
+  end
+end

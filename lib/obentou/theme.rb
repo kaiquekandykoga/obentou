@@ -1,0 +1,37 @@
+# frozen_string_literal: true
+
+module Obentou
+  # A named set of colors. +ansi+ holds the first 16 palette entries.
+  Theme = Data.define(:foreground, :background, :cursor, :selection, :ansi)
+
+  class Theme
+    BUILT_IN = {
+      obentou: new(
+        foreground: 0xe8e3d9, background: 0x1b1a1f, cursor: 0xf2a65a, selection: 0x4a4458,
+        ansi: [0x2b2930, 0xe5686b, 0x8fb573, 0xe8c26a, 0x6f9fd8, 0xb98bd0, 0x6cb8b0, 0xd6d0c4,
+               0x5f5b69, 0xf58a8c, 0xacd08f, 0xf5d88f, 0x93bcec, 0xd2aae6, 0x90d4cc, 0xfaf6ee].freeze
+      ),
+      light: new(
+        foreground: 0x2f2b36, background: 0xfbf8f1, cursor: 0xc8641b, selection: 0xd9d2e6,
+        ansi: [0x2f2b36, 0xb8383c, 0x4c7a2f, 0x94690a, 0x2f64a8, 0x83489e, 0x1f7a72, 0xcfc8ba,
+               0x6e6878, 0xd3484c, 0x5e9139, 0xad7d12, 0x3f7ac4, 0x9b5db8, 0x2b928a, 0xf4efe4].freeze
+      ),
+      solarized_dark: new(
+        foreground: 0x839496, background: 0x002b36, cursor: 0x93a1a1, selection: 0x0f4b58,
+        ansi: [0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5,
+               0x002b36, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4, 0x93a1a1, 0xfdf6e3].freeze
+      ),
+      gruvbox: new(
+        foreground: 0xebdbb2, background: 0x282828, cursor: 0xebdbb2, selection: 0x504945,
+        ansi: [0x282828, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984,
+               0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2].freeze
+      )
+    }.freeze
+
+    def self.names = BUILT_IN.keys
+
+    def self.fetch(name)
+      BUILT_IN.fetch(name.to_sym) { raise ArgumentError, "unknown theme: #{name} (known: #{names.join(", ")})" }
+    end
+  end
+end
