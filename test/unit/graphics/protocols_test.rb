@@ -58,6 +58,41 @@ class GraphicsProtocolsTest < Test::Unit::TestCase
     assert_empty placements
   end
 
+  test "kitty: deletes the data of an image by its number even when it is not shown" do
+    kitty("a=t,f=24,s=1,v=1,I=7", "abc")
+    kitty("a=d,d=N,I=7")
+    @replies.clear
+    kitty("a=p,I=7")
+    assert_match(/I=7;ENOENT/, @replies)
+  end
+
+  test "kitty: keeps the data that another placement of the number uses" do
+    kitty("a=T,f=24,s=1,v=1,I=7,p=1", "abc")
+    kitty("a=p,I=7,p=2")
+    kitty("a=d,d=N,I=7,p=1")
+    assert_equal [2], placements.map(&:id)
+    @replies.clear
+    kitty("a=p,I=7,p=3")
+    assert_match(/I=7,p=3;OK/, @replies)
+  end
+
+  data("id" => "i", "id and data" => "I", "number" => "n", "number and data" => "N")
+  test "kitty: deletes nothing when the id or number is missing" do |target|
+    @terminal.feed("\ePq~\e\\ab")
+    kitty("a=T,f=24,s=1,v=1", "abc")
+    kitty("a=T,f=24,s=1,v=1,i=1", "abc")
+    kitty("a=d,d=#{target}")
+    assert_equal 3, placements.size
+  end
+
+  test "keeps a limited number of placements and removes the oldest" do
+    limit = Obentou::Terminal::GraphicsProtocols::PLACEMENT_COUNT_LIMIT
+    assert_equal 1024, limit
+    kitty("a=t,f=24,s=1,v=1,i=1,q=2", "abc")
+    (1..(limit + 2)).each { |id| kitty("a=p,i=1,p=#{id},C=1,q=2") }
+    assert_equal (3..(limit + 2)).to_a, placements.map(&:id)
+  end
+
   test "kitty: answers a query without storing anything" do
     kitty("a=q,i=31,s=1,v=1,f=24", "abc")
     assert_equal "\e_Gi=31;OK\e\\", @replies
@@ -182,6 +217,69 @@ class GraphicsProtocolsTest < Test::Unit::TestCase
   end
 end
 
+class StoreTest < Test::Unit::TestCase
+  Store = Obentou::Graphics::Store
+
+  def image(size = 3)
+    Obentou::Graphics::Image.new(width: 1, height: 1, channels: 3, pixels: "a" * size)
+  end
+
+  def numbers(store) = store.instance_variable_get(:@numbers)
+
+  test "keeps a limited number of images and removes the oldest" do
+    assert_equal 4096, Store::COUNT_LIMIT
+    store = Store.new
+    (1..(Store::COUNT_LIMIT + 2)).each { |id| store.add(image, id:, number: id) }
+    assert_equal [nil, nil], [store[1], store[2]]
+    assert_equal 3, store[3].id
+    assert_equal Store::COUNT_LIMIT, numbers(store).size
+  end
+
+  test "forgets the number of an image that is gone" do
+    store = Store.new(limit: 6)
+    store.add(image, id: 1, number: 7)
+    store.add(image(6), id: 2)
+    store.delete(2)
+    store.add(image, id: 1)
+    assert_nil store.find_by_number(7)
+    assert_empty numbers(store)
+  end
+
+  test "a number stays with the newest image that has it" do
+    store = Store.new
+    store.add(image, id: 1, number: 7)
+    newest = store.add(image, id: 2, number: 7)
+    store.delete(1)
+    assert_same newest, store.find_by_number(7)
+  end
+
+  test "counts the bytes of the images that are still there" do
+    store = Store.new(limit: 10)
+    5.times { store.add(image(6), id: 1) }
+    store.add(image(4), id: 2)
+    assert_equal [1, 2], [store[1].id, store[2].id]
+    2.times { store.delete(1) }
+    store.add(image(6), id: 3)
+    assert_equal [2, 3], [store[2].id, store[3].id]
+    store.clear
+    store.add(image(6), id: 4)
+    store.add(image(4), id: 5)
+    assert_equal [4, 5], [store[4].id, store[5].id]
+    store.add(image(1), id: 6)
+    assert_equal [nil, 5, 6], [store[4], store[5].id, store[6].id]
+  end
+
+  test "sums the bytes only once per image" do
+    sums = 0
+    images = Array.new(50) do
+      image.tap { |one| one.define_singleton_method(:bytesize) { super().tap { sums += 1 } } }
+    end
+    store = Store.new
+    images.each_with_index { |one, index| store.add(one, id: index + 1) }
+    assert_operator sums, :<=, 100
+  end
+end
+
 class ImageTest < Test::Unit::TestCase
   test "picks the animation frame for a moment" do
     frames = [["a", 100], ["b", 50]].map { |pixels, delay| Obentou::Graphics::Frame.new(pixels:, delay:) }
@@ -189,5 +287,13 @@ class ImageTest < Test::Unit::TestCase
     assert_equal([0, 0, 1, 0], [0, 99, 100, 150].map { |time| image.frame_index(time) })
     assert_equal 1, image.time_to_next_frame(99)
     assert_equal 50, image.time_to_next_frame(100)
+  end
+
+  test "stays on the last frame after the last play" do
+    frames = [["a", 100], ["b", 50]].map { |pixels, delay| Obentou::Graphics::Frame.new(pixels:, delay:) }
+    image = Obentou::Graphics::Image.new(width: 1, height: 1, channels: 1, frames:, plays: 2)
+    times = [0, 149, 150, 299, 300, 10_000]
+    assert_equal([0, 1, 0, 1, 1, 1], times.map { |time| image.frame_index(time) })
+    assert_equal([100, 1, 100, 1, nil, nil], times.map { |time| image.time_to_next_frame(time) })
   end
 end

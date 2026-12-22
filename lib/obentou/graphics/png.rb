@@ -180,8 +180,8 @@ module Obentou
       def expand(row, width)
         samples = samples(row, width)
         case @color
-        when 0 then expand_gray(samples)
-        when 2 then expand_rgb(samples)
+        when 0 then expand_gray(samples, row)
+        when 2 then expand_rgb(samples, row)
         when 3 then samples.map { |index| palette[index] || palette[0] }.join
         when 4 then samples.each_slice(2).flat_map { |gray, alpha| [gray, gray, gray, alpha] }.pack("C*")
         when 6 then samples.pack("C*")
@@ -204,32 +204,33 @@ module Obentou
         end
       end
 
-      def expand_gray(samples)
+      def expand_gray(samples, row)
         scale = @depth < 8 ? 255 / ((1 << @depth) - 1) : 1
-        clear = transparent_samples(1)&.first
-        samples.flat_map do |sample|
+        return samples.flat_map { |sample| [sample * scale] * 3 }.pack("C*") unless @transparency
+
+        clear = transparent_samples(1).first
+        samples.zip(whole_samples(samples, row)).flat_map do |sample, whole|
           gray = sample * scale
-          if clear
-            [gray, gray, gray, sample == clear ? 0 : 255]
-          else
-            [gray, gray, gray]
-          end
+          [gray, gray, gray, whole == clear ? 0 : 255]
         end.pack("C*")
       end
 
-      def expand_rgb(samples)
+      def expand_rgb(samples, row)
         return samples.pack("C*") unless @transparency
 
         clear = transparent_samples(3)
-        samples.each_slice(3).flat_map { |rgb| [*rgb, rgb == clear ? 0 : 255] }.pack("C*")
+        samples.each_slice(3).zip(whole_samples(samples, row).each_slice(3)).flat_map do |rgb, whole|
+          [*rgb, whole == clear ? 0 : 255]
+        end.pack("C*")
       end
 
+      # Only the high byte of a 16 bit sample is shown, but both are compared.
+      def whole_samples(samples, row) = @depth == 16 ? row.pack("C*").unpack("n*") : samples
+
       def transparent_samples(count)
-        return unless @transparency
         raise DecodeError, "damaged PNG transparency" if @transparency.bytesize < count * 2
 
-        values = @transparency.unpack("n#{count}")
-        @depth == 16 ? values.map { |value| value >> 8 } : values
+        @transparency.unpack("n#{count}")
       end
 
       def palette

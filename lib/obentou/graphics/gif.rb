@@ -9,6 +9,8 @@ module Obentou
       SHORTEST_DELAY = 20
       DEFAULT_DELAY = 100
       MAX_CODE = 4096
+      # Applications whose extension says how often an animation repeats.
+      LOOPING = %w[NETSCAPE2.0 ANIMEXTS1.0].freeze
       # Interlacing passes: first row and step.
       INTERLACE = [[0, 8], [4, 8], [2, 4], [1, 2]].freeze
 
@@ -32,10 +34,11 @@ module Obentou
         @canvas = Array.new(@width * @height, 0)
         @frames = []
         @control = NO_CONTROL
+        @plays = 1
         nil while read_block
         raise DecodeError, "the GIF has no image" if @frames.empty?
 
-        Image.new(width: @width, height: @height, channels: 4, frames: @frames)
+        Image.new(width: @width, height: @height, channels: 4, frames: @frames, plays: @plays)
       end
 
       private
@@ -71,6 +74,8 @@ module Obentou
 
       def read_extension
         _, label = read("CC", 2)
+        return read_application if label == 0xFF
+
         data = read_sub_blocks
         if label == 0xF9 && data.bytesize >= 4
           flags, delay, transparent = data.unpack("CvC")
@@ -81,12 +86,28 @@ module Obentou
         true
       end
 
+      def read_application
+        name = read_sub_block or return true
+        looping = LOOPING.include?(name)
+        while (block = read_sub_block)
+          id, repeats = block.unpack("Cv")
+          @plays = repeats.zero? ? nil : repeats + 1 if looping && id == 1 && repeats
+        end
+        true
+      end
+
       def read_sub_blocks
         data = "".b
-        while (size = read("C", 1).first).positive?
-          data << read("a*", size).first
+        while (block = read_sub_block)
+          data << block
         end
         data
+      end
+
+      # Returns nil at the end of the list.
+      def read_sub_block
+        size = read("C", 1).first
+        read("a*", size).first if size.positive?
       end
 
       def read_frame

@@ -110,6 +110,17 @@ class PngTest < Test::Unit::TestCase
     assert_raise(Obentou::Graphics::DecodeError) { Png.decode(file) }
   end
 
+  test "compares whole 16 bit samples with the transparent color" do
+    extra = Png.chunk("tRNS", [0x0100].pack("n"))
+    gray = encode(2, 1, [0, 0x0100, 0x0110].pack("Cn2"), depth: 16, color: 0, extra:)
+    assert_equal [1, 1, 1, 0, 1, 1, 1, 255], Png.decode(gray).pixels.bytes
+
+    samples = [0x0100, 0x0200, 0x0300, 0x0100, 0x0200, 0x0301]
+    extra = Png.chunk("tRNS", samples.first(3).pack("n3"))
+    rgb = encode(2, 1, [0, *samples].pack("Cn6"), depth: 16, color: 2, extra:)
+    assert_equal [1, 2, 3, 0, 1, 2, 3, 255], Png.decode(rgb).pixels.bytes
+  end
+
   test "rejects damaged and oversized files" do
     assert_raise(Obentou::Graphics::DecodeError) { Png.decode("not a png") }
     assert_raise(Obentou::Graphics::DecodeError) { Png.decode(encode(2, 2, "\0")) }

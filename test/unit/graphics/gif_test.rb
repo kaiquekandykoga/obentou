@@ -57,6 +57,42 @@ class GifTest < Test::Unit::TestCase
     assert_equal [RED] * 4, pixels(image.frames[0])
   end
 
+  def application(name, *blocks)
+    ["!\xFF".b, *[name, *blocks].map { |block| [block.bytesize].pack("C") + block }, "\0"].join
+  end
+
+  def plays(*extensions)
+    Gif.decode(gif(*extensions, frame([0, 0, 0, 0]), frame([1, 1, 1, 1]))).plays
+  end
+
+  test "plays an animation once unless the file says more" do
+    assert_equal 1, plays
+    assert_equal 1, plays(application("XMP DataXMP", "\1\5\0"))
+  end
+
+  data("NETSCAPE2.0" => "NETSCAPE2.0", "ANIMEXTS1.0" => "ANIMEXTS1.0")
+  test "reads how often an animation repeats" do |name|
+    assert_nil plays(application(name, "\1\0\0"))
+    assert_equal 2, plays(application(name, "\1\1\0"))
+    assert_equal 0x0104, plays(application(name, "\1\3\1"))
+  end
+
+  test "finds the repetitions behind another block" do
+    assert_equal 4, plays(application("NETSCAPE2.0", "\2\0\0\1\0", "\1\3\0"))
+  end
+
+  data("no block" => [], "empty data" => ["\1"], "short data" => ["\1\0"], "other block" => ["\2\0\0\0\0"])
+  test "ignores a damaged repetition" do |blocks|
+    assert_equal 1, plays(application("NETSCAPE2.0", *blocks))
+  end
+
+  test "ignores an application extension without a name or an end" do
+    assert_equal 1, plays("!\xFF\0".b)
+    file = gif(frame([0, 0, 0, 0]), frame([1, 1, 1, 1])).chop + application("NETSCAPE2.0", "\1\0\0").byteslice(0, 16)
+    image = Gif.decode(file)
+    assert_equal [2, 1], [image.frames.size, image.plays]
+  end
+
   test "rejects damaged files" do
     assert_raise(Obentou::Graphics::DecodeError) { Gif.decode("GIF89a") }
     assert_raise(Obentou::Graphics::DecodeError) { Gif.decode(gif) }

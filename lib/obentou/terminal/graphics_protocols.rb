@@ -6,6 +6,7 @@ module Obentou
     module GraphicsProtocols
       PAYLOAD_LIMIT = 256 * 1024 * 1024
       PLACEMENT_LIMIT = 512 * 1024 * 1024
+      PLACEMENT_COUNT_LIMIT = 1024
       # The most columns or rows that a program can ask an image to cover.
       MAX_CELLS = 1000
 
@@ -42,15 +43,17 @@ module Obentou
         placements = @screen.placements
         placements.reject! { |other| replaces?(placement, other) }
         placements << placement
-        placements.shift while placements.size > 1 && placements.sum { |other| other.image.bytesize } > PLACEMENT_LIMIT
+        placements.shift if placements.size > PLACEMENT_COUNT_LIMIT
+        size = placements.sum { |other| other.image.bytesize }
+        size -= placements.shift.image.bytesize while placements.size > 1 && size > PLACEMENT_LIMIT
       end
 
       # A program that plays a video draws every picture in the same place.
       def replaces?(new, old)
         return old.image.id == new.image.id && old.id == new.id if new.image.id && new.id.positive?
 
-        old.id.zero? && old.z == new.z && [old.row, old.col, old.cols,
-                                           old.rows] == [new.row, new.col, new.cols, new.rows]
+        old.row == new.row && old.col == new.col && old.cols == new.cols && old.rows == new.rows &&
+          old.id.zero? && old.z == new.z
       end
 
       def move_past(placement, move)
@@ -214,13 +217,14 @@ module Obentou
 
         ids = selected.map { |placement| placement.image.id }
         ids << command.id if target == "I"
+        ids << @images.find_by_number(command.number)&.id if target == "N"
         (ids.compact.uniq - others.map { |placement| placement.image.id }).each { |id| @images.delete(id) }
       end
 
       def kitty_target?(placement, target, command)
         case target
         when "a" then placement.last_row >= @screen.base
-        when "i" then placement.image.id == command.id && matches_placement_id?(placement, command)
+        when "i" then command.id && placement.image.id == command.id && matches_placement_id?(placement, command)
         when "n"
           image = @images.find_by_number(command.number)
           image && placement.image.equal?(image) && matches_placement_id?(placement, command)
