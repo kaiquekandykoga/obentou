@@ -113,8 +113,12 @@ jobs:
           envs: OBENTOU_REQUIRE_DISPLAY
           usesh: true
           copyback: false
-          # There is no package of SDL2_image, which is optional.
+          # There is no package of SDL2_image, which is optional. The software
+          # driver of mesa-dri stops at OpenGL 2.1; mesa-dri-gallium replaces it,
+          # so it has to come last.
           prepare: |
+            set -e
             pkg install -y ruby rubygem-rake rubygem-test-unit sdl2 freetype2 harfbuzz fontconfig \
               dejavu noto-emoji xorg-vfbserver xauth mesa-dri
+            pkg install -y mesa-dri-gallium
           run: sh .github/test-bsd.sh
