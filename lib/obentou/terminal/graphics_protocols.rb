@@ -12,13 +12,6 @@ module Obentou
       # The most columns or rows that a program can ask an image to cover.
       MAX_CELLS = 1000
 
-      def dcs(prefix, params, intermediates, final, data)
-        case prefix + intermediates + final
-        when "q" then draw_sixel(params, data)
-        when "$q" then reply("\eP0$r\e\\") # Setting reports are not supported.
-        end
-      end
-
       def apc(body)
         return unless body.start_with?("G") && (body.byteindex(";") || body.bytesize) <= CONTROL_LIMIT
 

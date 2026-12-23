@@ -167,7 +167,7 @@ class TerminalTest < Test::Unit::TestCase
 
   test "answers status and attribute requests" do
     feed("\e[2;3H\e[6n\e[5n\e[c\e[>c")
-    assert_equal "\e[2;3R\e[0n\e[?62;4;22c\e[>1;100;0c", @replies
+    assert_equal "\e[2;3R\e[0n\e[?62;4;22;52c\e[>1;100;0c", @replies
   end
 
   test "reports modes" do

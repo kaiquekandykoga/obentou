@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "screen/commands"
 require_relative "screen/editing"
 require_relative "screen/image_cutting"
 require_relative "screen/last_character"
@@ -7,6 +8,7 @@ require_relative "screen/last_character"
 module Obentou
   # The grid of cells, its cursor, its scrollback history and the images on it.
   class Screen
+    include Commands
     include Editing
     include ImageCutting
     include LastCharacter
@@ -25,6 +27,7 @@ module Obentou
       @history = []
       @lines = Array.new(rows) { Line.new(cols) }
       @placements = []
+      @commands = []
       @x = @y = @base = @scroll_offset = 0
       @autowrap = true
       @at_end = false
@@ -149,7 +152,7 @@ module Obentou
       count = count.clamp(0, @bottom - from + 1)
       return if count.zero?
 
-      from.zero? ? scroll_into_history(count) : move_placements(from, -count)
+      from.zero? ? scroll_into_history(count) : move_marks(from, -count)
       unwrap_above(from) unless from.zero?
       @lines[@bottom].unwrap
       count.times do
@@ -157,14 +160,14 @@ module Obentou
         push_history(line) if from.zero?
         @lines.insert(@bottom, Line.new(@cols, style))
       end
-      drop_lost_placements if from.zero?
+      drop_lost_marks if from.zero?
     end
 
     def scroll_down(count, style, from: @top)
       count = count.clamp(0, @bottom - from + 1)
       return if count.zero?
 
-      move_placements(from, count)
+      move_marks(from, count)
       unwrap_above(from)
       count.times do
         @lines.delete_at(@bottom)
@@ -185,7 +188,7 @@ module Obentou
 
       # Deleting at the first row is an edit: nothing goes to the history.
       count = count.clamp(0, @bottom - @y + 1)
-      move_placements(@y, -count)
+      move_marks(@y, -count)
       unwrap_above(@y)
       @lines[@bottom].unwrap
       count.times do
@@ -205,7 +208,7 @@ module Obentou
     def clear_history
       @history.clear
       @scroll_offset = 0
-      drop_lost_placements
+      drop_lost_marks
     end
 
     # -- Viewport ----------------------------------------------------------
@@ -323,7 +326,20 @@ module Obentou
         below = @base + @bottom
         @placements.each { |placement| placement.row += count if placement.row > below }
       end
+      push_commands(count) if @last_command && @bottom < @rows - 1
       @base += count
+    end
+
+    # Images and commands stay on their text.
+    def move_marks(from, count)
+      move_placements(from, count)
+      move_commands(from, count) if @last_command
+    end
+
+    # This runs for every line that scrolls.
+    def drop_lost_marks
+      drop_lost_placements unless @placements.empty?
+      drop_lost_commands unless @commands.empty?
     end
 
     # Returns where the +positions+ are now, and so does resize_with_reflow.
@@ -358,6 +374,7 @@ module Obentou
       top = top.clamp(cursor_row - rows + 1, cursor_row)
       keep_view(top - reflow.locate(older - @scroll_offset, 0).first)
       relocate_placements(reflow, first)
+      relocate_commands(reflow, first)
       split_at(lines, top, cols, rows)
       positions.map do |x, y|
         row, x = reflow.locate(older + y, x)
@@ -374,6 +391,7 @@ module Obentou
     def split_at(lines, top, cols, rows)
       @base += top - @history.size
       @placements.reject! { |placement| placement.row >= @base + rows }
+      @commands.pop while @commands.any? && @commands.last.prompt[0] >= @base + rows
       @history = lines.first(top)
       @lines = lines[top, rows] || []
       @lines.last&.unwrap if lines.size > top + rows
@@ -384,7 +402,7 @@ module Obentou
       excess = @history.size - @history_limit
       @history.shift(excess) if excess.positive?
       @scroll_offset = @scroll_offset.clamp(0, @history.size)
-      drop_lost_placements
+      drop_lost_marks
     end
 
     def relocate_placements(reflow, first)

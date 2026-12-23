@@ -28,6 +28,16 @@ module Obentou
       )
     }.freeze
 
+    # Weights of red, green and blue: how bright each of them looks.
+    LUMINANCE = [0.2126, 0.7152, 0.0722].freeze
+    private_constant :LUMINANCE
+
+    # Whether light text belongs on the background.
+    def dark?
+      parts = [16, 8, 0].map { |shift| (background >> shift) & 0xFF }
+      parts.zip(LUMINANCE).sum { |part, weight| part * weight } < 0x80
+    end
+
     def self.names = BUILT_IN.keys
     def self.default = fetch(:light)
 

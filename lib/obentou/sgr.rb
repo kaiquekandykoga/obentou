@@ -19,7 +19,26 @@ module Obentou
         attributes == Style::DEFAULT.to_h ? Style::DEFAULT : Style.new(**attributes)
       end
 
+      # The parameters that make +style+ out of the default one, as xterm reports
+      # them. Its link has no parameter.
+      def describe(style)
+        codes = SET.filter_map { |code, flag| code if style.flags.anybits?(flag) && code != 6 }
+        codes << (style.underline == 1 ? 4 : "4:#{style.underline}") if style.underline.positive?
+        codes << describe_color(style.fg, 38, 30, 90) << describe_color(style.bg, 48, 40, 100)
+        codes << describe_color(style.underline_color, 58)
+        [0, *codes.compact].join(";")
+      end
+
       private
+
+      # The first 16 colors have codes of their own, except for underlines.
+      def describe_color(color, code, dark = nil, bright = nil)
+        return unless color
+        return "#{code}:2::#{[16, 8, 0].map { |shift| (color >> shift) & 0xFF }.join(":")}" if color >= Color::DIRECT
+        return "#{code}:5:#{color}" if dark.nil? || color > 15
+
+        color < 8 ? dark + color : bright + color - 8
+      end
 
       def apply_part(attributes, part, rest)
         code, *sub = part.split(":", -1)

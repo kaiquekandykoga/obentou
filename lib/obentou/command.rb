@@ -1,0 +1,32 @@
+# frozen_string_literal: true
+
+module Obentou
+  # A command that the user gave to a shell, as its shell integration (OSC 133)
+  # tells it. Positions are [absolute row, column], or nil when unknown: where the
+  # prompt, the input and the output begin, and where the output ends.
+  class Command
+    attr_accessor :prompt, :input, :output, :finish, :exit_status, :started_at, :finished_at, :click
+
+    # +click+ tells how a click moves the cursor in the input: :line for the keys
+    # of the cursor, :events for an event of the mouse, or nil.
+    def initialize(prompt, click: nil)
+      @prompt = prompt
+      @click = click
+    end
+
+    # Seconds, or nil while it runs.
+    def duration = (finished_at - started_at if started_at && finished_at)
+
+    def failed? = !finish.nil? && !exit_status.nil? && !exit_status.zero?
+    def running? = !output.nil? && finish.nil?
+    def at_prompt? = !input.nil? && output.nil? && finish.nil?
+
+    # Replaces each known position by what the block returns for it.
+    def move
+      @prompt &&= yield(@prompt)
+      @input &&= yield(@input)
+      @output &&= yield(@output)
+      @finish &&= yield(@finish)
+    end
+  end
+end

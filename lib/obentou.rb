@@ -7,11 +7,15 @@ module Obentou
   class Error < StandardError; end
 
   # These need system libraries or a PTY, so they wait until they are used.
+  autoload :Alerts, "#{__dir__}/obentou/alerts"
   autoload :App, "#{__dir__}/obentou/app"
+  autoload :Appearance, "#{__dir__}/obentou/appearance"
   autoload :Cli, "#{__dir__}/obentou/cli"
   autoload :Doctor, "#{__dir__}/obentou/doctor"
   autoload :Font, "#{__dir__}/obentou/font"
+  autoload :Notifier, "#{__dir__}/obentou/notifier"
   autoload :Session, "#{__dir__}/obentou/session"
+  autoload :ThemeSwitch, "#{__dir__}/obentou/theme_switch"
   autoload :Window, "#{__dir__}/obentou/window"
 
   # The entry point of configuration files.
@@ -30,6 +34,7 @@ require_relative "obentou/parser"
 require_relative "obentou/line"
 require_relative "obentou/graphics"
 require_relative "obentou/reflow"
+require_relative "obentou/command"
 require_relative "obentou/screen"
 require_relative "obentou/terminal"
 require_relative "obentou/gpu"

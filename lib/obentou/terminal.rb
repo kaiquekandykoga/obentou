@@ -3,6 +3,10 @@
 require_relative "terminal/modes"
 require_relative "terminal/csi"
 require_relative "terminal/osc"
+require_relative "terminal/keyboard"
+require_relative "terminal/device_control"
+require_relative "terminal/notifications"
+require_relative "terminal/shell_integration"
 require_relative "terminal/graphics_protocols"
 
 module Obentou
@@ -11,6 +15,10 @@ module Obentou
   class Terminal
     include Csi
     include Osc
+    include Keyboard
+    include DeviceControl
+    include Notifications
+    include ShellIntegration
     include GraphicsProtocols
 
     SavedCursor = Data.define(:style, :charsets, :charset, :origin)
@@ -25,15 +33,19 @@ module Obentou
     TAB_WIDTH = 8
     MIN_COLS = 2 # A wide character has to fit.
 
-    attr_reader :screen, :palette, :title, :cwd, :cursor_shape, :cell_width, :cell_height, :images
+    attr_reader :screen, :palette, :title, :cwd, :cursor_shape, :cell_width, :cell_height, :images,
+                :progress
 
-    def initialize(cols:, rows:, history_limit: 10_000, palette: Palette.new)
+    # +clock+ returns seconds and never goes back.
+    def initialize(cols:, rows:, history_limit: 10_000, palette: Palette.new,
+                   clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
       cols = [cols, MIN_COLS].max
       rows = [rows, 1].max
       @primary = Screen.new(cols:, rows:, history_limit:)
       @alternate = Screen.new(cols:, rows:)
       @screen = @primary
       @palette = palette
+      @clock = clock
       @parser = @active_parser = Parser.new(self)
       @images = Graphics::Store.new
       @cell_width = 8
@@ -52,7 +64,8 @@ module Obentou
     # Called with bytes that must be sent to the program.
     def on_reply(&block) = @on_reply = block
 
-    # Called with a name and arguments: :title, :bell, :cwd, :clipboard.
+    # Called with a name and arguments: :title, :bell, :cwd, :clipboard,
+    # :notification, :progress, :command_finished.
     def on_event(&block) = @on_event = block
 
     def feed(bytes) = @parser.feed(bytes)
@@ -313,6 +326,8 @@ module Obentou
       @tab_columns = cols
       @tail = nil # The last cluster, while text can still continue it.
       @kitty_command = nil
+      reset_keyboard
+      @notifications = {}
       reset_cursor_shape
     end
 
@@ -333,6 +348,7 @@ module Obentou
       @screen = @primary
       @palette.apply(@palette.theme)
       @images.clear
+      remove_progress
       reset_state
     end
 
