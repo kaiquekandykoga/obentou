@@ -245,12 +245,12 @@ find_installed() {
 
 # Only when nothing has to be repaired. The command starts the program with the Ruby that was found.
 current() {
-  [ -n "$commit" ] && [ "$commit" = "$installed_commit" ] && ! required_missing && complete &&
+  [ -n "$commit" ] && [ "$commit" = "$installed_commit" ] && ! required_missing && intact &&
     [ -x "$command" ] && [ "$(cat "$command")" = "$(command_text)" ] &&
     "$command" --version </dev/null >/dev/null 2>&1
 }
 
-complete() {
+intact() {
   if [ "$system" = macos ]; then
     [ -x "$target/Contents/MacOS/launch" ] && [ "$(readlink "$link")" = "$ruby" ]
   else
