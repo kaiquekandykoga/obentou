@@ -6,6 +6,7 @@ module Obentou
   module Native
     class MissingLibrary < Error; end
 
+    autoload :CoreFoundation, "#{__dir__}/native/core_foundation"
     autoload :FreeType, "#{__dir__}/native/freetype"
     autoload :Gl, "#{__dir__}/native/gl"
     autoload :HarfBuzz, "#{__dir__}/native/harfbuzz"

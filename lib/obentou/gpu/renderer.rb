@@ -21,7 +21,12 @@ module Obentou
       # In pixels of an image. A part that ends this close to a pixel does not touch it.
       ROUNDING_ERROR = 1e-3
 
-      attr_reader :fonts
+      # What needs glyphs, and so has to be built before the atlases are used.
+      # Apart from the cached rows, it is in pieces: [y, rectangles].
+      Frame = Data.define(:rows, :cursor, :highlighted_text, :overlay)
+
+      # +next_frame_in+ tells the milliseconds until something that moves needs another frame, or is nil.
+      attr_reader :fonts, :next_frame_in
 
       def initialize
         Gl.load
@@ -47,29 +52,27 @@ module Obentou
         @builder = nil
       end
 
-      # Milliseconds until an animation needs another frame, or nil.
-      def next_frame_in = @images.next_frame_in
-
       # True when the last frame had text that blinks.
       def blinking? = @blinking
 
       def draw(terminal, view)
         prepare(terminal)
-        rows, cursor = build_frame(terminal, view)
-        @blinking = rows.any?(&:blinking)
+        frame = build_frame(terminal, view)
+        @blinking = frame.rows.any?(&:blinking)
         upload_atlases
         placements = terminal.screen.visible_placements
         @images.prepare(placements.map(&:image), view.time)
+        @next_frame_in = [@images.next_frame_in, @overlay.next_frame_in(view)].compact.min
         lowest, below, above = layers(placements)
 
         clear(terminal.palette.background, view)
         draw_placements(lowest, terminal.screen, view)
-        draw_rows(rows, :backgrounds, view)
+        draw_pieces(pieces_of(frame.rows, :backgrounds), view)
         draw_placements(below, terminal.screen, view)
-        draw_selection(view)
-        draw_rows(rows, :glyphs, view)
+        draw_pieces(selection(view) + @overlay.highlights(terminal.screen.visible_lines, view), view)
+        draw_pieces(pieces_of(frame.rows, :glyphs) + frame.highlighted_text, view)
         draw_placements(above, terminal.screen, view)
-        draw_overlay(cursor, terminal.screen.y + terminal.screen.scroll_offset, view)
+        draw_pieces(frame.cursor + frame.overlay, view)
       end
 
       # Draws to an image instead of the window.
@@ -143,24 +146,33 @@ module Obentou
 
         @palette = terminal.palette
         @builder = RowBuilder.new(@fonts, @palette)
+        @overlay = Overlay.new(@fonts, @palette, @builder)
       end
 
-      # Returns the rows and the rectangles of the cursor. When the atlas is
-      # full, it starts over with only the glyphs of this frame. If even those
-      # do not fit, some are left out, until the frame changes.
+      # When the atlas is full, it starts over with only the glyphs of this frame.
+      # If even those do not fit, some are left out, until the frame changes.
       def build_frame(terminal, view)
-        frame = [build_rows(terminal), build_cursor(terminal, view)]
+        frame = build_parts(terminal, view)
         return frame if !@fonts.full? || @crowded == contents(frame, view)
 
         @fonts.start_over
-        frame = [build_rows(terminal), build_cursor(terminal, view)]
+        frame = build_parts(terminal, view)
         @crowded = @fonts.full? ? contents(frame, view) : nil
         frame
       end
 
+      def build_parts(terminal, view)
+        screen = terminal.screen
+        Frame.new(rows: build_rows(terminal), cursor: build_cursor(terminal, view),
+                  highlighted_text: @overlay.highlighted_text(screen.visible_lines, view),
+                  overlay: @overlay.build(view, screen.cols, screen.rows))
+      end
+
       # Identifies what needs glyphs. The cursor is not part of it, so that its
       # blinking does not build a crowded screen again.
-      def contents((rows, _), view) = [rows.map(&:object_id), view.preedit]
+      def contents(frame, view)
+        [frame.rows.map(&:object_id), view.preedit, view.highlights, view.labels, view.bar]
+      end
 
       def build_rows(terminal)
         version = [@fonts.object_id, @fonts.generation, @palette.object_id, @palette.version]
@@ -193,12 +205,14 @@ module Obentou
         Gl.clear(Gl::COLOR_BUFFER_BIT)
       end
 
-      def draw_rows(rows, layer, view)
-        data = rows.map(&layer)
-        offsets = data.each_with_index.map do |quads, index|
-          [(index * @fonts.cell_height).to_f].pack("f") * (quads.bytesize / RowBuilder::QUAD_SIZE)
-        end
-        draw_quads(data.join, offsets.join, view)
+      def pieces_of(rows, layer)
+        rows.each_with_index.map { |row, index| [index * @fonts.cell_height, row.public_send(layer)] }
+      end
+
+      # Draws rectangles that are relative to a y of their own, all in one call.
+      def draw_pieces(pieces, view)
+        offsets = pieces.map { |y, quads| [y.to_f].pack("f") * (quads.bytesize / RowBuilder::QUAD_SIZE) }
+        draw_quads(pieces.map(&:last).join, offsets.join, view)
       end
 
       def draw_quads(data, offsets, view)
@@ -227,12 +241,6 @@ module Obentou
       def upload(buffer, data)
         Gl.bind_buffer(Gl::ARRAY_BUFFER, buffer)
         Gl.buffer_data(Gl::ARRAY_BUFFER, data.bytesize, data, Gl::STREAM_DRAW)
-      end
-
-      # Draws rectangles that all belong to one row.
-      def draw_overlay(quads, row, view)
-        count = quads.bytesize / RowBuilder::QUAD_SIZE
-        draw_quads(quads, [(row * @fonts.cell_height).to_f].pack("f") * count, view)
       end
 
       def in_drawing_order(placements)
@@ -300,28 +308,30 @@ module Obentou
         [left, top, [right, left].max, [bottom, top].max]
       end
 
-      def draw_selection(view)
+      def selection(view)
         width = @fonts.cell_width
         height = @fonts.cell_height
-        quads = view.selection.map do |_, column, count|
-          @builder.rectangle(column * width, 0, count * width, height, @palette.selection)
+        view.selection.map do |row, column, count|
+          [row * height, @builder.rectangle(column * width, 0, count * width, height, @palette.selection)]
         end
-        draw_quads(quads.join, view.selection.map { |row, _| (row * height).to_f }.pack("f*"), view)
       end
 
-      # Returns the rectangles of the cursor or of unfinished text.
+      # The cursor, or in its place unfinished text, unless that belongs to the bar.
       def build_cursor(terminal, view)
         screen = terminal.screen
-        return "" if screen.y + screen.scroll_offset >= screen.rows
-        return preedit_quads(screen, view.preedit) if view.preedit
-        return "" unless view.cursor && terminal.cursor_visible?
+        row = screen.y + screen.scroll_offset
+        return [] if row >= screen.rows
+
+        y = row * @fonts.cell_height
+        return [[y, @overlay.preedit(view.preedit, screen.x, screen.cols)]] if view.preedit && !view.bar
+        return [] unless view.cursor && terminal.cursor_visible?
 
         line = screen.lines[screen.y]
         column = screen.x
         # After a wide character in the last columns, the cursor is on its second half.
         column -= 1 if column.positive? && line.spacer?(column)
         width = @fonts.cell_width * (line.spacer?(column + 1) ? 2 : 1)
-        cursor_quads(terminal.cursor_shape, line, column, width, view.focused)
+        [[y, cursor_quads(terminal.cursor_shape, line, column, width, view.focused)]]
       end
 
       def cursor_quads(shape, line, column, width, focused)
@@ -346,24 +356,6 @@ module Obentou
         [[x, 0, width, thickness], [x, height - thickness, width, thickness],
          [x, 0, thickness, height], [x + width - thickness, 0, thickness, height]]
           .map { |rectangle| @builder.rectangle(*rectangle, color) }.join
-      end
-
-      # Text that would leave the screen starts further to the left. Of a text
-      # that is longer than a row, the end is visible, where the user writes.
-      def preedit_quads(screen, preedit)
-        clusters = preedit.each_grapheme_cluster.to_a
-        room = screen.cols - clusters.sum { |cluster| Width.of(cluster) }
-        room += Width.of(clusters.shift) while room.negative?
-        x = screen.x.clamp(0, room) * @fonts.cell_width
-        clusters.flat_map do |cluster|
-          width = Width.of(cluster) * @fonts.cell_width
-          char = cluster.length == 1 ? cluster.ord : cluster
-          left = x
-          x += width
-          [@builder.rectangle(left, 0, width, @fonts.cell_height, @palette.background),
-           @builder.rectangle(left, @fonts.underline_y, width, @fonts.line_thickness, @palette.cursor),
-           @builder.character(char, Style::DEFAULT, @palette.foreground, left)]
-        end.join
       end
     end
   end

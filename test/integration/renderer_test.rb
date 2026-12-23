@@ -68,6 +68,29 @@ module RendererHelpers
   end
 
   def solid(*color) = picture(1, 1, channels: 3) { color }
+
+  # Uses an atlas with room for only a few glyphs.
+  def with_small_atlas(size: 20, atlas_size: 64)
+    fonts = @fonts
+    @fonts = Obentou::Font::Collection.new(size:, atlas_size:)
+    yield
+  ensure
+    @fonts.close
+    @fonts = fonts
+    @fonts.start_over # The small atlas has replaced its glyphs on the texture.
+  end
+
+  # How many calls draw a frame.
+  def draw_calls(**)
+    count = 0
+    library = Obentou::Native::Gl
+    original = library.method(:draw_arrays_instanced)
+    library.define_singleton_method(:draw_arrays_instanced) { |*values| original.call(*values).tap { count += 1 } }
+    draw(**)
+    count
+  ensure
+    library.define_singleton_method(:draw_arrays_instanced, original)
+  end
 end
 
 class RendererTest < Test::Unit::TestCase
@@ -196,17 +219,6 @@ class RendererTest < Test::Unit::TestCase
   # Every character once, enough to fill the screen.
   LETTERS = [*"A".."Z", *"a".."z", *"À".."Ö", *"Ø".."ö", *"ø".."ÿ"].first(100).join.freeze
 
-  # Uses an atlas with room for only a few glyphs.
-  def with_small_atlas(size: 20, atlas_size: 64)
-    fonts = @fonts
-    @fonts = Obentou::Font::Collection.new(size:, atlas_size:)
-    yield
-  ensure
-    @fonts.close
-    @fonts = fonts
-    @fonts.start_over # The small atlas has replaced its glyphs on the texture.
-  end
-
   def cells_of_screen = (0...20).to_a.product((0...5).to_a).map { |col, row| cell_colors(col, row) }
 
   test "leaves out the glyphs that do not fit on the atlas" do
@@ -328,18 +340,6 @@ class RendererTest < Test::Unit::TestCase
       @image.pixels
     end
     assert_true pictures[0] == pictures[1], "the end is cut off"
-  end
-
-  # How many calls draw a frame.
-  def draw_calls(**)
-    count = 0
-    library = Obentou::Native::Gl
-    original = library.method(:draw_arrays_instanced)
-    library.define_singleton_method(:draw_arrays_instanced) { |*values| original.call(*values).tap { count += 1 } }
-    draw(**)
-    count
-  ensure
-    library.define_singleton_method(:draw_arrays_instanced, original)
   end
 
   test "draws a selection of any height with one call" do
@@ -686,5 +686,265 @@ class RendererImageTest < Test::Unit::TestCase
     draw(time: 5000)
     assert_equal 0x00ff00, cell(0, 0)
     assert_nil self.class.renderer.next_frame_in
+  end
+end
+
+class RendererOverlayTest < Test::Unit::TestCase
+  include RendererHelpers
+
+  THEMES = { "light" => :light, "dark" => :obentou }.freeze
+  PADDING = 8
+
+  def use_theme(name) = @terminal.palette.apply(Obentou::Theme.fetch(name))
+
+  def background = @terminal.palette.background
+
+  # From 1 (the same) to 21 (black on white), as in WCAG 2.
+  def contrast(one, other)
+    low, high = [one, other].map do |color|
+      [[16, 0.2126], [8, 0.7152], [0, 0.0722]].sum do |shift, weight|
+        weight * ((((color >> shift) & 0xFF) / 255.0)**2.2)
+      end
+    end.minmax
+    (high + 0.05) / (low + 0.05)
+  end
+
+  # How clear the text of a cell is on the color of the corner of the cell.
+  def clearness(col, row)
+    colors = cell_colors(col, row)
+    colors.uniq.map { |color| contrast(color, colors.first) }.max
+  end
+
+  data(THEMES)
+  test "highlights matches, and the current one more" do |theme|
+    use_theme(theme)
+    draw(highlights: [[1, 2, 3, :match], [2, 0, 2, :current]])
+    match = cell(2, 1)
+    current = cell(0, 2)
+    assert_equal [background, match, match, background], [cell(1, 1), cell(3, 1), cell(4, 1), cell(5, 1)]
+    assert_equal [current, background], [cell(1, 2), cell(2, 2)]
+    assert_equal 4, [background, match, current, @terminal.palette.selection].uniq.size
+    assert_operator contrast(current, background), :>, contrast(match, background)
+  end
+
+  data("light" => [:light, ""], "dark" => [:obentou, ""], "inverse in light" => [:light, "7"],
+       "inverse in dark" => [:obentou, "7"], "yellow" => [:light, "38;2;255;226;122"], "faint" => [:obentou, "2"],
+       "orange" => [:obentou, "38;2;255;160;51"], "colored" => [:obentou, "30;44"])
+  test "highlighted text is readable, whatever its colors are" do |(theme, params)|
+    use_theme(theme)
+    @terminal.feed("\e[#{params}mW弁")
+    %i[match current].each do |kind|
+      draw(highlights: [[0, 0, 3, kind]])
+      [0, 1].each { |col| assert_operator clearness(col, 0), :>=, 3, "#{kind} #{col}" }
+    end
+  end
+
+  test "highlights keep the colors of text that is readable on them" do
+    use_theme(:light)
+    @terminal.feed("\e[38;2;0;0;160m█")
+    draw(highlights: [[0, 0, 1, :match]])
+    assert_equal 0x0000a0, cell(0, 0)
+  end
+
+  test "highlighted text that is secret stays so" do
+    @terminal.feed("\e[8;7mW")
+    draw(highlights: [[0, 0, 1, :current]])
+    assert_equal 1, cell_colors(0, 0).uniq.size
+  end
+
+  test "highlights belong to the visible rows" do
+    @terminal.feed("\e[7m \e[0m#{"\r\n" * 7}")
+    @terminal.screen.scroll_viewport(100)
+    draw(highlights: [[0, 0, 1, :match]])
+    assert_not_equal background, cell(0, 0)
+    assert_not_equal @terminal.palette.foreground, cell(0, 0)
+  end
+
+  data(THEMES)
+  test "a hint is clear on top of the text" do |theme|
+    use_theme(theme)
+    @terminal.feed("███\r\n███")
+    draw(labels: [[0, 1, "a", :hint]])
+    assert_equal @terminal.palette.foreground, cell(0, 0)
+    assert_equal @terminal.palette.foreground, cell(2, 0)
+    assert_equal @terminal.palette.foreground, cell(1, 1)
+    corner = cell_colors(1, 0).first
+    assert_operator contrast(corner, 0x000000), :>, 9
+    assert_operator clearness(1, 0), :>=, 7
+  end
+
+  data(THEMES)
+  test "a note is faint text on the background" do |theme|
+    use_theme(theme)
+    @terminal.feed("███W")
+    draw(labels: [[0, 1, "W", :note]])
+    assert_equal background, cell_colors(1, 0).first
+    assert_operator clearness(1, 0), :<, clearness(3, 0)
+    assert_operator clearness(1, 0), :>=, 2.5
+  end
+
+  test "labels are cut off at the right edge" do
+    draw(labels: [[0, 18, "弁当", :hint], [1, 19, "弁", :hint], [2, 25, "a", :hint], [9, 0, "a", :hint]])
+    label = cell_colors(18, 0).first
+    assert_not_equal background, label
+    edge = 20 * @fonts.cell_width
+    assert_equal([[background] * 5] * 2, [0, 1].map { |row| Array.new(5) { |x| pixel(edge + x, (row * 24) + 5) } })
+    assert_equal [background], cell_colors(19, 1).uniq
+    assert_equal [background], cell_colors(0, 4).uniq
+  end
+
+  test "labels show broken text and control characters without harm" do
+    assert_nothing_raised { draw(labels: [[0, 0, "a\xFF\n\tb", :note]], bar: ["\xFF\e[31m", 2]) }
+  end
+
+  # The colors of a row of the grid, from the left edge of the window to the right one.
+  def line_of_window(row, y = 0)
+    (0...WIDTH).map { |x| pixel(x, PADDING + (row * @fonts.cell_height) + y) }
+  end
+
+  data(THEMES)
+  test "the bar covers the last row across the window" do |theme|
+    use_theme(theme)
+    @terminal.feed("\e[5;1H#{"█" * 20}")
+    draw(bar: ["find", nil], padding: PADDING)
+    colors = line_of_window(4).uniq
+    assert_equal 1, colors.size
+    assert_operator contrast(colors.first, background), :>, 5
+    assert_equal [background], line_of_window(3, @fonts.cell_height - 1).uniq
+    assert_operator (0...HEIGHT).map { |y| pixel(PADDING + (@fonts.cell_width / 2), y) }.uniq.size, :>, 1
+  end
+
+  test "the bar has a cursor" do
+    draw(bar: ["ab", 1])
+    with_cursor = @image.pixels
+    x = @fonts.cell_width
+    y = 4 * @fonts.cell_height
+    cursor = pixel(x, y)
+    assert_not_equal pixel(x - 1, y), cursor
+    assert_equal cursor, pixel(x, y + @fonts.cell_height - 1)
+    draw(bar: ["ab", nil])
+    assert_false with_cursor == @image.pixels
+    assert_not_equal cursor, pixel(x, y)
+  end
+
+  data("no cursor" => ["#{"x" * 30}#{"ab" * 10}", nil, "ab" * 10, nil],
+       "cursor at the end" => ["#{"x" * 30}#{"ab" * 9}c", 49, "#{"ab" * 9}c", 19],
+       "cursor at the start" => ["cd#{"ab" * 20}", 0, "cd#{"ab" * 9}", 0],
+       "cursor in the middle" => ["#{"x" * 10}cd#{"ab" * 20}", 10, "cd#{"ab" * 9}", 0],
+       "half of a wide character" => ["弁#{"x" * 18}", 20, " #{"x" * 18}", 19])
+  test "the end of a long text in the bar is visible, or else its cursor" do |(text, column, visible, visible_column)|
+    pictures = [[text, column], [visible, visible_column]].map do |bar|
+      draw(bar:)
+      @image.pixels
+    end
+    assert_true pictures[0] == pictures[1]
+  end
+
+  test "draws unfinished text at the cursor of the bar" do
+    draw(bar: ["ab", 2])
+    without = cell_colors(3, 4)
+    empty = @image.pixels
+    @terminal.feed("\e[?25h")
+    draw(bar: ["ab", 2], preedit: "弁")
+    assert_equal [background], cell_colors(0, 0).uniq, "it is at the cursor of the terminal"
+    assert_false empty == @image.pixels
+    assert_not_equal without, cell_colors(3, 4)
+    draw(bar: ["x" * 40, 40], preedit: "弁")
+    assert_operator cell_colors(19, 4).uniq.size, :>, 1
+  end
+
+  data(THEMES)
+  test "marks rows in the padding" do |theme|
+    use_theme(theme)
+    draw(marks: [[0, :failed], [2, :succeeded], [9, :failed]], padding: PADDING)
+    colors = [0, 1, 2].map { |row| line_of_window(row, @fonts.cell_height / 2).first(PADDING).uniq - [background] }
+    assert_equal [[@terminal.palette[1]], [], [@terminal.palette[2]]], colors
+    assert_equal background, pixel(PADDING, PADDING + (@fonts.cell_height / 2))
+  end
+
+  test "marks need padding" do
+    draw
+    empty = @image.pixels
+    draw(marks: [[0, :failed]])
+    assert_true empty == @image.pixels
+  end
+
+  data("normal" => [:normal, nil], "error" => [:error, 1], "paused" => [:paused, 3])
+  test "shows the progress at the top of the window" do |(state, color)|
+    draw(progress: [state, 50], padding: PADDING)
+    color = color ? @terminal.palette[color] : @terminal.palette.cursor
+    assert_equal [color] * 2, [pixel(0, 0), pixel((WIDTH / 2) - 1, 0)]
+    assert_not_equal color, pixel((WIDTH / 2) + 1, 0)
+    assert_equal background, pixel(0, PADDING - 1)
+    assert_nil self.class.renderer.next_frame_in
+  end
+
+  test "progress without a number fills the line" do
+    draw(progress: [:error, nil])
+    assert_equal [@terminal.palette[1]], (0...WIDTH).map { |x| pixel(x, 0) }.uniq
+  end
+
+  test "the progress is visible with a cursor in the color of the window" do
+    @terminal.palette.cursor = background
+    draw(progress: [:normal, 50])
+    assert_equal @terminal.palette[4], pixel(0, 0)
+  end
+
+  test "progress without an end moves, and asks for frames" do
+    positions = [0, 250, 500, 1000, 1500].map do |time|
+      draw(progress: [:indeterminate, nil], time:)
+      assert_equal 33, self.class.renderer.next_frame_in
+      moving = (0...WIDTH).select { |x| pixel(x, 0) == @terminal.palette.cursor }
+      assert_in_delta WIDTH / 4, moving.size, 1
+      moving.first
+    end
+    assert_equal positions.first(4).sort, positions.first(4)
+    assert_equal [0, WIDTH * 3 / 4], positions.values_at(0, 3)
+    assert_equal positions[2], positions[4]
+    draw
+    assert_nil self.class.renderer.next_frame_in
+  end
+
+  ALL = { highlights: [[0, 0, 2, :match], [0, 3, 2, :current]], labels: [[1, 0, "as", :hint], [1, 5, "2s", :note]],
+          bar: ["find: x", 7], marks: [[0, :failed], [1, :succeeded]], progress: [:normal, 30] }.freeze
+
+  test "overlays need one call, and no row is built again" do
+    @terminal.feed("some text")
+    count = draw_calls
+    rows = @terminal.screen.lines.map(&:cache)
+    more = ALL.merge(labels: ALL[:labels] * 5, marks: ALL[:marks] * 5, highlights: ALL[:highlights] * 5)
+    assert_operator draw_calls(**more), :<=, count + 2
+    assert_equal draw_calls(**ALL), draw_calls(**more)
+    assert_true(rows.zip(@terminal.screen.lines).all? { |row, line| row.equal?(line.cache) })
+    assert_equal count, draw_calls
+    assert_equal 0, Obentou::Native::Gl.get_error
+  end
+
+  data("labels" => { labels: [[2, 0, "stuv", :hint]] }, "bar" => { bar: ["stuv", 4] },
+       "highlights" => { highlights: [[0, 0, 2, :current]] })
+  test "makes room on the atlas for overlays" do |overlay|
+    @terminal.feed("ab")
+    draw(**overlay)
+    expected = @image.pixels
+    with_small_atlas do
+      older = "ABCDEFGHIJKLMNOP"
+      (0..older.length).each do |count|
+        @fonts.start_over
+        older[0, count].each_char { |char| @fonts.glyphs(char.ord, 0) }
+        draw(**overlay)
+        assert_true expected == @image.pixels, "garbled after #{count} older glyphs"
+      end
+    end
+  end
+
+  test "starts over once when the overlays do not fit on the atlas" do
+    with_small_atlas do
+      @terminal.feed("ab")
+      bar = [[*"a".."z", *"A".."Z"].join, 0]
+      labels = [[0, 0, [*"0".."9", *"À".."Ö"].join, :hint]]
+      generation = @fonts.generation
+      [0, 40, 80].each { |time| draw(bar:, labels:, progress: [:indeterminate, nil], time:) }
+      assert_equal generation + 1, @fonts.generation
+    end
   end
 end
