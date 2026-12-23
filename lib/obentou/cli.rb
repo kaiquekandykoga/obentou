@@ -53,8 +53,11 @@ module Obentou
       return 0 if @finished
 
       config, problem = first_config
-      (@app || App).new(config, problem:, command_required: !@command.nil?) { load_config }.run
+      (@app || App).new(config, config_path:, problem:, command_required: !@command.nil?) { load_config }.run
     end
+
+    # Without an option, the file can also be written later.
+    def config_path = @chosen ? @config_path : Config.default_location
 
     # Without its usual configuration, the terminal still opens and tells why.
     # A file that was asked for has to work.
@@ -67,7 +70,6 @@ module Obentou
     end
 
     def load_config
-      # Without an option, the file can also be written later.
       apply_options(Config.load(@chosen ? @config_path : Config.default_path))
     end
 

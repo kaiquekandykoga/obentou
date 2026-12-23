@@ -16,18 +16,22 @@ module Obentou
     SYNCHRONIZED_END = "\e[?2026l".b.freeze
     # A program that was stopped cannot say that its work does not go on.
     PROGRESS_LIMIT = 15
+    # Seconds between two looks at the files of the configuration.
+    WATCH_INTERVAL = 0.5
 
     Timer = Struct.new(:time, :interval, :block)
 
     attr_reader :config, :terminal, :api, :font_size
 
     # The block returns the configuration again when it is reloaded. Without
-    # it, +config_path+ is read. A +problem+ is a message to show at the start.
-    # With +command_required+, the login shell does not stand in for a command
-    # that cannot run.
+    # it, +config_path+ is read. That file, which can be written later, is
+    # watched with those that it requires: a change reloads the configuration.
+    # A +problem+ is a message to show at the start. With +command_required+, the
+    # login shell does not stand in for a command that cannot run.
     def initialize(config, config_path: nil, hidden: false, problem: nil, command_required: false, &load_config)
       @config = config
       @load_config = load_config || -> { Config.load(config_path) }
+      @watch = ConfigWatch.new(config_path) { Config.files } if config_path
       @hidden = hidden
       @problems = [*problem]
       @command_required = command_required
@@ -125,7 +129,7 @@ module Obentou
 
     # Everything that can fail comes first: a mistake changes nothing.
     def reload_config
-      config = @load_config.call
+      config = @watch ? @watch.reading(&@load_config) : @load_config.call
       fonts = open_fonts(config, config.font_size)
       @config = config
       @font_size = config.font_size
@@ -176,6 +180,7 @@ module Obentou
     def start_timers
       @timers.reject!(&:interval)
       @config.timers.each { |seconds, block| @timers << Timer.new(now + seconds, seconds, block) }
+      @timers << Timer.new(now + WATCH_INTERVAL, WATCH_INTERVAL, ->(_) { reload_config if @watch.changed? }) if @watch
     end
 
     def close

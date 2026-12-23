@@ -11,6 +11,7 @@ module Obentou
   autoload :App, "#{__dir__}/obentou/app"
   autoload :Appearance, "#{__dir__}/obentou/appearance"
   autoload :Cli, "#{__dir__}/obentou/cli"
+  autoload :ConfigWatch, "#{__dir__}/obentou/config_watch"
   autoload :Doctor, "#{__dir__}/obentou/doctor"
   autoload :Font, "#{__dir__}/obentou/font"
   autoload :Notifier, "#{__dir__}/obentou/notifier"

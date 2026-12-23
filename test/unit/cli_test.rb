@@ -48,10 +48,11 @@ class CliTest < Test::Unit::TestCase
     class << self
       attr_accessor :last
     end
-    attr_reader :config, :problem, :command_required, :load_config
+    attr_reader :config, :config_path, :problem, :command_required, :load_config
 
-    def initialize(config, problem: nil, command_required: false, &load_config)
+    def initialize(config, config_path: nil, problem: nil, command_required: false, &load_config)
       @config = config
+      @config_path = config_path
       @problem = problem
       @command_required = command_required
       @load_config = load_config
@@ -242,6 +243,28 @@ class CliTest < Test::Unit::TestCase
         File.write("mine.rb", "Obentou.configure { |config| config.scrollback 7 }")
         Obentou::Cli.new(["--config", "mine.rb"], app: FakeApp).run
         Dir.chdir("/") { assert_equal 7, FakeApp.last.load_config.call.history_limit }
+      end
+    end
+  end
+
+  test "tells the application which file to watch" do
+    with_config_home do |directory|
+      watched = lambda do |*arguments|
+        Obentou::Cli.new(arguments, app: FakeApp).run
+        FakeApp.last.config_path
+      end
+      usual = File.join(directory, "obentou", "config.rb")
+      assert_equal usual, watched.call
+      write_config(directory, "")
+      assert_equal usual, watched.call
+      write_config(directory, "nope")
+      assert_equal usual, watched.call
+      assert_nil watched.call("--no-config")
+
+      Dir.chdir(directory) do
+        File.write("mine.rb", "Dir.chdir('/')")
+        mine = File.expand_path("mine.rb")
+        assert_equal mine, watched.call("--config", "mine.rb")
       end
     end
   end

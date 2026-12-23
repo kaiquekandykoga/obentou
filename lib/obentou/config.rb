@@ -44,21 +44,29 @@ module Obentou
       def load(path)
         @current = new
         load_file(File.expand_path(path)) if path # Ruby looks for a relative name among its own files first.
+        @files = path ? @parts : []
         @current
       rescue SystemExit, SignalException
         raise
       rescue Exception => e # rubocop:disable Lint/RescueException
+        @files = files_to_correct(e, path)
         raise Invalid, "#{to_text(location(e, path))}: #{to_text(message_of(e))}"
       ensure
         @current = nil
       end
 
-      def default_path
+      # The other files that the configuration was read from. After a mistake,
+      # these are all that can have to do with it, also when they are missing.
+      def files = @files || []
+
+      def default_path = default_location.then { |path| path if File.file?(path) }
+
+      # Where the configuration is, or can be written.
+      def default_location
         directory = ENV.fetch("XDG_CONFIG_HOME", "")
         # The specification says to ignore anything else.
         directory = File.join(Dir.home, ".config") unless directory.start_with?("/")
-        path = File.join(directory, "obentou", "config.rb")
-        path if File.file?(path)
+        File.join(directory, "obentou", "config.rb")
       end
 
       # Messages and the names of files can have the encoding of the locale.
@@ -74,6 +82,17 @@ module Obentou
         Kernel.load(file)
       ensure
         @parts = parts_of(file, $LOADED_FEATURES - before)
+      end
+
+      # Ruby does not list a file that failed among those it has loaded.
+      def files_to_correct(error, path)
+        # A symbolic link has one name for Ruby, and another one in truth.
+        failed = error.backtrace_locations.to_a.flat_map { |frame| [frame.path, frame.absolute_path] }
+        # The name of a file that is missing has no extension.
+        failed.push(error.path, "#{error.path}.rb") if error.is_a?(LoadError) || error.is_a?(SyntaxError)
+        parts_of(File.expand_path(path), files | @parts.to_a | failed.compact)
+      rescue ArgumentError # The home of an unknown user.
+        []
       end
 
       def location(error, path)

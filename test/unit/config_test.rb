@@ -6,7 +6,23 @@ require "pathname"
 require "tempfile"
 require "tmpdir"
 
+module ConfigHelpers
+  private
+
+  # A configuration that requires another file.
+  def with_parts
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "config.rb")
+      File.write(path, "\n\n\nrequire_relative 'parts/keys'")
+      Dir.mkdir(File.join(directory, "parts"))
+      yield path, File.join(directory, "parts", "keys.rb")
+    end
+  end
+end
+
 class ConfigTest < Test::Unit::TestCase
+  include ConfigHelpers
+
   def load_config(source)
     Tempfile.create(["config", ".rb"]) do |file|
       file.write(source)
@@ -338,21 +354,19 @@ class ConfigTest < Test::Unit::TestCase
     end
   end
 
+  test "knows where the configuration would be" do
+    with_home do |home|
+      ENV["XDG_CONFIG_HOME"] = nil
+      assert_nil Obentou::Config.default_path
+      assert_equal File.join(home, ".config", "obentou", "config.rb"), Obentou::Config.default_location
+    end
+  end
+
   test "a missing default file is not an error" do
     assert_kind_of Obentou::Config, Obentou::Config.load(nil)
   end
 
   private
-
-  # A configuration that requires another file.
-  def with_parts
-    Dir.mktmpdir do |directory|
-      path = File.join(directory, "config.rb")
-      File.write(path, "\n\n\nrequire_relative 'parts/keys'")
-      Dir.mkdir(File.join(directory, "parts"))
-      yield path, File.join(directory, "parts", "keys.rb")
-    end
-  end
 
   def with_home
     before = ENV.to_h.slice("HOME", "XDG_CONFIG_HOME")
@@ -368,6 +382,83 @@ class ConfigTest < Test::Unit::TestCase
     File.join(directory, "obentou", "config.rb").tap do |path|
       FileUtils.mkdir_p(File.dirname(path))
       File.write(path, "")
+    end
+  end
+end
+
+# The files that a change of the configuration can be in.
+class ConfigFilesTest < Test::Unit::TestCase
+  include ConfigHelpers
+
+  test "knows the files that it was read from" do
+    with_parts do |path, part|
+      File.write(part, "")
+      Obentou::Config.load(path)
+      assert_equal [File.realpath(part)], Obentou::Config.files
+      File.write(path, "")
+      Obentou::Config.load(path)
+      assert_empty Obentou::Config.files
+    end
+  end
+
+  data("fails" => "\nraise 'oops'", "is no Ruby" => "def (", "requires what is missing" => "require 'no_such_gem'")
+  test "knows a file of the first reading that" do |mistake|
+    with_parts do |path, part|
+      File.write(part, mistake)
+      assert_raise(Obentou::Config::Invalid) { Obentou::Config.load(path) }
+      assert_include Obentou::Config.files, File.realpath(part)
+      File.write(part, "Obentou.configure { |config| config.scrollback 7 }")
+      assert_equal 7, Obentou::Config.load(path).history_limit
+      assert_equal [File.realpath(part)], Obentou::Config.files
+    end
+  end
+
+  test "knows a file with a mistake that is a symbolic link to another directory" do
+    with_parts do |path, part|
+      Dir.mktmpdir do |directory|
+        File.symlink(File.join(directory, "keys.rb"), part)
+        ["raise 'oops'", "def ("].each do |mistake|
+          File.write(part, mistake)
+          Obentou::Config.load(nil)
+          assert_raise(Obentou::Config::Invalid) { Obentou::Config.load(path) }
+          assert_include Obentou::Config.files, File.join(File.realpath(File.dirname(part)), "keys.rb")
+        end
+      end
+    end
+  end
+
+  test "knows a required file that is not there yet" do
+    with_parts do |path, part|
+      assert_raise(Obentou::Config::Invalid) { Obentou::Config.load(path) }
+      assert_include Obentou::Config.files, File.join(File.realpath(File.dirname(part)), "keys.rb")
+    end
+  end
+
+  test "a mistake forgets none of the files from before" do
+    with_parts do |path, part|
+      File.write(part, "")
+      Obentou::Config.load(path)
+      ["def (", "raise 'oops'"].each do |mistake|
+        File.write(path, mistake)
+        assert_raise(Obentou::Config::Invalid) { Obentou::Config.load(path) }
+        assert_include Obentou::Config.files, File.realpath(part)
+      end
+      Obentou::Config.load(nil)
+      assert_empty Obentou::Config.files
+    end
+  end
+
+  test "the files of another configuration, and libraries, are not its files" do
+    with_parts do |path, part|
+      File.write(part, "")
+      Obentou::Config.load(path)
+      with_parts do |other|
+        File.write(other, "require 'optparse'\nOptionParser.new.parse!(['--x'])")
+        assert_raise(Obentou::Config::Invalid) { Obentou::Config.load(other) }
+        assert_equal [File.realpath(other)], Obentou::Config.files.map { |file| File.realpath(file) }.uniq
+      end
+      assert_raise(Obentou::Config::Invalid) { Obentou::Config.load("~no_such_user_of_obentou/config.rb") }
+      assert_empty Obentou::Config.files
     end
   end
 end

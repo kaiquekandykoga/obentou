@@ -1077,3 +1077,126 @@ class AppProtocolsTest < Test::Unit::TestCase
     appearance.define_singleton_method(:system_source, original)
   end
 end
+
+# The application reads its configuration again when somebody saves it.
+class ConfigReloadTest < Test::Unit::TestCase
+  include AppHelpers
+
+  test "a configuration that is saved is read again, and so are the files that it requires" do
+    with_config("") do |path|
+      part = File.join(File.dirname(path), "keys.rb")
+      run_app("/bin/cat", config_path: path) do |config|
+        config.on(:start) do |terminal|
+          File.write(part, scrollback(7))
+          File.write(path, "require_relative 'keys'")
+          written = nil
+          quit_when(terminal) do
+            written ||= history_limit == 7 && File.write(part, scrollback(1234))
+            history_limit == 1234
+          end
+        end
+      end
+      assert_equal 1234, history_limit
+    end
+  end
+
+  test "a mistake is shown once and changes nothing, until it is corrected" do
+    with_config("") do |path|
+      text = config = nil
+      run_app("/bin/cat", config_path: path, load_config: -> { load_config(path) }) do |current|
+        current.on(:start) do |terminal|
+          looks = count_looks
+          File.write(path, "raise 'oops'")
+          after_looks(terminal, looks, 5) do
+            text = terminal.text
+            config = @app.config
+            File.write(path, scrollback(7))
+            quit_when(terminal) { history_limit == 7 }
+          end
+        end
+        config = current
+        current.scrollback 5
+      end
+      assert_equal 1, text.scan("oops").size
+      assert_equal 5, config.history_limit
+      assert_equal [7, 2], [history_limit, @loads]
+    end
+  end
+
+  test "a configuration that was read with the key is not read once more" do
+    with_config("") do |path|
+      run_app("/bin/cat", config_path: path, load_config: -> { load_config(path) }) do |config|
+        config.on(:start) do |terminal|
+          looks = count_looks
+          File.write(path, scrollback(7))
+          terminal.reload_config
+          after_looks(terminal, looks, 3, &:quit)
+        end
+      end
+      assert_equal [7, 1], [history_limit, @loads]
+    end
+  end
+
+  test "a look that finds nothing draws nothing" do
+    with_config("") do |path|
+      frames = []
+      before = nil
+      run_app("/bin/cat", config_path: path) do |config|
+        config.cursor :block, blink: false
+        config.on(:start) do |terminal|
+          looks = count_looks
+          record_frames(frames)
+          after_looks(terminal, looks, 1) do
+            before = frames.size
+            after_looks(terminal, looks, 3, &:quit)
+          end
+        end
+      end
+      assert_equal before, frames.size
+    end
+  end
+
+  test "looks at nothing without a file" do
+    intervals = nil
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        intervals = @app.instance_variable_get(:@timers).map(&:interval)
+        terminal.quit
+      end
+    end
+    assert_equal [20], intervals # The one of run_app.
+  end
+
+  private
+
+  def scrollback(lines) = "Obentou.configure { |config| config.scrollback #{lines} }"
+  def history_limit = @app.config.history_limit
+
+  def with_config(text)
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "config.rb")
+      File.write(path, text)
+      yield path
+    end
+  end
+
+  # Reads the file as the command line does, and counts how often.
+  def load_config(path)
+    @loads = (@loads || 0) + 1
+    Obentou::Config.load(path)
+  end
+
+  # An array that gets longer with every look at the files.
+  def count_looks
+    [].tap do |looks|
+      @app.instance_variable_get(:@watch).define_singleton_method(:changed?) { super().tap { |found| looks << found } }
+    end
+  end
+
+  # Runs the block after so many looks in all, but does not wait forever.
+  def after_looks(terminal, looks, count, &done)
+    terminal.after(10, &:quit)
+    look = proc { looks.size >= count ? done.call(terminal) : terminal.after(0.05, &look) }
+    terminal.after(0, &look)
+  end
+end

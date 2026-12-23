@@ -13,7 +13,7 @@ Ruby talks directly to SDL2, OpenGL and FreeType.
   color, strikethrough and overline. Font fallback, color emoji, ligatures, wide characters, and box drawing that
   always connects.
 - **Inline graphics and media.** The kitty, iTerm2 and sixel protocols, PNG, and animated GIF.
-- **Ruby all the way.** Settings, key bindings, hooks and timers are Ruby code that you can reload while it runs.
+- **Ruby all the way.** Settings, key bindings, hooks and timers are Ruby code. Save the file, and the terminal follows.
 - **Find and act with the keyboard.** Search the scrollback, also with regular expressions. Hints put a label on every
   link, path, git hash and IP address: type it to open or copy.
 - **Knows your commands.** Jump from prompt to prompt, copy the output of a command, see its exit status and duration,
@@ -124,7 +124,10 @@ Exit status, duration and output need bash 4.4 or newer: the bash of macOS only 
 ## Configuration and scripting
 
 The file is `~/.config/obentou/config.rb`. A mistake in it is reported with its line number. It can require other files
-next to it, which are read again too when you reload it.
+next to it.
+
+The terminal reads the configuration again when you save it or one of the files that it requires, within about a second.
+After a mistake, it shows the message and keeps its settings until you correct it. The key that reloads still works.
 
 The terminal opens in spite of a mistake, and shows the message: with the default settings when the file cannot be
 read, with the font of the system when yours is not installed, and with your login shell when the program of
