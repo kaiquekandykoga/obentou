@@ -10,10 +10,13 @@ require "tmpdir"
 # Runs the real shells, with a home of their own and without the user's files.
 class ShellIntegrationTest < Test::Unit::TestCase
   SCRIPTS = File.expand_path("../../lib/obentou/shell_integration", __dir__)
-  BASH = ["/bin/bash", *ENV.fetch("PATH", "").split(":").map { |path| File.join(path, "bash") }].uniq
+  PATH = ENV.fetch("PATH", "").split(":")
+  INSTALLED_BASH = ["/bin", *PATH].map { |path| File.join(path, "bash") }.uniq.select { |path| File.executable?(path) }
+  # Without any bash, its name stays here, so that its tests say what is missing.
+  BASH = INSTALLED_BASH.empty? ? ["bash"] : INSTALLED_BASH
   SHELLS = {
     "zsh" => ["zsh", "-f", "-i"],
-    **BASH.select { |path| File.executable?(path) }.to_h { |path| [path, [path, "--noprofile", "--norc", "-i"]] }
+    **BASH.to_h { |path| [path, [path, "--noprofile", "--norc", "-i"]] }
   }.freeze
   A = "\e]133;A;cl=line\a"
   B = "\e]133;B\a"
@@ -135,8 +138,7 @@ class ShellIntegrationTest < Test::Unit::TestCase
   end
 
   test "bash keeps an array of commands" do
-    bash = SHELLS.values.find { |command| !zsh?(command) && version(command.first) >= Gem::Version.new("5.1") }
-    omit("there is no bash 5.1") unless bash
+    bash = bash_since("5.1")
     start(bash, "PS1='ready> '", "PROMPT_COMMAND=('echo \"<one $?>\"' 'echo \"<two $?>\"')")
     load_script
     output = type("(exit 4)")
@@ -144,21 +146,19 @@ class ShellIntegrationTest < Test::Unit::TestCase
   end
 
   test "bash keeps what the user shows before a command" do
-    bash = SHELLS.values.find { |command| !zsh?(command) && version(command.first) >= Gem::Version.new("4.4") }
-    omit("there is no bash 4.4") unless bash
+    bash = bash_since("4.4")
     start(bash, "PS1='ready> '", "PS0='<before>'")
     load_script
     assert_include type("echo lunch"), "#{C}<before>lunch"
   end
 
-  test "a script that is no shell for people does nothing" do
-    SHELLS.each_value do |command|
-      program = command.first
-      options = command.drop(1) - ["-i"]
-      script = "eval \"$(cat '#{script_of(command)}')\"; echo done"
-      environment = { "TERM_PROGRAM" => "obentou", "HOME" => @home }
-      assert_equal "done\n", IO.popen(environment, [program, *options, "-c", script], err: %i[child out], &:read)
-    end
+  data(SHELLS)
+  test "a script that is no shell for people does nothing" do |command|
+    need(command)
+    options = command.drop(1) - ["-i"]
+    script = "eval \"$(cat '#{script_of(command)}')\"; echo done"
+    environment = { "TERM_PROGRAM" => "obentou", "HOME" => @home }
+    assert_equal "done\n", IO.popen(environment, [command.first, *options, "-c", script], err: %i[child out], &:read)
   end
 
   private
@@ -168,7 +168,23 @@ class ShellIntegrationTest < Test::Unit::TestCase
   def version(bash) = Gem::Version.new(IO.popen([bash, "--version"], &:read)[/version ([\d.]+)/, 1])
   def marks_output? = zsh?(@command) || version(@command.first) >= Gem::Version.new("4.4")
 
+  # Skips the test without this shell, or fails where all shells have to be there.
+  def need(command)
+    shell = command.first
+    return if PATH.any? { |path| File.executable?(File.expand_path(shell, path)) }
+
+    message = "#{shell} is not installed"
+    ENV["OBENTOU_REQUIRE_SHELLS"] == "1" ? flunk(message) : omit(message)
+  end
+
+  def bash_since(oldest)
+    commands = SHELLS.values.reject { |command| zsh?(command) }
+    need(commands.first)
+    commands.find { |command| version(command.first) >= Gem::Version.new(oldest) } || omit("there is no bash #{oldest}")
+  end
+
   def start(command, *setup, program: "obentou")
+    need(command)
     @command = command
     environment = { "HOME" => @home, "ZDOTDIR" => @home, "TERM" => "xterm-256color", "TERM_PROGRAM" => program,
                     "LC_ALL" => "en_US.UTF-8", "HISTFILE" => nil, "PROMPT_COMMAND" => nil, "PS1" => nil,
