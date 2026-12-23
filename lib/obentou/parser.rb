@@ -38,8 +38,9 @@ module Obentou
     C1_CONTROLS = (0x80..0x9F)
     C1_OFFSET = 0x40
     CANCEL = /\A[\x18\x1A]/
+    SUBSTITUTE = "\x1A"
     private_constant :CSI_FRAME, :ESCAPE, :BELL, :STRING_TERMINATOR, :C1_CONTROLS, :C1_OFFSET, :CANCEL,
-                     :INCOMPLETE, :INCOMPLETE_LIMIT
+                     :SUBSTITUTE, :INCOMPLETE, :INCOMPLETE_LIMIT
 
     # How the last string ended: BEL or ST. A reply to it ends in the same way.
     attr_reader :terminator
@@ -154,10 +155,12 @@ module Obentou
 
     # A control character inside a sequence is executed; some of them, and the
     # start of another sequence, also end it. So does, like in xterm, a
-    # character above ASCII, which is lost.
+    # character above ASCII, which is lost. A substitute character is shown.
     def interrupt(char)
       if char == ESCAPE then enter(:escape)
-      elsif char.match?(CANCEL) || char.ord > C1_CONTROLS.end then enter(:ground)
+      elsif char.match?(CANCEL) || char.ord > C1_CONTROLS.end
+        enter(:ground)
+        execute(char) if char == SUBSTITUTE
       else execute(char)
       end
     end

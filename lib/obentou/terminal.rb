@@ -18,6 +18,8 @@ module Obentou
     # The printable range that the DEC special graphics set replaces.
     LINE_DRAWING_FROM = "_-~"
     LINE_DRAWING_TO = " ◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·"
+    # What xterm, and in its own way the VT220, shows for a damaged character.
+    SUBSTITUTE = "␦"
     NO_ATTRIBUTES = "22;23;24;25;27;28;29;55"
     STYLE_CACHE_LIMIT = 4096
     TAB_WIDTH = 8
@@ -58,23 +60,26 @@ module Obentou
     # Shows text that does not come from the program, whose output can have
     # ended inside a sequence, a character or a cluster. Callbacks can use it.
     # The program does not know about it, so its style and charsets come back, and
-    # its modes do not garble the text.
+    # its modes do not garble the text. The same is true for the cursor that it
+    # has saved, and for an image that it has only sent in part.
     def display(text)
       interrupted = @active_parser
       screen = @primary
-      state = [@style, @charsets, @charset, @single_shift, @last_char]
+      state = [@style, @charsets, @charset, @single_shift, @last_char, @kitty_command, @iterm_file]
+      saved = [@saved_cursors.dup, @primary.saved_position, @alternate.saved_position]
       insert = @modes.delete?(:insert)
       cut = !mode?(:autowrap)
       toggle_mode(:autowrap, true) if cut
       @active_parser = Parser.new(self)
-      @tail = nil
+      @tail = @kitty_command = @iterm_file = nil
       reset_text_state
-      @active_parser.feed(text)
+      @active_parser.feed(to_utf8(text))
     ensure
       @active_parser = interrupted
-      @tail = nil
+      @tail = @kitty_command = @iterm_file = nil
       if @primary.equal?(screen) # Only a full reset replaces it, and also resets the program.
-        @style, @charsets, @charset, @single_shift, @last_char = state
+        @style, @charsets, @charset, @single_shift, @last_char, @kitty_command, @iterm_file = state
+        @saved_cursors, @primary.saved_position, @alternate.saved_position = saved
         @modes.add(:insert) if insert
         toggle_mode(:autowrap, false) if cut
       end
@@ -96,10 +101,12 @@ module Obentou
       @cell_height = height
     end
 
+    # What the program chose stays until it asks for the default.
     def set_default_cursor(shape, blink:)
       @default_cursor = shape
       @default_blink = blink
-      reset_cursor_shape
+      @cursor_shape = shape unless @shape_chosen
+      switch_cursor_blink(blink) unless @blink_chosen
     end
 
     def cols = @screen.cols
@@ -149,6 +156,7 @@ module Obentou
       when 0x0D then @screen.carriage_return
       when 0x0E then @charset = 1
       when 0x0F then @charset = 0
+      when 0x1A then substitute
       end
     end
 
@@ -182,9 +190,22 @@ module Obentou
 
     private
 
+    # Bytes, like those of a program, are taken for UTF-8.
+    def to_utf8(text)
+      return text if text.encoding == Encoding::BINARY
+
+      text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: "\uFFFD")
+    end
+
     def emit(name, *) = @on_event&.call(name, *)
     def reply(bytes) = @on_reply&.call(bytes)
     def terminator = @active_parser.terminator
+
+    # Shows that something is wrong. As in xterm, this cannot be repeated.
+    def substitute
+      print(SUBSTITUTE)
+      @last_char = nil
+    end
 
     # A single shift changes the character set of one character.
     def print_shifted(text)
@@ -316,8 +337,13 @@ module Obentou
     end
 
     def reset_cursor_shape
+      @shape_chosen = @blink_chosen = false
       @cursor_shape = @default_cursor
-      toggle_mode(:cursor_blink, @default_blink)
+      switch_cursor_blink(@default_blink)
+    end
+
+    def switch_cursor_blink(enabled)
+      enabled ? @modes.add(:cursor_blink) : @modes.delete(:cursor_blink)
     end
 
     def save_cursor

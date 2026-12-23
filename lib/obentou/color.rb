@@ -7,7 +7,7 @@ module Obentou
     DIRECT = 1 << 24
 
     HEX = /\A#((?:\h{3}){1,4})\z/
-    X11 = %r{\Argb:(\h{1,4})/(\h{1,4})/(\h{1,4})\z}
+    X11 = %r{\Argb:(\h{1,4})/(\h{1,4})/(\h{1,4})\z}i
     # The common names of X11, which programs use in place of a number.
     NAMES = {
       "white" => 0xFFFFFF, "black" => 0x000000, "red" => 0xFF0000, "green" => 0x00FF00, "blue" => 0x0000FF,
@@ -61,8 +61,10 @@ module Obentou
     end
     private_class_method :parse_hex
 
+    # As in X11, a part is a fraction of the highest number with its digits. That
+    # gives 16 bits, and the first 8 of them count.
     def scale(part)
-      part.hex * 255 / ((16**part.length) - 1)
+      (part.hex * 0xFFFF / ((16**part.length) - 1)) >> 8
     end
     private_class_method :scale
   end

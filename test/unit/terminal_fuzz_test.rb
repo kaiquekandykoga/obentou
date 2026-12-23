@@ -17,7 +17,9 @@ class TerminalFuzzTest < Test::Unit::TestCase
     "\ePq#1;2;100;0;0#1!16~-!16~\e\\", "\ePq\"1;1;24;48#1~\e\\", "\e_Ga=T,s=1,v=1,c=3,r=2,q=2;AAAAAA==\e\\",
     "\u0301" * 40, "e#{"\u0301" * 40}",
     "\e*0", "\e+0", "\en", "\eo", "\eN", "\eO", "\u008E", "\e-A", "\e(%5", "\u2028", "\e[99b", "\e[?1047h",
-    "\e[2;2H", "\e[1J", "\e[1K", "\e[2X", "\e_Ga=T,s=1,v=1,c=3,r=3,C=1,q=2;AAAAAA==\e\\", "\e]7;file://h/%00%FF\a"
+    "\e[2;2H", "\e[1J", "\e[1K", "\e[2X", "\e_Ga=T,s=1,v=1,c=3,r=3,C=1,q=2;AAAAAA==\e\\", "\e]7;file://h/%00%FF\a",
+    "\e[2^", "\e[0T", "\e[1:2H", "\e[?6:7h", "\e[1:2;38;5:1m", "\x1A", "\e]02;b\a", "\u102C", "\u302E", "弁\e[99b",
+    "\e[44m", "\e[?1048h", "\e_Ga=T,s=1,v=1,q=2,m=1;AAAA\e\\"
   ].freeze
 
   test "random input keeps the grid consistent" do

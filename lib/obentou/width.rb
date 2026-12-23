@@ -5,7 +5,9 @@ require_relative "width_data"
 module Obentou
   # Measures text in terminal cells.
   module Width
-    ZERO = /\A[\p{Mn}\p{Me}\p{Cf}\p{Zl}\p{Zp}\u1160-\u11FF\u{D7B0}-\u{D7FF}]/
+    # Marks that take space share the cell of their letter, also when they are not
+    # in its cluster, as in Burmese. Those of Hangul are as wide as a syllable.
+    ZERO = /\A[[\p{Mc}&&[^\u302E\u302F]]\p{Mn}\p{Me}\p{Cf}\p{Zl}\p{Zp}\u1160-\u11FF\u{D7B0}-\u{D7FF}]/
     EMOJI = /\A\p{Emoji}/
     EMOJI_PRESENTATION = "\uFE0F"
     # A skin tone after a character that can have one (UTS #51).

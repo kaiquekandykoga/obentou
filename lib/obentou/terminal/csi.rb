@@ -9,7 +9,8 @@ module Obentou
         "@" => :insert_blanks, "A" => :cursor_up, "B" => :cursor_down, "C" => :cursor_right, "D" => :cursor_left,
         "E" => :cursor_next_line, "F" => :cursor_previous_line, "G" => :cursor_column, "H" => :cursor_position,
         "I" => :tabs, "J" => :erase_display, "K" => :erase_line, "L" => :insert_lines, "M" => :delete_lines,
-        "P" => :delete_chars, "S" => :scroll_up, "T" => :scroll_down, "X" => :erase_chars, "Z" => :back_tabs,
+        "P" => :delete_chars, "S" => :scroll_up, "T" => :scroll_down_or_track, "^" => :scroll_down,
+        "X" => :erase_chars, "Z" => :back_tabs,
         "`" => :cursor_column, "a" => :cursor_right, "b" => :repeat, "c" => :primary_attributes,
         "d" => :cursor_row, "e" => :cursor_row_forward, "f" => :cursor_position, "g" => :clear_tabs,
         "h" => :enable_modes, "l" => :disable_modes, "n" => :status_report, "r" => :scroll_region,
@@ -35,7 +36,13 @@ module Obentou
 
       private
 
-      def numbers(params) = params.split(/[;:]/).map { |param| [param.to_i, PARAMETER_LIMIT].min }
+      # Only colors and underlines have parameters with parts ("4:3"). As in
+      # xterm, any other sequence with them is treated as if it had none.
+      def numbers(params)
+        return [] if params.include?(":")
+
+        params.split(";").map { |param| [param.to_i, PARAMETER_LIMIT].min }
+      end
 
       # A missing count and a count of zero both mean one.
       def count(params) = [params[0] || 1, 1].max
@@ -84,9 +91,12 @@ module Obentou
       def delete_lines(params) = @screen.delete_lines(count(params), @style.erased)
       def scroll_up(params) = @screen.scroll_up(count(params), @style.erased)
 
-      # With more parameters, it starts the highlight mouse tracking of xterm.
-      def scroll_down(params)
-        @screen.scroll_down(count(params), @style.erased) if params.size <= 1
+      def scroll_down(params) = @screen.scroll_down(count(params), @style.erased)
+
+      # With a zero, or more parameters, this is about the highlight mouse
+      # tracking of xterm.
+      def scroll_down_or_track(params)
+        scroll_down(params) unless params.size > 1 || params[0]&.zero?
       end
 
       def erase_line(params)
@@ -105,7 +115,7 @@ module Obentou
         return unless char
 
         width = Width.of(char.is_a?(String) ? char : char.chr(Encoding::UTF_8))
-        visible_count(count(params), width).times { @screen.put(char, width, @style, insert: mode?(:insert)) }
+        @screen.repeat(char, width, visible_count(count(params), width), @style, insert: mode?(:insert))
       end
 
       # Once the screen is full, only the place where the last row ends changes.
@@ -142,6 +152,7 @@ module Obentou
         case name
         when :origin then move_cursor(0, 0)
         when :autowrap then [@primary, @alternate].each { |screen| screen.autowrap = enabled }
+        when :cursor_blink then @blink_chosen = true
         when :saved_cursor then enabled ? save_cursor : restore_cursor
         when *Modes::ALTERNATE_SCREEN
           enabled ? @modes.merge(Modes::ALTERNATE_SCREEN) : @modes.subtract(Modes::ALTERNATE_SCREEN)
@@ -182,7 +193,7 @@ module Obentou
 
       def primary_attributes(params) = params[0].to_i.zero? && reply("\e[?62;4;22c")
       def secondary_attributes(params) = params[0].to_i.zero? && reply("\e[>1;100;0c")
-      def report_version(_params) = reply("\eP>|obentou #{VERSION}\e\\")
+      def report_version(params) = params[0].to_i.zero? && reply("\eP>|obentou #{VERSION}\e\\")
 
       def status_report(params)
         case params[0]
@@ -192,10 +203,16 @@ module Obentou
       end
 
       def private_status_report(params)
-        reply("\e[?#{cursor_report}R") if params[0] == 6
+        case params[0]
+        when 6 then reply("\e[?#{cursor_report}R")
+        when 15 then reply("\e[?13n") # There is no printer.
+        when 25 then reply("\e[?20n") # The function keys are not locked.
+        when 26 then reply("\e[?27;1n") # The keyboard is a North American one.
+        end
       end
 
-      def cursor_report = "#{reported_row + 1};#{@screen.x + 1}"
+      # A program can restore a cursor that is above the scroll region.
+      def cursor_report = "#{[reported_row, 0].max + 1};#{@screen.x + 1}"
 
       # The row as programs count it: see #move_cursor.
       def reported_row = mode?(:origin) ? @screen.y - @screen.top : @screen.y
@@ -240,6 +257,7 @@ module Obentou
         return reset_cursor_shape if code.zero?
         return if code > 6
 
+        @shape_chosen = true
         @cursor_shape = %i[block underline bar][(code - 1) / 2]
         toggle_mode(:cursor_blink, code.odd?)
       end

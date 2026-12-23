@@ -104,4 +104,21 @@ class TerminalOscTest < Test::Unit::TestCase
     assert_equal [0xFF0000, 0x006400, 0xBEBEBE], [palette.cursor, palette.background, palette[1]]
     assert_equal palette.theme.foreground, palette.foreground
   end
+
+  test "the number of a command can start with zeros" do
+    feed("\e]02;a\a\e]004;1;#123456\a")
+    assert_equal ["a", 0x123456], [@terminal.title, @terminal.palette[1]]
+  end
+
+  data("letters" => "2x;a", "a space" => " 2;a", "nothing" => ";a", "a sign" => "+2;a")
+  test "ignores a command whose number has" do |command|
+    feed("\e]#{command}\a")
+    assert_empty @events
+  end
+
+  test "ignores a working directory that is too long" do
+    limit = Obentou::Terminal::Osc::PATH_LIMIT
+    feed("\e]7;file://h/#{"a" * (limit - 1)}\a\e]7;file://h/#{"b" * limit}\a")
+    assert_equal "/#{"a" * (limit - 1)}", @terminal.cwd
+  end
 end

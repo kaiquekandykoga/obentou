@@ -21,12 +21,11 @@ module Obentou
         put(char, width, style, insert:)
       end
 
-      # Adds a combining mark to the last character written.
+      # Adds a combining mark to the character before the cursor. As in xterm, the
+      # first column has one too: its own.
       def combine(mark)
         @combined_x = nil
-        x = @at_end ? @x : @x - 1
-        return if x.negative?
-
+        x = @at_end ? @x : [@x - 1, 0].max
         x -= 1 if x.positive? && @lines[@y].spacer?(x)
         @combined_x = x
         @combined_char = @lines[@y].chars[x]

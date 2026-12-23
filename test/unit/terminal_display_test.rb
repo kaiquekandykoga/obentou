@@ -122,4 +122,77 @@ class TerminalDisplayTest < Test::Unit::TestCase
     assert_equal "q", screen_text(@terminal)[0]
     assert_equal Obentou::Style::DEFAULT, style_at(@terminal, 0, 0)
   end
+
+  data("escape sequences" => %W[\e7 \e8], "control sequences" => ["\e[s", "\e[u"],
+       "a mode" => ["\e[?1048h", "\e[?1048l"])
+  test "the text and the program save the cursor on their own with" do |(save, restore)|
+    feed("ab#{save}\r\n\e[32mx")
+    @terminal.display("#{save}\e[4;1H\e[31mclock#{restore}")
+    feed("#{restore}c")
+    assert_equal ["abc", "x", "", "clock"], screen_text(@terminal)
+    assert_nil style_at(@terminal, 2, 0).fg
+  end
+
+  test "an image in the text is not a part of the one that the program sends" do
+    feed("\e_Ga=T,s=1,v=2,i=7,m=1;AAAA\e\\")
+    @terminal.display("\e_Ga=T,s=1,v=1,q=2;AAAAAA==\e\\")
+    assert_equal 1, @terminal.screen.placements.size
+    feed("\e_Gm=0;AAAAAAA=\e\\")
+    assert_equal "\e_Gi=7;OK\e\\", @replies
+  end
+
+  # The commands that send an image to iTerm2 in parts.
+  def file_in_parts(width)
+    data = [Obentou::Graphics::Png.encode(width, 1, "\xFF" * (width * 4))].pack("m0")
+    ["MultipartFile=inline=1", "FilePart=#{data[0, 40]}", "FilePart=#{data[40..]}", "FileEnd"]
+      .map { |command| "\e]1337;#{command}\a" }
+  end
+
+  def shown_widths = @terminal.screen.placements.map { |placement| placement.image.width }
+
+  data("a whole file" => [0..3, [2, 3]], "a file without its end" => [0..2, [3]],
+       "parts without a file" => [1..3, [3]])
+  test "the file that the program sends in parts is not changed by" do |(range, expected)|
+    parts = file_in_parts(3)
+    feed(parts.first(2).join)
+    @terminal.display(file_in_parts(2)[range].join)
+    feed("\r\n#{parts.last(2).join}")
+    assert_equal expected, shown_widths
+  end
+
+  test "a full reset in the text ends the files of the program and of the text" do
+    parts = file_in_parts(3)
+    feed(parts.first(3).join)
+    @terminal.display("\ec")
+    feed(parts.last)
+    @terminal.display("#{parts.first(3).join}\ec#{parts.last}")
+    assert_empty shown_widths
+  end
+
+  test "a full reset of the program ends its file after a text" do
+    parts = file_in_parts(3)
+    feed(parts.first(3).join)
+    @terminal.display("a")
+    feed("\ec#{parts.last}")
+    assert_empty shown_widths
+  end
+
+  test "the program does not finish the images of a text that began with a full reset" do
+    parts = file_in_parts(3)
+    @terminal.display("\ec#{parts.first(3).join}\e_Ga=T,s=1,v=1,i=7,m=1;AAAA\e\\")
+    feed("#{parts.last}\e_Gm=0;AA==\e\\")
+    assert_empty shown_widths
+  end
+
+  data("ISO 8859-1" => Encoding::ISO_8859_1, "UTF-16" => Encoding::UTF_16LE, "bytes" => Encoding::BINARY)
+  test "shows text in the encoding" do |encoding|
+    text = encoding == Encoding::BINARY ? "é\e[1mü".b : "é\e[1mü".encode(encoding)
+    @terminal.display(text)
+    assert_equal "éü", screen_text(@terminal)[0]
+  end
+
+  test "shows a mark for characters that have no place in the encoding" do
+    @terminal.display("a\x81b".dup.force_encoding(Encoding::Windows_1252))
+    assert_equal "a\uFFFDb", screen_text(@terminal)[0]
+  end
 end

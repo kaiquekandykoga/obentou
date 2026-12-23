@@ -10,6 +10,9 @@ class ColorTest < Test::Unit::TestCase
     "12 digits" => ["#ffff00008080", 0xff0080],
     "x11" => ["rgb:12/34/56", 0x123456],
     "x11 16 bit" => ["rgb:1212/3434/5656", 0x123456],
+    "x11 in capitals" => ["RGB:12/AB/cd", 0x12abcd],
+    "x11 16 bit in the middle" => ["rgb:8000/7fff/ff00", 0x807fff],
+    "x11 12 bit in the middle" => ["rgb:800/7ff/001", 0x807f00],
     "integer" => [0x010203, 0x010203]
   )
   test "parses color specifications" do |(spec, expected)|

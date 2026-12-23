@@ -30,7 +30,7 @@ module Obentou
         elsif code == 4
           shape = sub.empty? ? 1 : sub[0].to_i
           attributes[:underline] = shape if UNDERLINES.cover?(shape)
-        else
+        elsif sub.empty? # Parts that an attribute does not have make it unknown.
           apply_code(attributes, code)
         end
       end
@@ -56,9 +56,13 @@ module Obentou
         attributes[:flags] &= ~CLEAR[code] if CLEAR.key?(code)
       end
 
-      # 38;5;n and 38;2;r;g;b: the color is spread over the next parameters.
+      # 38;5;n and 38;2;r;g;b: the color is spread over the next parameters. Like
+      # xterm, this also understands 38;5:n and 38;2:r:g:b.
       def take_color(rest)
-        case rest.shift.to_i
+        kind = rest.shift.to_s
+        return colon_color(kind.split(":", -1)) if kind.include?(":")
+
+        case kind.to_i
         when 5 then indexed(rest.shift)
         when 2 then direct(rest.shift(3))
         end

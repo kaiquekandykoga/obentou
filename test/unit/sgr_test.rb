@@ -64,4 +64,16 @@ class SgrTest < Test::Unit::TestCase
     assert_equal Style::DEFAULT, apply("38")
     assert_equal Style::DEFAULT, apply("999")
   end
+
+  data("bold" => "1:2", "bold and zero" => "1:0", "color" => "31:1", "reset" => "0:1", "end of underline" => "24:1")
+  test "ignores parts that belong to no attribute of" do |params|
+    style = Style::DEFAULT.with(fg: 2, underline: 1)
+    assert_equal style, apply(params, style)
+    assert_equal style.with(flags: Style::ITALIC), apply("#{params};3", style)
+  end
+
+  data("palette color" => ["38;5:1", 1], "direct color" => ["38;2:1:2:3", Obentou::Color.direct(1, 2, 3)])
+  test "the parts of an extended color can follow a semicolon in a" do |(params, expected)|
+    assert_equal Style::DEFAULT.with(fg: expected, flags: Style::INVERSE), apply("#{params};7")
+  end
 end

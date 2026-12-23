@@ -89,4 +89,70 @@ class TerminalCursorTest < Test::Unit::TestCase
     feed("\e[1T")
     assert_equal ["", "a"], screen_text(@terminal).first(2)
   end
+
+  data("the screen" => "abc\e[H\u0301", "a row" => "abc\r\u0301", "a row, alone" => ["abc\r", "\u0301"])
+  test "a mark in the first column belongs to the character there, at the start of" do |input|
+    Array(input).each { |chunk| feed(chunk) }
+    assert_equal "a\u0301bc", screen_text(@terminal)[0]
+  end
+
+  data("down" => "a\e[2^b", "one row without a count" => "a\e[^\e[^b")
+  test "the other sequence to scroll moves the text" do |input|
+    feed(input)
+    assert_equal [" b", "", "a", ""], screen_text(@terminal)
+  end
+
+  test "scrolling down by zero rows does nothing" do
+    feed("a\e[0Tb")
+    assert_equal "ab", screen_text(@terminal)[0]
+  end
+
+  # -- Parameters with parts -----------------------------------------------
+
+  data("cursor position" => "\e[2:3;4H", "scroll region" => "\e[2:3r", "movement" => "\e[4:2D")
+  test "parts of a parameter do not become parameters of a" do |sequence|
+    feed("\e[1;2H#{sequence}")
+    assert_equal [0, 0], cursor(@terminal)
+  end
+
+  test "parts of a parameter do not switch modes or erase" do
+    feed("abc\e[?6:7h\e[4:1h\e[2:3J")
+    assert_equal "abc", screen_text(@terminal)[0]
+    assert_equal([false, false], %i[origin insert].map { |name| @terminal.mode?(name) })
+  end
+
+  # -- The substitute character --------------------------------------------
+
+  data("in text" => "a\x1Ab", "in a sequence" => "a\e[3\x1Ab", "in a string" => "a\e]2;x\x1Ab",
+       "with line drawing" => "a\e(0\x1A\e(Bb")
+  test "a substitute character is shown" do |input|
+    feed(input)
+    assert_equal "a␦b", screen_text(@terminal)[0]
+    feed("\x1A\e[2b")
+    assert_equal "a␦b␦", screen_text(@terminal)[0]
+  end
+
+  # -- The shape of the cursor ---------------------------------------------
+
+  test "new defaults leave the cursor alone that the program chose" do
+    feed("\e[4 q")
+    @terminal.set_default_cursor(:bar, blink: true)
+    assert_equal [:underline, false], [@terminal.cursor_shape, @terminal.cursor_blink?]
+    feed("\e[0 q")
+    assert_equal [:bar, true], [@terminal.cursor_shape, @terminal.cursor_blink?]
+  end
+
+  test "new defaults leave the blinking alone that the program chose" do
+    feed("\e[?12l")
+    @terminal.set_default_cursor(:bar, blink: true)
+    assert_equal [:bar, false], [@terminal.cursor_shape, @terminal.cursor_blink?]
+  end
+
+  data("the default" => "\e[2 q\e[ q", "a soft reset" => "\e[4 q\e[!p", "a full reset" => "\e[?12l\ec")
+  test "new defaults change the cursor after" do |input|
+    feed(input)
+    @terminal.set_default_cursor(:bar, blink: false)
+    @terminal.set_default_cursor(:underline, blink: true)
+    assert_equal [:underline, true], [@terminal.cursor_shape, @terminal.cursor_blink?]
+  end
 end

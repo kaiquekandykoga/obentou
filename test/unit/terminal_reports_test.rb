@@ -43,4 +43,22 @@ class TerminalReportsTest < Test::Unit::TestCase
     @terminal.feed("\e[?#{request}S")
     assert_equal "\e[?#{expected}S", @replies
   end
+
+  data("printer" => %w[15 13], "locked keys" => %w[25 20], "keyboard" => ["26", "27;1"])
+  test "answers like a VT220 about its" do |(request, expected)|
+    @terminal.feed("\e[?#{request}n")
+    assert_equal "\e[?#{expected}n", @replies
+  end
+
+  test "tells its version only when it is asked for it" do
+    @terminal.feed("\e[>1q")
+    assert_empty @replies
+    @terminal.feed("\e[>q\e[>0q")
+    assert_equal "\eP>|obentou #{Obentou::VERSION}\e\\" * 2, @replies
+  end
+
+  test "the row of a cursor above the scroll region is not negative" do
+    @terminal.feed("\e[?6h\e[1;3H\e7\e[3;4r\e8\e[6n\e[?6n")
+    assert_equal "\e[1;3R\e[?1;3R", @replies
+  end
 end

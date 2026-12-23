@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "timeout"
 require "test_helper"
 
 class TerminalTest < Test::Unit::TestCase
@@ -73,6 +74,19 @@ class TerminalTest < Test::Unit::TestCase
   test "repeats the last character" do
     feed("x\e[3b")
     assert_equal "xxxx", screen_text(@terminal)[0]
+  end
+
+  data("narrow" => ["a", 200], "wide" => ["弁", 100])
+  test "a large count does not take long when the character is" do |(char, count)|
+    terminal = build_terminal(cols: 200, rows: 60)
+    Timeout.timeout(5) { terminal.feed("#{char}\e[65535b" * 3000) }
+    assert_equal char * count, screen_text(terminal)[0]
+  end
+
+  data("inserts" => ["\e[4h", "xxx0123弁6"], "is cut" => ["\e[?7l\e[8C", "0123弁67xx"])
+  test "repeats a character in a row that" do |(mode, expected)|
+    feed("0123弁6789\r#{mode}x\e[2b")
+    assert_equal expected, screen_text(@terminal)[0]
   end
 
   # A hundred characters fill two and a half screens.

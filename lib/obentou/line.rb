@@ -110,7 +110,7 @@ module Obentou
     def resize(cols)
       split_wide(cols) if cols < size
       missing = cols - size
-      @gap = false unless missing.zero?
+      unwrap unless missing.zero?
       if missing.positive?
         @chars.concat([BLANK] * missing)
         @styles.concat([Style::DEFAULT] * missing)

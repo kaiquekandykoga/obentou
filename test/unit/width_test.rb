@@ -102,4 +102,14 @@ class WidthTest < Test::Unit::TestCase
   test "every letter of a cluster takes its cells, up to two" do |(cluster, expected)|
     assert_equal expected, Obentou::Width.of(cluster)
   end
+
+  data("Devanagari" => "\u093E", "Myanmar" => "\u102C", "Myanmar visarga" => "\u1038", "Tai Tham" => "\u1A61")
+  test "a spacing mark takes no cell of its own" do |mark|
+    assert_equal 0, Obentou::Width.of(mark)
+  end
+
+  data("alone" => "\u302E", "after a syllable" => "\uAC00\u302E")
+  test "a Hangul tone mark is as wide as a syllable" do |cluster|
+    assert_equal 2, Obentou::Width.of(cluster)
+  end
 end

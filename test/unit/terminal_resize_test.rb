@@ -231,4 +231,13 @@ class TerminalResizeTest < Test::Unit::TestCase
       assert_equal 0, terminal.screen.scroll_offset
     end
   end
+
+  data("in the last column" => ["abcdX\e[1;5H弁", "abcdX弁"],
+       "as a part of a wide character" => ["abc弁\e[1;5H弁", "abc弁弁"])
+  test "rewrapping keeps text that a wide character did not replace" do |(input, expected)|
+    terminal = build_terminal(cols: 5)
+    terminal.feed(input)
+    terminal.resize(20, 4)
+    assert_equal expected, screen_text(terminal)[0]
+  end
 end

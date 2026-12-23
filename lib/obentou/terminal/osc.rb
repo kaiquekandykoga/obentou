@@ -12,12 +12,14 @@ module Obentou
       TITLE_LIMIT = 1024
       # Bytes, as in VTE. The address stays in memory as long as its cells.
       LINK_LIMIT = 2083
+      # Bytes of a path. Systems allow at most 4096 in a call.
+      PATH_LIMIT = 4096
 
       def osc(body)
         @tail = @last_char = nil
         code, text = body.split(";", 2)
         text ||= ""
-        case code
+        case code&.sub(/\A0+(?=\d)/, "")
         when "0", "2" then change_title(text)
         when "4" then palette_colors(text)
         when "7" then change_cwd(text)
@@ -78,7 +80,7 @@ module Obentou
       def change_cwd(text)
         path = text[%r{\Afile://[^/]*(/.*)\z}m, 1] or return
         path = URI.decode_uri_component(path)
-        return if !path.valid_encoding? || path.match?(/\p{Cc}/)
+        return if path.bytesize > PATH_LIMIT || !path.valid_encoding? || path.match?(/\p{Cc}/)
 
         @cwd = path
         emit(:cwd, @cwd)

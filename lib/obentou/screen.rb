@@ -11,6 +11,8 @@ module Obentou
     include ImageCutting
     include LastCharacter
 
+    # Where the cursor was when a program saved it.
+    attr_accessor :saved_position
     attr_reader :cols, :rows, :lines, :history, :x, :y, :top, :bottom, :placements, :scroll_offset, :base,
                 :history_limit, :autowrap
 
@@ -41,7 +43,7 @@ module Obentou
       total = codes.size
       offset = 0
       while offset < total
-        wrap if @at_end && @autowrap
+        wrap(style) if @at_end && @autowrap
         count = [total - offset, @cols - @x].min
         line = @lines[@y]
         remember_edge(line, count, insert) if @x + count == @cols && offset + count == total
@@ -57,11 +59,11 @@ module Obentou
 
     # Writes one character that can be wide or made of several codepoints.
     def put(char, width, style, insert: false)
-      wrap if @at_end && @autowrap
+      wrap(style) if @at_end && @autowrap
       if @x + width > @cols
         return @last_x = nil if width > @cols || !room_at_end?(width)
 
-        @autowrap ? wrap(gap: true) : @x = @cols - width
+        @autowrap ? wrap(style, gap: @lines[@y].chars[-1] == Line::BLANK) : @x = @cols - width
       end
       line = @lines[@y]
       remember_edge(line, 1, insert) if width == 1 && @x == @cols - 1
@@ -70,6 +72,20 @@ module Obentou
       line.put(@x, char, width, style)
       @last_x = @x
       advance(width)
+    end
+
+    # Writes a character many times, and as many of them at once as fit in a row:
+    # a few bytes can ask for some screens full.
+    def repeat(char, width, count, style, insert: false)
+      return write([char] * count, style, insert:) if width == 1
+
+      while count.positive?
+        fitting = [count, (@cols - next_x) / width].min
+        if fitting > 1 then write_wide(char, fitting, style, insert)
+        else put(char, width, style, insert:)
+        end
+        count -= [fitting, 1].max
+      end
     end
 
     def autowrap=(enabled)
@@ -238,6 +254,16 @@ module Obentou
 
     private
 
+    # Writes a wide character +count+ times into the rest of a row, where it fits.
+    def write_wide(char, count, style, insert)
+      cells = count * 2
+      cut_images(@x, cells) unless @placements.empty?
+      line = @lines[@y]
+      line.insert(@x, cells, style.erased) if insert
+      line.write(@x, [char, Line::SPACER] * count, style)
+      advance(cells)
+    end
+
     # Without automatic wrapping, the rest of a text goes into the last column.
     def replace_last(codes, style, insert)
       line = @lines[@y]
@@ -268,9 +294,9 @@ module Obentou
     end
 
     # The line is marked last, since scrolling separates it from what follows.
-    def wrap(gap: false)
+    def wrap(style, gap: false)
       line = @lines[@y]
-      linefeed
+      linefeed(style.erased)
       line.wrap(gap:)
       @x = 0
     end

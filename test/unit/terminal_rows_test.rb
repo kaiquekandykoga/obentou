@@ -145,4 +145,20 @@ class TerminalRowsTest < Test::Unit::TestCase
     assert_equal 0, @terminal.screen.scroll_offset
     assert_equal %w[3 4 5 6], screen_text(@terminal)
   end
+
+  data("narrow" => 4, "wide" => 8)
+  test "a row of the alternate screen ends where a resize cuts or extends it" do |cols|
+    feed("\e[?1049haaaaabb")
+    @terminal.resize(cols, 4)
+    assert_false @terminal.screen.lines[0].wrapped
+  end
+
+  # -- Rows that appear at the bottom --------------------------------------
+
+  data("text that wraps" => "\e[4;5H\e[44mab", "a wide character that wraps" => "\e[4;5H\e[44m弁",
+       "a repeated character" => "\e[4;5H\e[44ma\e[b", "a line feed" => "\e[4;1H\e[44m\n")
+  test "a new row has the background of the program after" do |input|
+    feed(input)
+    assert_equal 4, style_at(@terminal, 4, 3).bg
+  end
 end
