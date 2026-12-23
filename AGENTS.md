@@ -20,7 +20,7 @@ The main agent plans. Sub-agents change code.
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `terminal-engineer` | Emulation: `parser`, `terminal`, `terminal/` without graphics, `screen`, `screen/`, `command`, `line`, `reflow`, `sgr`, `width`                                                                           |
 | `graphics-engineer` | Inline images: `graphics/`, `terminal/graphics_protocols`                                                                                                                                                 |
-| `renderer-engineer` | GPU, fonts and C libraries: `gpu/`, `font/`, `native/`, `window`, `appearance`, `platform`                                                                                                                |
+| `renderer-engineer` | GPU, fonts and C libraries: `gpu/`, `font/`, `native/`, `window`, `window/`, `appearance`, `platform`                                                                                                     |
 | `app-engineer`      | Program and user: `app`, `session`, `input/`, `config`, `config_watch`, `api`, `cli`, `doctor`, `theme`, `theme_switch`, `alerts`, `notifier`, `shell_integration/`, `examples/`, `install.sh`, `script/` |
 
 They are defined in `.claude/agents/`. Tests belong to the owner of the code they test. When a change crosses a
@@ -40,6 +40,10 @@ A bug fix starts with a test that reproduces the bug. Never weaken or delete a t
 - Tests use `test-unit`: `class FooTest < Test::Unit::TestCase`, `test "says what it does" do`, and `data` for tables.
 - `test/unit` needs no display, no PTY and no native library. Use small fakes, as in `row_builder_test.rb`.
 - `test/integration` uses real fonts, windows and programs. Never let such a test wait forever.
+- The user works on this computer meanwhile. Whatever an agent runs, also a script of its own or `bin/obentou`, must not
+  show a window, take the focus, send keys or clicks to the system, or touch the clipboard and the notifications. Open
+  windows with `hidden: true`, and look at `Renderer#capture` instead of the screen. When only a visible window can
+  prove something, leave that check to the user and say so.
 
 ## Commands
 
