@@ -182,6 +182,16 @@ bundle exec rake test:unit
 Integration tests draw in a hidden window and check the pixels. They are skipped when there is no display, unless
 `OBENTOU_REQUIRE_DISPLAY=1` is set. [`AGENTS.md`](AGENTS.md) explains the architecture and how work is done here.
 
+### Releases
+
+On a clean `master` that is pushed, one command runs the tests, raises the version, commits, tags and pushes. GitHub
+tests the tag again and then publishes the release.
+
+```sh
+bundle exec rake release:patch      # 0.1.0 to 0.1.1; or release:minor, release:major
+bundle exec rake release:current    # the version as it is, for the first release
+```
+
 ## License
 
 [BSD 3-Clause](LICENSE)

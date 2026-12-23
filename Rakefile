@@ -2,6 +2,7 @@
 
 require "rake/testtask"
 require "rubocop/rake_task"
+require_relative "script/release"
 
 namespace :test do
   Rake::TestTask.new(:unit) do |task|
@@ -23,3 +24,21 @@ multitask test: %w[test:unit test:integration]
 RuboCop::RakeTask.new(:lint)
 
 task default: %i[test lint]
+
+namespace :release do
+  release = Release.new(__dir__, checks: -> { system("bundle", "exec", "rake", chdir: __dir__) })
+
+  {
+    patch: "Release the next patch version, as 0.1.0 -> 0.1.1",
+    minor: "Release the next minor version, as 0.1.1 -> 0.2.0",
+    major: "Release the next major version, as 0.2.0 -> 1.0.0",
+    current: "Release the version as it is, without a bump"
+  }.each do |level, description|
+    desc description
+    task level do
+      release.public_send(level)
+    rescue Release::Error => e
+      abort e.message
+    end
+  end
+end

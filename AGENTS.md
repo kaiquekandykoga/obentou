@@ -16,12 +16,12 @@ The main agent plans. Sub-agents change code.
 3. **Implement (sub-agent).** Follow the TDD cycle below and report back what changed and what the tests say.
 4. **Verify (main agent).** Read the diff, run `bundle exec rake`, and hand defects back to the same sub-agent.
 
-| Sub-agent           | Owns                                                                                                                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `terminal-engineer` | Emulation: `parser`, `terminal`, `terminal/` without graphics, `screen`, `screen/`, `command`, `line`, `reflow`, `sgr`, `width`                                                |
-| `graphics-engineer` | Inline images: `graphics/`, `terminal/graphics_protocols`                                                                                                                      |
-| `renderer-engineer` | GPU, fonts and C libraries: `gpu/`, `font/`, `native/`, `window`, `appearance`, `platform`                                                                                     |
-| `app-engineer`      | Program and user: `app`, `session`, `input/`, `config`, `api`, `cli`, `doctor`, `theme`, `theme_switch`, `alerts`, `notifier`, `shell_integration/`, `examples/`, `install.sh` |
+| Sub-agent           | Owns                                                                                                                                                                                      |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `terminal-engineer` | Emulation: `parser`, `terminal`, `terminal/` without graphics, `screen`, `screen/`, `command`, `line`, `reflow`, `sgr`, `width`                                                           |
+| `graphics-engineer` | Inline images: `graphics/`, `terminal/graphics_protocols`                                                                                                                                 |
+| `renderer-engineer` | GPU, fonts and C libraries: `gpu/`, `font/`, `native/`, `window`, `appearance`, `platform`                                                                                                |
+| `app-engineer`      | Program and user: `app`, `session`, `input/`, `config`, `api`, `cli`, `doctor`, `theme`, `theme_switch`, `alerts`, `notifier`, `shell_integration/`, `examples/`, `install.sh`, `script/` |
 
 They are defined in `.claude/agents/`. Tests belong to the owner of the code they test. When a change crosses a
 border, hand it off in order of dependency: emulation, graphics, renderer, application. Parts that share no files can
@@ -50,6 +50,7 @@ bundle exec ruby -Itest test/unit/parser_test.rb        # one file
 bundle exec ruby -Itest test/unit/parser_test.rb -n /UTF-8/
 bundle exec rubocop -a
 bin/obentou doctor
+bundle exec rake release:minor                          # publishes a version: only when the user asks for it
 ```
 
 ## Architecture
