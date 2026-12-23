@@ -11,8 +11,8 @@ Gem::Specification.new do |spec|
   spec.license = "BSD-3-Clause"
   spec.required_ruby_version = ">= 3.3"
 
-  spec.files = Dir["lib/**/*.rb", "lib/obentou/shell_integration/*", "exe/*", "examples/*", "README.md", "LICENSE"]
-  spec.bindir = "exe"
+  spec.files = Dir["lib/**/*.rb", "lib/obentou/shell_integration/*", "bin/*", "examples/*", "README.md", "LICENSE"]
+  spec.bindir = "bin"
   spec.executables = ["obentou"]
   spec.metadata = { "rubygems_mfa_required" => "true", "source_code_uri" => spec.homepage }
 

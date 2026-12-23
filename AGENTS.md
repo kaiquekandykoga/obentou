@@ -12,7 +12,7 @@ The main agent plans. Sub-agents change code.
    the files involved and their owner from the table below.
 2. **Hand off (main agent).** Give each part to the sub-agent that owns the files. The sub-agent does not see the
    conversation, so the handoff has to contain the goal, the expected behaviour, the files, the tests and the limits.
-   The main agent does not edit `lib/`, `exe/` or `test/` itself.
+   The main agent does not edit `lib/`, `bin/` or `test/` itself.
 3. **Implement (sub-agent).** Follow the TDD cycle below and report back what changed and what the tests say.
 4. **Verify (main agent).** Read the diff, run `bundle exec rake`, and hand defects back to the same sub-agent.
 
@@ -49,7 +49,7 @@ bundle exec rake test:unit
 bundle exec ruby -Itest test/unit/parser_test.rb        # one file
 bundle exec ruby -Itest test/unit/parser_test.rb -n /UTF-8/
 bundle exec rubocop -a
-exe/obentou doctor
+bin/obentou doctor
 ```
 
 ## Architecture

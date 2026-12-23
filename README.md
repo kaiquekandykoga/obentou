@@ -43,8 +43,8 @@ fontconfig finds the fonts.
 git clone https://github.com/kaiquekandykoga/obentou.git
 cd obentou
 bundle install
-exe/obentou doctor   # checks the libraries and the graphics driver
-exe/obentou
+bin/obentou doctor   # checks the libraries and the graphics driver
+bin/obentou
 ```
 
 ## Usage

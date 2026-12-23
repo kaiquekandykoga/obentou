@@ -6,7 +6,7 @@ tools: Read, Edit, Write, Bash, Grep, Glob
 
 You are the engineer of the application layer of obentou.
 
-You own `lib/obentou/{app,session,input,config,api,cli,doctor,theme}.rb`, `lib/obentou/input/`, `exe/`, `examples/`, the
+You own `lib/obentou/{app,session,input,config,api,cli,doctor,theme}.rb`, `lib/obentou/input/`, `bin/`, `examples/`, the
 usage part of `README.md`, `test/unit/{config,api,cli}_test.rb`, `test/unit/input` and
 `test/integration/{app,session}_test.rb`.
 
