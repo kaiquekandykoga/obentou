@@ -1,0 +1,172 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+# What the user typed and what commands wrote, read from the screen.
+class TerminalCommandTextsTest < Test::Unit::TestCase
+  include TerminalHelpers
+
+  setup { @terminal = build }
+
+  def build(cols: 10, rows: 6, **) = build_terminal(cols:, rows:, **)
+  def feed(text) = @terminal.feed(text)
+  def screen = @terminal.screen
+  def commands = screen.commands
+  def prompt = "\e]133;A\a$ \e]133;B\a"
+  def shell(name, output = "out\r\n") = "#{prompt}#{name}\r\n\e]133;C\a#{output}\e]133;D;0\a"
+  def text_of(command) = @terminal.text_of(command)
+  def written_by(command) = @terminal.output_of(command)
+  def texts(command) = [text_of(command), written_by(command)]
+
+  test "reads the texts of the primary screen while the alternate one is shown" do
+    feed("#{shell("a")}#{prompt}vi\r\n\e]133;C\aout\r\n\e[?1049h\e[Hother text\r\n")
+    assert_equal([%w[a out], %w[vi out]], @terminal.commands.map { |command| texts(command) })
+  end
+
+  test "reads what was typed and written" do
+    feed("#{prompt}echo  0123456789\r\n> x  \\\r\n\r\n> y\r\n")
+    feed("\e]133;C\aa  b\r\n\r\n0123456789弁e\u0301👨‍👩‍👧\r\n\e]133;D\a")
+    assert_equal ["echo  0123456789 > x  \\ > y", "a  b\n\n0123456789弁e\u0301👨‍👩‍👧"], texts(commands[0])
+    texts(commands[0]).each { |text| assert_equal [Encoding::UTF_8, true], [text.encoding, text.valid_encoding?] }
+  end
+
+  test "white space with a line break in it becomes one space" do
+    feed("#{prompt} a \u00A0\r\n \u00A0b\u00A0 c \r\n\e]133;C\a")
+    assert_equal "a b\u00A0 c", text_of(commands[0])
+  end
+
+  test "control characters are never in what was typed and written" do
+    feed("#{prompt}a\x01\x7F\u0085b\tc\r\n\e]133;C\ad\x02\x7F\u0084e\v\tf\u2028\r\n\e]133;D\a")
+    texts(commands[0]).each { |text| assert_no_match(/[\p{Cc}&&[^\n]]/, text) }
+  end
+
+  test "what was typed is not known without its mark" do
+    feed("\e]133;A\a$ ls\r\n\e]133;C\aout\r\n\e]133;D\a")
+    assert_equal [nil, "out"], texts(commands[0])
+  end
+
+  test "a command that has not begun has no texts" do
+    feed("#{prompt}ls")
+    assert_equal [nil, nil], texts(@terminal.last_command)
+  end
+
+  test "an empty output is an empty text" do
+    feed("#{prompt}true\r\n\e]133;C\a")
+    assert_equal ["true", ""], texts(commands[0])
+    feed("\e]133;D;0\a#{prompt}")
+    assert_equal ["true", ""], texts(commands[0])
+  end
+
+  test "reads the output up to the cursor while the command runs" do
+    feed("#{prompt}x\r\n\e]133;C\aone\r\ntw")
+    assert_equal "one\ntw", written_by(commands[0])
+    feed("o\r\n")
+    assert_equal "one\ntwo", written_by(commands[0])
+  end
+
+  test "reads what is left of an output" do
+    @terminal = build(history_limit: 2)
+    feed("#{prompt}x\r\n\e]133;C\a#{(1..9).map { |n| "#{n}\r\n" }.join}")
+    command = @terminal.last_command
+    assert_equal [nil, "3\n4\n5\n6\n7\n8\n9"], texts(command)
+    feed("\e]133;D\a")
+    assert_equal [nil, "3\n4\n5\n6\n7\n8\n9"], texts(command)
+    feed("y\r\n" * 6)
+    assert_equal "9", written_by(command)
+    feed("y\r\n")
+    assert_equal [nil, nil], texts(command)
+    feed("y\r\n")
+    assert_equal [nil, nil], texts(command)
+  end
+
+  test "an empty output that has left the history is gone" do
+    @terminal = build(history_limit: 0)
+    feed("#{prompt}x\r\n\e]133;C\a\e]133;D\a#{"\n" * 9}")
+    assert_nil written_by(@terminal.last_command)
+  end
+
+  test "what was typed is gone with its first line" do
+    @terminal = build(history_limit: 1)
+    feed("\e]133;A\adir\r\n$ \e]133;B\aa\r\n> b\r\n\e]133;C\a\r\n\r\n\r\n")
+    assert_equal "a > b", text_of(@terminal.last_command)
+    feed("\r\n")
+    assert_empty commands
+    assert_equal "a > b", text_of(@terminal.last_command)
+    feed("\r\n")
+    assert_nil text_of(@terminal.last_command)
+  end
+
+  test "reads the same texts after lines are rewrapped" do
+    feed((1..4).map { |n| shell("#{n}23456789 x", "#{n}123456789ab\r\nc\r\n") }.join)
+    [4, 25, 3, 7, 10].each do |cols|
+      @terminal.resize(cols, 6)
+      expected = (1..4).map { |n| ["#{n}23456789 x", "#{n}123456789ab\nc"] }
+      assert_equal(expected, @terminal.commands.map { |command| texts(command) })
+    end
+  end
+
+  test "finds the texts of commands whose prompts come into one row" do
+    feed((1..5).map { |n| "#{prompt}#{n}\e]133;C\aout12345\e]133;D\a" }.join)
+    @terminal.resize(60, 6)
+    assert_equal([0], commands.map { |command| command.prompt[0] }.uniq)
+    assert_equal((1..5).map { |n| [n.to_s, "out12345"] }, commands.map { |command| texts(command) })
+  end
+
+  # -- Texts that are gone --------------------------------------------------
+
+  data("a prompt that replaces it" => "\e[H\e]133;A\a\e]133;B\aother\r\n\e]133;C\aother\r\n",
+       "a full reset" => "\ecother\r\nother\r\n",
+       "a full reset and other commands" => "\ec\e]133;A\a\e]133;B\aother\r\n\e]133;C\aother\r\n",
+       "clearing the screen" => "\e[H\e[2J\e[3J\e]133;A\a\e]133;B\aother\r\n\e]133;C\aother\r\n",
+       "its prompt leaving the history" => "\e]133;A\a\e]133;B\aother\r\n\e]133;C\a#{"other\r\n" * 9}")
+  test "a command has no texts after" do |input|
+    @terminal = build(history_limit: 2)
+    feed(shell("a"))
+    command = @terminal.last_command
+    assert_equal %w[a out], texts(command)
+    feed(input)
+    assert_equal [nil, nil], texts(command)
+    assert_false @terminal.commands.include?(command)
+  end
+
+  test "a command has no texts after what is above the cursor was cleared" do
+    feed("#{shell("a")}#{prompt}b\r\n\e]133;C\aout\r\n")
+    old, running = commands
+    screen.clear_above_cursor
+    assert_equal [[nil, nil]] * 2, [texts(old), texts(running)]
+    feed("more\r\n")
+    assert_equal [[nil, nil], [nil, "more"]], [texts(old), texts(running)]
+  end
+
+  test "half of what was typed is not shown after the rest was cleared" do
+    feed("#{prompt}a\r\n> b")
+    screen.clear_above_cursor
+    feed("\r\n\e]133;C\aout\r\n")
+    assert_equal [nil, "out"], texts(@terminal.last_command)
+  end
+
+  test "half of what was typed is not shown after its first row was deleted" do
+    feed("\e]133;A\adir\r\n$ \e]133;B\aa\r\n> b\r\n\e]133;C\aout\r\n\e]133;D\a\e[2;1H\e[M")
+    assert_equal [nil, "out"], texts(commands[0])
+  end
+
+  test "an output is gone when all its rows were deleted" do
+    feed("#{shell("a", "1\r\n2\r\n")}\e[2;1H\e[M")
+    assert_equal %w[a 2], texts(commands[0])
+    feed("\e[M")
+    assert_equal ["a", nil], texts(commands[0])
+  end
+
+  test "a command below a smaller screen does not get the text that comes there" do
+    feed("\r\n\r\n#{shell("a")}\e[H")
+    @terminal.resize(10, 2)
+    @terminal.resize(10, 6)
+    feed("other\r\n" * 6)
+    assert_equal [nil, nil], texts(@terminal.last_command)
+  end
+
+  test "a command whose cursor is before its output has no output" do
+    feed("#{prompt}clear\r\n\e]133;C\a\e[H\e[2J")
+    assert_nil written_by(@terminal.last_command)
+  end
+end

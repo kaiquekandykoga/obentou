@@ -8,10 +8,11 @@ class TerminalCommandsTest < Test::Unit::TestCase
 
   setup do
     @now = 100.0
+    @today = Time.at(1_000)
     @terminal = build
   end
 
-  def build(cols: 10, rows: 6, **) = build_terminal(cols:, rows:, clock: -> { @now }, **)
+  def build(cols: 10, rows: 6, **) = build_terminal(cols:, rows:, clock: -> { @now }, calendar: -> { @today }, **)
   def feed(text) = @terminal.feed(text)
   def screen = @terminal.screen
   def commands = screen.commands
@@ -21,6 +22,7 @@ class TerminalCommandsTest < Test::Unit::TestCase
     "#{prompt}#{name}\r\n\e]133;C\a#{output}\e]133;D;#{status}\a"
   end
 
+  def event_names = @events.map(&:first)
   def output_of(command) = screen.text_between(command.output, command.finish)
   def input_of(command) = screen.text_between(command.input, command.output)
 
@@ -40,7 +42,7 @@ class TerminalCommandsTest < Test::Unit::TestCase
     "a\r\nb\r\n\e]133;D;3\e\\".each_char { |char| feed(char) }
     assert_equal [[3, 0], 3, 2.5], [command.finish, command.exit_status, command.duration]
     assert_true command.failed?
-    assert_equal [[:command_finished, command]], @events
+    assert_equal [[:command_started, command], [:command_finished, command]], @events
     assert_equal %W[ls a\nb], [input_of(command), output_of(command)]
   end
 
@@ -50,7 +52,7 @@ class TerminalCommandsTest < Test::Unit::TestCase
     feed("#{prompt}\e]133;C\a\e]133;#{ending}\a")
     assert_not_nil @terminal.last_command.finish
     assert_nil @terminal.last_command.exit_status
-    assert_equal 1, @events.size
+    assert_equal %i[command_started command_finished], event_names
   end
 
   test "a status can have options after it" do
@@ -86,7 +88,7 @@ class TerminalCommandsTest < Test::Unit::TestCase
     feed("\e]133;D;1\a\r\n\e]133;D;2\a\e]133;C\a")
     command = @terminal.last_command
     assert_equal [[0, 2], [1, 0], [3, 0], 1], [command.input, command.output, command.finish, command.exit_status]
-    assert_equal 1, @events.size
+    assert_equal %i[command_started command_finished], event_names
   end
 
   data("nothing" => ["", nil], "cl=line" => [";cl=line", :line], "cl=m" => [";cl=m", :line],
@@ -110,7 +112,7 @@ class TerminalCommandsTest < Test::Unit::TestCase
     assert_equal [false, true], commands.map(&:at_prompt?)
     assert_false commands[0].running?
     assert_nil commands[0].exit_status
-    assert_empty @events
+    assert_equal [[:command_started, commands[0]]], @events
   end
 
   test "the alternate screen has no commands" do
@@ -134,6 +136,81 @@ class TerminalCommandsTest < Test::Unit::TestCase
     feed("#{shell("a")}\ec")
     assert_empty commands
     assert_nil @terminal.last_command
+  end
+
+  # -- Beginning ------------------------------------------------------------
+
+  test "tells once that a command has begun, before it ends" do
+    seen = []
+    @terminal.on_event { |name, command| seen << [name, command, command.output, command.finish] }
+    "#{shell("a")}#{prompt}b\r\n\e]133;C\a\e]133;C\a".each_char { |char| feed(char) }
+    first, second = commands
+    assert_equal [[:command_started, first, [1, 0], nil], [:command_finished, first, [1, 0], [2, 0]],
+                  [:command_started, second, [3, 0], nil]], seen
+  end
+
+  data("no prompt" => "\e]133;C\a", "no prompt any more" => "\e]133;A\a\e]133;D\a\e]133;C\a",
+       "the alternate screen" => "\e]133;A\a\e]133;B\a\e[?1049h\e]133;C\a")
+  test "no command begins with" do |input|
+    feed(input)
+    assert_empty @events
+    assert_empty @terminal.commands
+  end
+
+  test "a command that is only displayed does not begin" do
+    feed(prompt)
+    @terminal.display("\e]133;C\a")
+    assert_empty @events
+    assert_nil @terminal.last_command.started_on
+  end
+
+  test "a command knows when and where it began" do
+    feed("\e]7;file:///a\a#{prompt}cd /b")
+    assert_equal [nil, nil], [@terminal.last_command.cwd, @terminal.last_command.started_on]
+    began = nil
+    @terminal.on_event { |name, command| began = [command.cwd, command.started_on] if name == :command_started }
+    feed("\r\n\e]133;C\a")
+    @today += 60
+    feed("\e]7;file:///b\a\e]133;C\a\e]133;D;0\a#{prompt}")
+    assert_equal ["/a", Time.at(1_000)], began
+    assert_equal began, [commands[0].cwd, commands[0].started_on]
+    assert_equal 100.0, commands[0].started_at
+    feed("\e]133;C\a")
+    assert_equal ["/b", Time.at(1_060)], [@terminal.last_command.cwd, @terminal.last_command.started_on]
+  end
+
+  test "the date is the one of the computer" do
+    terminal = build_terminal
+    before = Time.now
+    terminal.feed("\e]133;A\a\e]133;C\a")
+    assert_true terminal.last_command.started_on.between?(before, Time.now)
+  end
+
+  # -- All commands ---------------------------------------------------------
+
+  test "the commands are those that have begun" do
+    assert_empty @terminal.commands
+    feed("#{shell("a")}#{prompt}\r\n\e]133;D\a#{prompt}b")
+    assert_equal [commands[0]], @terminal.commands
+    feed("\r\n\e]133;C\a")
+    assert_equal [commands[0], commands[2]], @terminal.commands
+  end
+
+  test "the commands are those of the primary screen while the alternate one is shown" do
+    feed("#{shell("a")}#{prompt}vi\r\n\e]133;C\aout\r\n")
+    known = commands.dup
+    feed("\e[?1049h\e[Hother text\r\n")
+    assert_equal known, @terminal.commands
+  end
+
+  test "the commands include the newest one after its prompt has left the history" do
+    @terminal = build(history_limit: 2)
+    feed("#{shell("a")}#{prompt}b\r\n\e]133;C\a")
+    assert_equal commands, @terminal.commands
+    feed("x\r\n" * 20)
+    assert_equal [@terminal.last_command], @terminal.commands
+    feed("\e]133;D\a#{prompt}")
+    assert_empty @terminal.commands
   end
 
   # -- Positions ------------------------------------------------------------
@@ -164,7 +241,7 @@ class TerminalCommandsTest < Test::Unit::TestCase
     assert_empty commands
     assert_true @terminal.last_command.running?
     feed("\e]133;D;1\a")
-    assert_equal [:command_finished, @terminal.last_command], @events[0]
+    assert_equal [:command_finished, @terminal.last_command], @events[1]
     assert_equal [20 + 1, 0], @terminal.last_command.finish
     assert_nil output_of(@terminal.last_command)
   end

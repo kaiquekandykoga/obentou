@@ -21,6 +21,7 @@ class TerminalFuzzTest < Test::Unit::TestCase
     "\e[2^", "\e[0T", "\e[1:2H", "\e[?6:7h", "\e[1:2;38;5:1m", "\x1A", "\e]02;b\a", "\u102C", "\u302E", "弁\e[99b",
     "\e[44m", "\e[?1048h", "\e_Ga=T,s=1,v=1,q=2,m=1;AAAA\e\\",
     "\e]133;A\a", "\e]133;A;cl=line\a$ ", "\e]133;B\a", "\e]133;C\a", "\e]133;D;1\a", "\e]133;A;k=s\a", "\e[2;4r",
+    "\e]133;A\a$ \e]133;B\als\r\n\e]133;C\a", "\e]133;D\a\e]133;A\a\e]133;B\aa\nb\r\n\e]133;C\aout\r\n",
     "\e[L", "\e[M", "\e[S", "\e[T", "\n\n\n", "\e[>5u", "\e[<u", "\e[=3;2u", "\e[?u", "\e[?1016h", "\e[?2027l",
     "\e[?2031h", "\e[?2048h", "\e[?996n", "\eP$qm\e\\", "\eP$q q\e\\", "\eP$q", "\eP+q544E;zz\e\\", "\eP+q",
     "\e]9;hi\a", "\e]9;4;1;50\a", "\e]9;4;0\a", "\e]9;4;2\a", "\e]777;notify;a;b\a", "\e]99;i=1:d=0;a\a",
@@ -42,6 +43,7 @@ class TerminalFuzzTest < Test::Unit::TestCase
     terminal = Obentou::Terminal.new(cols:, rows:, history_limit: random.rand(0..10))
     terminal.set_cell_size(4, 6)
     terminal.on_reply { |bytes| assert_true bytes.valid_encoding? }
+    known = []
     200.times do
       case random.rand(40)
       when 0, 1 then terminal.resize(*size.call)
@@ -54,6 +56,8 @@ class TerminalFuzzTest < Test::Unit::TestCase
       assert_equal terminal.mode?(:reverse_video), terminal.palette.reversed, "seed #{seed}"
       assert_true consistent_placements?(terminal.screen), "seed #{seed}"
       assert_true consistent_commands?(terminal), "seed #{seed}"
+      known = (known | terminal.commands).last(12)
+      assert_true consistent_texts?(terminal, known), "seed #{seed}"
     end
   end
 
@@ -80,6 +84,19 @@ class TerminalFuzzTest < Test::Unit::TestCase
     prompts.all? { |row, _| lines.cover?(row) } && prompts.sort == prompts &&
       ends.zip(prompts.drop(1)).all? { |last, following| following.nil? || (last <=> following) <= 0 }
   end
+
+  # +known+ also has commands that are gone.
+  def consistent_texts?(terminal, known)
+    current = terminal.commands
+    current.uniq.size == current.size && current.all?(&:output) && known.all? do |command|
+      text = terminal.text_of(command)
+      output = terminal.output_of(command)
+      [text, output&.delete("\n")].compact.all? { |shown| clean?(shown) } &&
+        (current.include?(command) || (text.nil? && output.nil?))
+    end
+  end
+
+  def clean?(text) = text.encoding == Encoding::UTF_8 && text.valid_encoding? && !text.match?(/\p{Cc}/)
 
   def consistent_line?(line, cols)
     orphan = (0...cols).any? { |x| line.spacer?(x) && (x.zero? || [0, 32].include?(line.chars[x - 1])) }

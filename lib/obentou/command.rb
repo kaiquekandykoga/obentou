@@ -6,12 +6,16 @@ module Obentou
   # prompt, the input and the output begin, and where the output ends.
   class Command
     attr_accessor :prompt, :input, :output, :finish, :exit_status, :started_at, :finished_at, :click
+    # The directory of the terminal and the Time when the output began. The other
+    # times are numbers of a clock that never goes back.
+    attr_accessor :cwd, :started_on
 
     # +click+ tells how a click moves the cursor in the input: :line for the keys
     # of the cursor, :events for an event of the mouse, or nil.
     def initialize(prompt, click: nil)
       @prompt = prompt
       @click = click
+      @input_cut = @output_cut = false
     end
 
     # Seconds, or nil while it runs.
@@ -20,6 +24,17 @@ module Obentou
     def failed? = !finish.nil? && !exit_status.nil? && !exit_status.zero?
     def running? = !output.nil? && finish.nil?
     def at_prompt? = !input.nil? && output.nil? && finish.nil?
+
+    # Whether the text at which the input or the output began was deleted. Its
+    # position is then at the edge of what is left.
+    def input_cut? = @input_cut
+    def output_cut? = @output_cut
+
+    # Tells the command that the text of a range of rows is about to be deleted.
+    def cut(rows)
+      @input_cut = true if @input && rows.cover?(@input[0])
+      @output_cut = true if @output && rows.cover?(@output[0])
+    end
 
     # Replaces each known position by what the block returns for it.
     def move

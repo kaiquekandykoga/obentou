@@ -393,7 +393,7 @@ module Obentou
     def split_at(lines, top, cols, rows)
       @base += top - @history.size
       @placements.reject! { |placement| placement.row >= @base + rows }
-      @commands.pop while @commands.any? && @commands.last.prompt[0] >= @base + rows
+      cut_commands(@base + rows)
       @history = lines.first(top)
       @lines = lines[top, rows] || []
       @lines.last&.unwrap if lines.size > top + rows
