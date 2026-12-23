@@ -1,200 +1,10 @@
 # frozen_string_literal: true
 
-require "test_helper"
-require "fileutils"
-require "rbconfig"
-require "shellwords"
-require "timeout"
-require "tmpdir"
-
-# A home, applications, an archive and system commands that belong to one test.
-module InstallerSandbox
-  ROOT = File.expand_path("../..", __dir__)
-  FILES = %w[lib bin examples assets README.md LICENSE].freeze
-  VERSION = Obentou::VERSION
-  IDENTIFIER = "io.github.kaiquekandykoga.obentou"
-  RUBIES = %w[4.1 4.0 3.4 3.3].flat_map do |version|
-    ["ruby#{version}", "ruby#{version.delete(".")}", "ruby.ruby#{version}"]
-  end
-  # Rubies that the installer finds without PATH, and that a test cannot hide.
-  FIXED_RUBIES = Dir["{/opt/homebrew,/usr/local}/opt/ruby/bin/ruby", "/opt/local/bin/ruby{4,3}.?"].freeze
-  MACOS = RbConfig::CONFIG["host_os"].include?("darwin")
-  SHELLS = %w[sh dash].select { |name| File.executable?("/bin/#{name}") }.to_h { |name| [name, "/bin/#{name}"] }.freeze
-  TIMEOUT = 20
-
-  # Loaded into every Ruby that the installer starts: the libraries of this computer do not matter.
-  LIBRARIES = <<~RUBY
-    require "fiddle"
-    Fiddle.singleton_class.prepend(Module.new do
-      def dlopen(path)
-        missing = File.exist?(ENV.fetch("BREWED")) ? [] : ENV.fetch("MISSING", "").split
-        name = File.basename(path.to_s)[/\\A(?:lib)?([A-Za-z0-9_]+)/, 1]
-        raise Fiddle::DLError, "no \#{path}" if missing.include?(name)
-
-        begin
-          super
-        rescue Fiddle::DLError
-          nil
-        end
-      end
-    end)
-  RUBY
-
-  Result = Data.define(:status, :output, :errors)
-
-  def script = File.read("#{ROOT}/install.sh")
-  def app = "#{@applications}/Obentou.app"
-  def program = "#{@home}/.local/share/obentou"
-  def command = "#{@home}/.local/bin/obentou"
-  def target(system) = system == "Darwin" ? app : program
-  def path = "#{@fakes}:/usr/bin:/bin:/usr/sbin:/sbin"
-
-  def install(system, shell: "/bin/sh", script: self.script, **changes)
-    run_program(shell, input: script, env: {
-      "KERNEL" => system,
-      "OBENTOU_ARCHIVE" => "file://#{self.class.archive}", "OBENTOU_APPLICATIONS" => @applications,
-      "OBENTOU_REF" => nil, "OBENTOU_RUBY" => nil, "XDG_DATA_HOME" => nil, "BREWED" => "#{@root}/brewed",
-      "RUBYLIB" => @fakes, "RUBYOPT" => "-rlibraries"
-    }.merge(changes))
-  end
-
-  # Without the settings of Bundler, and never longer than TIMEOUT.
-  def run_program(program, *words, input: "", env: {})
-    files = %w[output errors].map { |name| "#{@root}/#{name}" }
-    reading, writing = IO.pipe
-    env = { "HOME" => @home, "PATH" => path, "TMPDIR" => @temporary, "RUBYOPT" => nil, "RUBYLIB" => nil }.merge(env)
-    pid = Bundler.with_unbundled_env do
-      Process.spawn(env, [program, program], *words,
-                    in: reading, out: files[0], err: files[1], chdir: "/", pgroup: true)
-    end
-    reading.close
-    feeder = Thread.new { feed(writing, input) }
-    status = Timeout.timeout(TIMEOUT) { Process.wait2(pid).last }
-    feeder.join
-    Result.new(status.exitstatus, *files.map { |file| File.read(file) })
-  rescue Timeout::Error
-    Process.kill(:KILL, -pid)
-    Process.wait(pid)
-    flunk("#{program} takes too long: #{files.map { |file| File.read(file) }.join}")
-  end
-
-  def feed(pipe, input)
-    pipe.write(input)
-  rescue Errno::EPIPE
-    nil # The program ended before it read everything.
-  ensure
-    pipe.close
-  end
-
-  # Never through a link: that would change the file it points to.
-  def fake(name, body)
-    FileUtils.rm_f("#{@fakes}/#{name}")
-    File.write("#{@fakes}/#{name}", "#!/bin/sh\n#{body}\n", perm: 0o755)
-  end
-
-  def link_fake(name, file) = FileUtils.ln_sf(file, "#{@fakes}/#{name}")
-  def fail_fake(name) = link_fake(name, "#{self.class.shared}/failure")
-
-  # Reads its input, which must not be the rest of the script.
-  def fake_brew(body = ":")
-    fake("brew", "cat >/dev/null\necho \"$@\" >>#{"#{@root}/brewed".shellescape}\n#{body}")
-  end
-
-  # The real Ruby, which believes to be another version.
-  def old_ruby(name, version)
-    File.write("#{@fakes}/version_#{name}.rb",
-               "Object.send(:remove_const, :RUBY_VERSION)\nRUBY_VERSION = #{version.inspect}\n")
-    fake(name, "exec #{RbConfig.ruby.shellescape} -r#{"#{@fakes}/version_#{name}.rb".shellescape} \"$@\"")
-    "#{@fakes}/#{name}"
-  end
-
-  def hide_rubies = ["ruby", *RUBIES].each { |name| fail_fake(name) }
-
-  def omit_with_fixed_rubies
-    omit("#{FIXED_RUBIES.first} is installed") if FIXED_RUBIES.any?
-  end
-
-  def replace_link(text)
-    File.delete("#{app}/Contents/MacOS/Obentou")
-    File.write("#{app}/Contents/MacOS/Obentou", text, perm: 0o755)
-  end
-
-  def broken_archive(problem)
-    case problem
-    when :missing then "#{@root}/nothing.tar.gz"
-    when :half
-      "#{@root}/half.tar.gz".tap { |file| File.binwrite(file, File.binread(self.class.archive)[0, 20_000]) }
-    when :other then pack("other") { |top| File.write("#{top}/README.md", "something else") }
-    end
-  end
-
-  def pack(name)
-    FileUtils.mkdir_p("#{@root}/packed/#{name}")
-    yield "#{@root}/packed/#{name}"
-    system("tar", "-czf", "#{@root}/packed.tar.gz", "-C", "#{@root}/packed", name, exception: true)
-    "#{@root}/packed.tar.gz"
-  end
-
-  def snapshot
-    Dir.glob("{#{@applications},#{@home}}/**/*", File::FNM_DOTMATCH).to_h do |file|
-      stat = File.lstat(file)
-      [file, [stat.ino, stat.size, stat.mode]]
-    end
-  end
-
-  def assert_success(result) = assert_equal(0, result.status, "#{result.output}#{result.errors}")
-
-  def assert_refused(result, text)
-    assert_equal 1, result.status, "#{result.output}#{result.errors}"
-    assert_match(/^obentou: /, result.errors)
-    assert_include result.errors, text
-  end
-end
+require "installer_sandbox"
 
 # Runs install.sh as users do: through the input of a shell.
 class InstallerTest < Test::Unit::TestCase
   include InstallerSandbox
-
-  class << self
-    attr_reader :shared
-
-    # macOS examines every new script when it first runs, which takes longer than the script. Tests share what they can.
-    def startup
-      @shared = File.realpath(Dir.mktmpdir)
-      { "uname" => "echo \"$KERNEL\"", "failure" => "exit 1" }.each do |name, body|
-        File.write("#{@shared}/#{name}", "#!/bin/sh\n#{body}\n", perm: 0o755)
-      end
-    end
-
-    def shutdown = FileUtils.remove_entry(@shared)
-
-    # The working tree, packed like GitHub does. Each version is packed once.
-    def archive(version = Obentou::VERSION)
-      path = "#{@shared}/#{version}.tar.gz"
-      return path if File.exist?(path)
-
-      top = "#{@shared}/#{version}/obentou-master"
-      FileUtils.mkdir_p(top)
-      FileUtils.cp_r(InstallerSandbox::FILES.map { |name| "#{InstallerSandbox::ROOT}/#{name}" }, top)
-      File.write("#{top}/lib/obentou/version.rb", "module Obentou\n  VERSION = #{version.inspect}\nend\n")
-      system("tar", "-czf", path, "-C", File.dirname(top), "obentou-master", exception: true)
-      path
-    end
-  end
-
-  setup do
-    @root = File.realpath(Dir.mktmpdir)
-    @home = "#{@root}/my home"
-    @applications = "#{@root}/All Applications"
-    @fakes = "#{@root}/fakes"
-    @temporary = "#{@root}/temporary"
-    FileUtils.mkdir_p([@home, @applications, @fakes, @temporary])
-    File.write("#{@fakes}/libraries.rb", LIBRARIES)
-    link_fake("uname", "#{self.class.shared}/uname")
-    link_fake("ruby", RbConfig.ruby)
-  end
-
-  teardown { FileUtils.remove_entry(@root) }
 
   data(SHELLS)
   test "installs an app on macOS" do |shell|
@@ -299,16 +109,6 @@ class InstallerTest < Test::Unit::TestCase
     assert_path_not_exist "#{@home}/.local/share"
   end
 
-  data("macOS" => "Darwin", "Linux" => "Linux")
-  test "a second run updates" do |system|
-    install(system)
-    result = install(system, "OBENTOU_ARCHIVE" => "file://#{self.class.archive("9.10.11")}")
-    assert_success(result)
-    assert_equal "obentou 9.10.11\n", run_program(command, "--version").output
-    assert_equal [File.basename(target(system))], Dir.children(File.dirname(target(system))) - %w[applications icons]
-    assert_equal ["obentou"], Dir.children(File.dirname(command))
-  end
-
   test "does not replace the app of somebody else" do
     FileUtils.mkdir_p("#{app}/Contents")
     File.write("#{app}/Contents/Info.plist", "<string>com.example.obentou</string>")
@@ -332,39 +132,6 @@ class InstallerTest < Test::Unit::TestCase
     assert_refused(install(system), command)
     assert_equal "#!/bin/sh\necho mine\n", File.read(command)
     assert_path_not_exist target(system)
-  end
-
-  data("no download" => :missing, "half an archive" => :half, "another archive" => :other)
-  test "keeps the old version with" do |problem|
-    install("Darwin")
-    before = snapshot
-    assert_refused(install("Darwin", "OBENTOU_ARCHIVE" => "file://#{broken_archive(problem)}"), "")
-    assert_equal before, snapshot
-    assert_empty Dir.children(@temporary)
-  end
-
-  test "keeps the old version when the new one cannot take its place" do
-    install("Darwin")
-    before = snapshot
-    fake("mv", <<~SH)
-      case "$2" in
-        */Obentou.app) [ -e "$0.failed" ] || { touch "$0.failed"; exit 1; } ;;
-      esac
-      exec /bin/mv "$@"
-    SH
-    assert_refused(install("Darwin"), app)
-    assert_equal before, snapshot
-  end
-
-  test "keeps the old version when the new one does not start" do
-    install("Darwin")
-    before = snapshot
-    archive = pack("obentou-master") do |top|
-      FileUtils.cp_r(FILES.map { |name| "#{ROOT}/#{name}" }, top)
-      File.write("#{top}/lib/obentou/cli.rb", "raise 'broken'")
-    end
-    assert_refused(install("Darwin", "OBENTOU_ARCHIVE" => "file://#{archive}"), "start")
-    assert_equal before, snapshot
   end
 
   test "downloads the version that was asked for" do
@@ -397,12 +164,7 @@ class InstallerTest < Test::Unit::TestCase
   test "records the path of Homebrew that survives an upgrade" do
     version = "#{@root}/Cellar/ruby/4.0.1/bin/ruby"
     stable = "#{@root}/opt/ruby/bin/ruby"
-    [version, stable].each do |file|
-      FileUtils.mkdir_p(File.dirname(file))
-      FileUtils.ln_s(RbConfig.ruby, file)
-    end
-    File.write("#{@fakes}/cellar.rb", "require 'rbconfig'\ndef RbConfig.ruby = #{version.inspect}\n")
-    fake("ruby", "exec #{RbConfig.ruby.shellescape} -r#{"#{@fakes}/cellar.rb".shellescape} \"$@\"")
+    ruby_at("ruby", version, stable)
     assert_success(install("Darwin"))
     assert_equal stable, File.readlink("#{app}/Contents/MacOS/Obentou")
   end

@@ -35,7 +35,8 @@ curl -fsSL https://raw.githubusercontent.com/kaiquekandykoga/obentou/master/inst
 On macOS, Homebrew installs Ruby and the libraries when they are missing. Without it, and on other systems, the
 installer changes nothing until they are there, and says what to install. It never uses `sudo`.
 
-Run it again to update. `OBENTOU_REF` chooses a branch, tag or commit, and `OBENTOU_RUBY` the Ruby to use:
+The same command updates obentou when there is something newer, repairs it when something is missing, and otherwise
+changes nothing. `OBENTOU_REF` chooses a branch, tag or commit, and `OBENTOU_RUBY` the Ruby to use:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kaiquekandykoga/obentou/master/install.sh | OBENTOU_REF=my-branch sh

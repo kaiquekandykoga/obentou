@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs obentou, or updates it:
+# Installs obentou, updates it when there is something newer, and otherwise changes nothing:
 #
 #   curl -fsSL https://raw.githubusercontent.com/kaiquekandykoga/obentou/master/install.sh | sh
 #
@@ -27,10 +27,17 @@ main() {
   refuse_foreign_files
   find_ruby
   download
-  check_libraries
-  prepare
-  install_files
-  summarize
+  find_installed
+  find_missing_libraries
+  if current; then
+    say "obentou $(release "$version" "$commit") is up to date."
+  else
+    require_libraries
+    prepare
+    install_files
+    summarize
+  fi
+  explain_path
 }
 
 say() { printf '%s\n' "$*"; }
@@ -77,6 +84,7 @@ choose_places() {
     choose_applications
     target=$applications/Obentou.app
     program=$target/Contents/Resources/obentou
+    link=$target/Contents/MacOS/Obentou
   else
     # A relative path is not valid here, and has to be ignored.
     case ${XDG_DATA_HOME:-} in
@@ -85,6 +93,8 @@ choose_places() {
     esac
     target=$data/obentou
     program=$target
+    desktop_entry=$data/applications/obentou.desktop
+    icon=$data/icons/hicolor/scalable/apps/obentou.svg
   fi
 }
 
@@ -206,14 +216,56 @@ download() {
   for file in bin/obentou lib/obentou/version.rb examples README.md LICENSE assets/obentou.icns assets/obentou.svg; do
     [ -e "$source/$file" ] || fail "$url has no $file: this version cannot be installed"
   done
-  version=$("$ruby" -e 'require ARGV[0]; print Obentou::VERSION' "$source/lib/obentou/version" </dev/null) ||
-    fail "$url has no version"
+  version=$(version_in "$source") || fail "$url has no version"
+  commit=$(archive_commit 2>/dev/null) || commit=''
+}
+
+# Fails when there is none.
+version_in() { sed -n 's/^ *VERSION = "\([0-9A-Za-z.]*\)"$/\1/p' "$1/lib/obentou/version.rb" | grep .; }
+
+# git writes the commit into a comment, which is the first entry of the archive (type g).
+archive_commit() {
+  "$ruby" -e '
+    require "zlib"
+    start = Zlib::GzipReader.open(ARGV[0]) { |file| file.read(1024) }
+    print start[512..][/\A\d+ comment=(\h{64}|\h{40})\n/, 1] if start[156] == "g"
+  ' "$work/archive.tar.gz" </dev/null
+}
+
+# --- What is installed ---
+
+find_installed() {
+  installed_version=''
+  installed_commit=''
+  if exists "$target"; then
+    installed_version=$(version_in "$program" 2>/dev/null) || installed_version="a broken version"
+    installed_commit=$(cat "$program/commit" 2>/dev/null) || installed_commit=''
+  fi
+}
+
+# Only when nothing has to be repaired. The command starts the program with the Ruby that was found.
+current() {
+  [ -n "$commit" ] && [ "$commit" = "$installed_commit" ] && ! required_missing && complete &&
+    [ -x "$command" ] && [ "$(cat "$command")" = "$(command_text)" ] &&
+    "$command" --version </dev/null >/dev/null 2>&1
+}
+
+complete() {
+  if [ "$system" = macos ]; then
+    [ -x "$target/Contents/MacOS/launch" ] && [ "$(readlink "$link")" = "$ruby" ]
+  else
+    [ -e "$desktop_entry" ] && [ -e "$icon" ]
+  fi
+}
+
+# A version with the start of its commit, when that is known.
+release() {
+  if [ -n "$2" ]; then printf '%s (%.7s)' "$1" "$2"; else printf '%s' "$1"; fi
 }
 
 # --- System libraries ---
 
-check_libraries() {
-  find_missing_libraries
+require_libraries() {
   if required_missing && homebrew; then
     say "Installing libraries with Homebrew..."
     # shellcheck disable=SC2086 # One word for each package.
@@ -300,15 +352,15 @@ prepare() {
 
   if [ "$system" = macos ]; then
     build_app "$staging/new/Contents"
-    write_command "$target/Contents/MacOS/Obentou"
     try "$staging/new/Contents/MacOS/Obentou" "$staging/new/Contents/Resources/obentou"
   else
-    make_directory "$data/applications"
-    make_directory "$data/icons/hicolor/scalable/apps"
+    make_directory "$(dirname "$desktop_entry")"
+    make_directory "$(dirname "$icon")"
     copy_program "$staging/new"
-    write_command "$ruby"
     try "$ruby" "$staging/new"
   fi
+  command_text >"$command_draft"
+  chmod 755 "$command_draft"
 }
 
 make_directory() { mkdir -p "$1" || fail "cannot create $1"; }
@@ -318,6 +370,7 @@ copy_program() {
     cp -R "$source/$file" "$1/$file"
   done
   chmod 755 "$1/bin/obentou"
+  if [ -n "$commit" ]; then say "$commit" >"$1/commit"; fi
 }
 
 try() {
@@ -406,12 +459,10 @@ exec "$ruby" -E UTF-8 "$contents/Resources/obentou/bin/obentou" "$@" >"$logs/obe
 LAUNCHER
 }
 
-write_command() {
-  {
-    printf '#!/bin/sh\n# %s\n' "$MARKER"
-    printf 'exec %s %s "$@"\n' "$(shell_quoted "$1")" "$(shell_quoted "$program/bin/obentou")"
-  } >"$command_draft"
-  chmod 755 "$command_draft"
+command_text() {
+  if [ "$system" = macos ]; then starter=$link; else starter=$ruby; fi
+  printf '#!/bin/sh\n# %s\n' "$MARKER"
+  printf 'exec %s %s "$@"\n' "$(shell_quoted "$starter")" "$(shell_quoted "$program/bin/obentou")"
 }
 
 shell_quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
@@ -426,8 +477,8 @@ install_files() {
   if [ "$system" = macos ]; then
     register_app
   else
-    cp "$source/assets/obentou.svg" "$data/icons/hicolor/scalable/apps/obentou.svg"
-    write_desktop_entry >"$data/applications/obentou.desktop"
+    cp "$source/assets/obentou.svg" "$icon"
+    write_desktop_entry >"$desktop_entry"
   fi
 }
 
@@ -458,10 +509,29 @@ desktop_quoted() {
 }
 
 summarize() {
+  new=$(release "$version" "$commit")
+  old=$(release "$installed_version" "$installed_commit")
   say ""
-  say "obentou $version is installed."
+  if [ -z "$installed_version" ]; then
+    say "obentou $new is installed."
+  elif same_release; then
+    say "obentou $new is installed again."
+  else
+    say "obentou is updated from $old to $new."
+  fi
   if [ "$system" = macos ]; then say "  App:     $target"; else say "  Program: $target"; fi
   say "  Command: $command"
+  if [ -n "$installed_version" ]; then
+    say "An Obentou that is open has to be restarted to use the new version."
+  fi
+}
+
+# Without commits, only the versions tell.
+same_release() {
+  [ "$commit" = "$installed_commit" ] && { [ -n "$commit" ] || [ "$version" = "$installed_version" ]; }
+}
+
+explain_path() {
   case :$PATH: in
     *":$command_directory:"*) ;;
     *)
