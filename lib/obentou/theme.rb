@@ -42,7 +42,8 @@ module Obentou
     def self.default = fetch(:light)
 
     def self.fetch(name)
-      BUILT_IN.fetch(name.to_sym) { raise ArgumentError, "unknown theme: #{name} (known: #{names.join(", ")})" }
+      _, theme = BUILT_IN.find { |known, _| known.to_s == name.to_s }
+      theme or raise ArgumentError, "unknown theme: #{name || name.inspect} (known: #{names.join(", ")})"
     end
   end
 end

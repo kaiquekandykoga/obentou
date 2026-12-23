@@ -29,6 +29,16 @@ class KeyPressTest < Test::Unit::TestCase
     assert_raise(ArgumentError) { KeyPress.parse(chord) }
   end
 
+  data("ctrl++" => "ctrl+plus", "ctrl+shift++" => "ctrl+shift+plus", "cmd++" => "cmd+plus", "+" => "plus")
+  test "the plus key is written as itself" do |chord|
+    assert_equal KeyPress.parse(chord), KeyPress.parse(data_label)
+  end
+
+  data(["", "ctrl+", "ctrl", "++", "+ctrl", "ctrl+++", "+c", "c+", "ctrl++c", nil].to_h { |text| [text.inspect, text] })
+  test "rejects a plus that is no key and joins nothing" do |chord|
+    assert_raise(ArgumentError) { KeyPress.parse(chord) }
+  end
+
   test "translates SDL keys" do
     assert_equal KeyPress.parse("ctrl+c"), KeyPress.from_sdl("c".ord, 0x40)
     assert_equal KeyPress.parse("alt+left"), KeyPress.from_sdl((1 << 30) | 80, 0x100)

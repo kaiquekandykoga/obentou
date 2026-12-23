@@ -204,8 +204,11 @@ module Obentou
     def prompt_rows = screen.commands.map { |command| command.prompt[0] }
 
     # Where the output of the last command that has ended begins and ends, or
-    # nil. The history can have lost its first lines.
+    # nil. The history can have lost its first lines. The rows are those of the
+    # primary screen: a program that uses the full screen has other text there.
     def last_output
+      return if @app.terminal.alternate?
+
       commands = [*screen.commands, @app.terminal.last_command].compact.uniq
       command = commands.reverse_each.find { |known| known.output && known.finish } or return
       from = [command.output, [screen.base - screen.history.size, 0]].max

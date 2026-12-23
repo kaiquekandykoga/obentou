@@ -238,6 +238,13 @@ class ApiTest < Test::Unit::TestCase
     assert_equal Obentou::Theme.fetch(:gruvbox).background, @terminal.palette.background
   end
 
+  test "a theme without a name is explained, and changes nothing" do
+    before = @terminal.palette.background
+    error = assert_raise(ArgumentError) { @api.theme = nil }
+    assert_match(/\Aunknown theme: nil \(known: obentou, light/, error.message)
+    assert_equal before, @terminal.palette.background
+  end
+
   test "clears the screen and the history" do
     @terminal.feed("1\r\n2\r\n3\r\n$ x")
     @api.clear
@@ -419,6 +426,20 @@ class ApiCommandsTest < Test::Unit::TestCase
     @terminal.feed("\e]133;A\a$ \e]133;B\atrue\r\n\e]133;C\a\e]133;D;0\a")
     %i[select_output copy_output].each { |name| @api.public_send(name) }
     assert_equal ["kept", nil], [@app.clipboard, @app.selection]
+  end
+
+  # The rows of the output are other rows on the screen of the program.
+  test "leaves the clipboard and the selection alone while a full screen program runs" do
+    @terminal.feed("\e]133;A\a$ \e]133;B\acmd\r\n\e]133;C\aOUTPUT\r\n\e]133;D;0\a")
+    @terminal.feed("\e[?1049h\e[HALTERNATE\r\nSECRET\r\nthird")
+    @app.clipboard = "kept"
+    @app.selection = selected = Obentou::Input::Selection.new(@terminal.screen, 0, 0, mode: :word)
+    %i[select_output copy_output].each { |name| @api.public_send(name) }
+    assert_equal %w[kept ALTERNATE], [@app.clipboard, @api.selection]
+    assert_same selected, @app.selection
+    @terminal.feed("\e[?1049l")
+    %i[select_output copy_output].each { |name| @api.public_send(name) }
+    assert_equal %w[OUTPUT OUTPUT], [@app.clipboard, @api.selection]
   end
 
   test "copies what the history still has of a long output" do

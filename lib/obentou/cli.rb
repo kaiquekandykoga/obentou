@@ -32,7 +32,7 @@ module Obentou
       case @arguments.first
       when "icat" then show_images(@arguments.drop(1))
       when "shell-integration" then print_shell_integration(@arguments.drop(1))
-      when "doctor" then Doctor.new(@output).run
+      when "doctor" then run_doctor(@arguments.drop(1))
       else run_terminal
       end
     rescue OptionParser::ParseError, Error => e
@@ -130,6 +130,14 @@ module Obentou
       0
     end
 
+    def run_doctor(arguments)
+      rest = parse(help_parser("Usage: obentou doctor    check the system libraries"), :permute, arguments)
+      return 0 if @finished
+      raise Error, "doctor takes no arguments" if rest.any?
+
+      Doctor.new(@output).run
+    end
+
     # As with cat, a file that cannot be read does not hide the others.
     def show_images(arguments)
       paths = parse(help_parser("Usage: obentou icat FILE...    show images in the terminal"), :permute, arguments)
@@ -158,7 +166,8 @@ module Obentou
 
       @errors.puts "obentou: #{path} is #{data.bytesize > IMAGE_LIMIT ? "too large" : "not a picture"}"
     rescue SystemCallError => e
-      @errors.puts "obentou: #{e.message}"
+      # The message of +e+ has the function of Ruby that failed. A new one has only the text of the system.
+      @errors.puts "obentou: #{path}: #{e.class.new.message}"
       nil
     end
 

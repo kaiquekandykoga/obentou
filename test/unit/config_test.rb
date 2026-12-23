@@ -395,6 +395,16 @@ class ConfigBehaviourTest < Test::Unit::TestCase
     assert_equal [false] * 3, [config.confirms_paste, config.confirms_quit, config.marks_commands]
   end
 
+  test "the plus key is written as itself" do
+    config = Obentou::Config.new
+    config.bind("ctrl++", :copy)
+    config.bind("+", :paste)
+    pressed = %w[ctrl+plus plus].map { |chord| Obentou::Input::KeyPress.parse(chord) }
+    assert_equal(%i[copy paste], pressed.map { |press| config.binding_for(press) })
+    config.unbind("ctrl++")
+    assert_nil config.binding_for(pressed.first)
+  end
+
   test "keeps patterns for hints" do
     config = Obentou::Config.new
     block = proc {}
@@ -406,6 +416,8 @@ class ConfigBehaviourTest < Test::Unit::TestCase
   data("half a theme" => ["theme(dark: :gruvbox)", /light and a dark/],
        "no theme" => ["theme", /name of a theme/], "two kinds" => ["theme(:light, dark: :gruvbox)", /name of a theme/],
        "an unknown theme" => ["theme(light: :light, dark: :nope)", /unknown theme: nope/],
+       "a number as the theme" => ["theme(5)", /unknown theme: 5 \(known: obentou, light/],
+       "a number as one of two themes" => ["theme(light: 5, dark: :obentou)", /unknown theme: 5 \(known: obentou/],
        "a time" => ["notifications(when: :sometimes)", /sometimes.*unfocused, always, never/],
        "seconds" => ["notifications(after: -1)", /-1 is not a number/],
        "a pattern" => ["hint(\"x\") { }", /regular expression, not "x"/])

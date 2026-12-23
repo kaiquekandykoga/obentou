@@ -32,6 +32,17 @@ class ThemeTest < Test::Unit::TestCase
     assert_equal expected, Obentou::Theme.fetch(data_label).dark?
   end
 
+  test "finds a theme by a symbol or a string" do
+    assert_same Obentou::Theme.fetch(:gruvbox), Obentou::Theme.fetch("gruvbox")
+  end
+
+  data("a symbol" => [:nope, "nope"], "text" => %w[nope nope], "a number" => [5, "5"], "nothing" => [nil, "nil"],
+       "bytes" => ["\xFF", "\xFF"])
+  test "names the themes when it does not know one" do |(name, shown)|
+    error = assert_raise(ArgumentError) { Obentou::Theme.fetch(name) }
+    assert_equal "unknown theme: #{shown} (known: obentou, light, solarized_dark, gruvbox)", error.message
+  end
+
   private
 
   # The WCAG contrast ratio of two colors, from 1 to 21.

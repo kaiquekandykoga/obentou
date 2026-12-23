@@ -119,7 +119,7 @@ class CliTest < Test::Unit::TestCase
       File.binwrite(path, Obentou::Graphics::Png.encode(1, 1, "\0" * 4))
       assert_equal 1, run_cli("icat", File.join(directory, "missing.png"), directory, path)
       assert_equal 1, @output.string.scan("File=inline=1").size
-      assert_match(/\A.*missing\.png\n.*directory.*\n\z/i, @errors.string)
+      assert_match(/\A.*missing\.png: No such file.*\n.*: Is a directory\n\z/, @errors.string)
     end
   end
 
@@ -199,7 +199,33 @@ class CliTest < Test::Unit::TestCase
     assert_match(/Usage: obentou icat FILE/, @output.string)
     assert_equal 2, run_cli("icat", "--nope")
     assert_equal 1, run_cli("icat", "--", "--help")
-    assert_match(/No such file.*--help/, @errors.string)
+    assert_match(/--help: No such file/, @errors.string)
+  end
+
+  test "icat names a file that it cannot read as the user did" do
+    Dir.mktmpdir do |directory|
+      missing = ["#{directory}/missing.png", "#{directory}/a @ b - c.png", "#{directory}/caf\xE9 @ x.png"]
+      assert_equal 1, run_cli("icat", *missing, directory)
+      lines = [*missing.map { |path| "obentou: #{path}: No such file or directory\n" },
+               "obentou: #{directory}: Is a directory\n"]
+      assert_equal lines.join.b, @errors.string.b
+      assert_empty @output.string
+    end
+  end
+
+  data("long" => "--help", "short" => "-h")
+  test "doctor has help, which checks nothing" do |option|
+    assert_equal 0, run_cli("doctor", option)
+    assert_match(/\AUsage: obentou doctor\b/, @output.string)
+    assert_not_include @output.string, "SDL2"
+  end
+
+  data("an unknown option" => ["--x", 2, "invalid option: --x"],
+       "a word" => ["nonsense", 1, "doctor takes no arguments"])
+  test "doctor checks nothing when it does not understand" do |(argument, status, message)|
+    assert_equal status, run_cli("doctor", argument)
+    assert_empty @output.string
+    assert_equal "obentou: #{message}\n", @errors.string
   end
 
   data("zsh" => "precmd_functions", "bash" => "PROMPT_COMMAND")

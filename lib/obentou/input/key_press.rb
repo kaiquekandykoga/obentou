@@ -81,9 +81,10 @@ module Obentou
       SDL_MODIFIERS = { 0x003 => SHIFT, 0x0C0 => CTRL, 0x300 => ALT, 0xC00 => SUPER }.freeze
 
       class << self
-        # Reads a chord such as "ctrl+shift+c".
+        # Reads a chord such as "ctrl+shift+c". The last "+" of "ctrl++" is the
+        # key, but "ctrl+" is a mistake.
         def parse(chord)
-          *modifiers, name = chord.to_s.downcase.split("+")
+          *modifiers, name = chord.to_s.downcase.sub(/(\A|\+)\+\z/, '\1plus').split("+", -1)
           key = NAMES[name] || (name if name&.length == 1)
           raise ArgumentError, "unknown key: #{chord.inspect}" unless key
 
