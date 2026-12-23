@@ -109,20 +109,47 @@ module Obentou
 
       # -- iTerm2 ----------------------------------------------------------
 
-      def iterm_command(text)
-        header, data = text.split(":", 2)
-        return unless data && header.start_with?("File=")
+      ItermFile = Struct.new(:screen, :options, :data)
 
-        options = header.delete_prefix("File=").split(";").to_h do |pair|
-          pair.split("=", 2).then do |k, v|
-            [k, v.to_s]
-          end
+      def iterm_command(text)
+        name, value = text.split("=", 2)
+        case name
+        when "File"
+          options, data = value.to_s.split(":", 2)
+          show_iterm_file(iterm_options(options), data) if data
+        when "MultipartFile" then @iterm_file = ItermFile.new(@primary, iterm_options(value), "".b)
+        when "FilePart" then add_iterm_part(value.to_s)
+        when "FileEnd" then finish_iterm_file
         end
+      end
+
+      def iterm_options(text)
+        text.to_s.split(";").to_h do |pair|
+          name, value = pair.split("=", 2)
+          [name, value.to_s]
+        end
+      end
+
+      def add_iterm_part(text)
+        return unless @iterm_file
+
+        @iterm_file.data << text
+        @iterm_file = nil if @iterm_file.data.bytesize > PAYLOAD_LIMIT
+      end
+
+      def finish_iterm_file
+        file = @iterm_file
+        @iterm_file = nil
+        # Only a full reset replaces the primary screen, and it ends everything.
+        show_iterm_file(file.options, file.data) if file&.screen.equal?(@primary)
+      end
+
+      def show_iterm_file(options, data)
         return unless options["inline"] == "1"
 
         image = Graphics::Decoder.decode(data.unpack1("m"))
         width, height = iterm_size(image, options)
-        place_image(image, width:, height:, erasable: true)
+        place_image(image, width:, height:, erasable: true, move: options["doNotMoveCursor"] == "1" ? :stay : :after)
       rescue Graphics::DecodeError
         nil # There is no way to report it to the program.
       end
@@ -158,7 +185,7 @@ module Obentou
         @kitty_command = nil unless @kitty_command&.continued_by?(command)
         return command if @kitty_command.nil? && command.last_chunk?
 
-        @kitty_command ? @kitty_command << command.payload : @kitty_command = command
+        @kitty_command ? @kitty_command << command : @kitty_command = command
         too_long = @kitty_command.encoded_size > PAYLOAD_LIMIT
         return if !too_long && !command.last_chunk?
 
@@ -171,6 +198,7 @@ module Obentou
         if command.id && command.number && command.action != "d"
           raise Graphics::KittyCommand::Failure.new("EINVAL", "Must not specify both image id and image number")
         end
+        raise Graphics::KittyCommand::Failure.new("EINVAL", "ids have 32 bits") unless command.valid_ids?
 
         image = case command.action
                 when "t", "T", "q" then receive_kitty_image(command)
@@ -191,18 +219,21 @@ module Obentou
         reply("\e_G#{keys.map { |key, value| "#{key}=#{value}" }.join(",")};#{message}\e\\")
       end
 
+      # The old image with the id goes even when the new one is damaged. The
+      # program would show it for the new one.
       def receive_kitty_image(command)
-        image = command.decode_image
-        return image if command.action == "q"
+        return command.decode_image if command.action == "q"
 
         id = command.id
-        remove_placements(id) if id
+        forget_kitty_image(id) if id
+        image = command.decode_image
         @images.add(image, id:, number: command.number, shown: shown_image_ids) if id || command.number
         image
       end
 
       # Both screens show images of the same store.
-      def remove_placements(id)
+      def forget_kitty_image(id)
+        @images.delete(id)
         [@primary, @alternate].each do |screen|
           screen.placements.reject! { |placement| placement.image.id == id }
         end
@@ -221,8 +252,12 @@ module Obentou
         if command.integer("U") == 1
           raise Graphics::KittyCommand::Failure.new("EINVAL", "Unicode placeholders are not supported")
         end
+        if command.positive("P")
+          raise Graphics::KittyCommand::Failure.new("EINVAL", "relative placements are not supported")
+        end
 
-        source = kitty_source(image, command)
+        id = command.positive("p") if image.id # Without an image id, it means nothing.
+        source = kitty_source(image, command) or return remove_placement(image, id)
         width, height = kitty_size(source, command)
         offset_x = (command.integer("X") || 0).clamp(0, @cell_width - 1)
         offset_y = (command.integer("Y") || 0).clamp(0, @cell_height - 1)
@@ -231,7 +266,12 @@ module Obentou
                            covered_width: covered_length(width, offset_x, command.positive("c"), @cell_width),
                            covered_height: covered_length(height, offset_y, command.positive("r"), @cell_height),
                            move: command.integer("C") == 1 ? :stay : :after,
-                           z: command.integer("z"), id: command.positive("p"))
+                           z: command.integer("z"), id:)
+      end
+
+      # Something that shows nothing replaces a placement with its id too.
+      def remove_placement(image, id)
+        @screen.placements.reject! { |placement| id && placement.id == id && placement.image.id == image.id }
       end
 
       # A given number of cells includes the offset inside the first one.
@@ -239,10 +279,13 @@ module Obentou
         cells ? length : [length + offset, MAX_CELLS * cell].min
       end
 
-      # The part of the image to show: [x, y, width, height].
+      # The part of the image to show: [x, y, width, height], or nil when it is
+      # outside of the image.
       def kitty_source(image, command)
-        x = (command.integer("x") || 0).clamp(0, image.width - 1)
-        y = (command.integer("y") || 0).clamp(0, image.height - 1)
+        x = command.positive("x") || 0
+        y = command.positive("y") || 0
+        return if x >= image.width || y >= image.height
+
         width = [command.positive("w") || image.width, image.width - x].min
         height = [command.positive("h") || image.height, image.height - y].min
         [x, y, width, height]
@@ -270,8 +313,9 @@ module Obentou
         return if target == target.downcase
 
         ids = selected.map { |placement| placement.image.id }
-        ids << command.id if target == "I"
-        ids << @images.find_by_number(command.number)&.id if target == "N"
+        # With a placement id, only the placement was meant.
+        ids << command.id if target == "I" && !command.positive("p")
+        ids << @images.find_by_number(command.number)&.id if target == "N" && !command.positive("p")
         ids.concat(@images.ids_between(*id_range(command))) if target == "R"
         (ids.compact.uniq - shown_image_ids).each { |id| @images.delete(id) }
       end

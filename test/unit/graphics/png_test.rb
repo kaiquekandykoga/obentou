@@ -121,6 +121,36 @@ class PngTest < Test::Unit::TestCase
     assert_equal [1, 2, 3, 0, 1, 2, 3, 255], Png.decode(rgb).pixels.bytes
   end
 
+  # The specification asks for this.
+  test "shows colors that the palette does not have as opaque black" do
+    extra = Png.chunk("PLTE", [9, 9, 9, 8, 8, 8].pack("C*")) + Png.chunk("tRNS", [128].pack("C"))
+    image = Png.decode(encode(4, 1, [0, 0b00011011].pack("C*"), depth: 2, color: 3, extra:))
+    assert_equal [[9, 9, 9, 128], [8, 8, 8, 255], [0, 0, 0, 255], [0, 0, 0, 255]], image.pixels.bytes.each_slice(4).to_a
+    image = Png.decode(encode(1, 1, "\0\2", color: 3, extra: Png.chunk("PLTE", "abcdef")))
+    assert_equal [0, 0, 0], image.pixels.bytes
+  end
+
+  data("compression" => [1, 0, 0], "filter" => [0, 1, 0], "interlacing" => [0, 0, 2])
+  test "rejects methods that no PNG has" do |methods|
+    header = [1, 1, 8, 6, *methods].pack("NNC5")
+    file = Png::SIGNATURE + Png.chunk("IHDR", header) + Png.chunk("IDAT", Zlib.deflate("\0abcd"))
+    assert_raise(Obentou::Graphics::DecodeError) { Png.decode(file) }
+  end
+
+  # Ruby needs minutes to undo the filters of the largest pictures.
+  test "rejects a picture that takes too much time" do
+    file = encode(8192, 4096, "\0", depth: 16)
+    error = assert_raise(Obentou::Graphics::DecodeError) { Png.decode(file) }
+    assert_match(/too large/, error.message)
+  end
+
+  # The first one is an ordinary screenshot.
+  data("allowed" => [3840, 2160, /incomplete/], "too large" => [4096, 2160, /too large/])
+  test "limits the work to pictures of 3840x2160 pixels" do |(width, height, message)|
+    error = assert_raise(Obentou::Graphics::DecodeError) { Png.decode(encode(width, height, "\0")) }
+    assert_match(message, error.message)
+  end
+
   test "ignores compressed data after the last row" do
     [1, 1000, 60_000].each do |extra|
       image = Png.decode(encode(1, 2, "\0abcd\0efgh#{"x" * extra}"))

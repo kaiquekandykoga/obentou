@@ -78,6 +78,32 @@ class SixelTest < Test::Unit::TestCase
     assert_equal pixel(decode("#1~"), 0, 0), pixel(decode("#1;#{system};100;0;0~"), 0, 0)
   end
 
+  data("green" => ["#1;2;;100;", [0, 255, 0, 255]], "blue" => ["#1;2;;;100", [0, 0, 255, 255]],
+       "red" => ["#1;2;100", [255, 0, 0, 255]], "HLS" => ["#1;1;;50;100", [0, 0, 255, 255]])
+  test "missing parts of a color are zero" do |(command, expected)|
+    assert_equal expected, pixel(decode("#{command}#1~"), 0, 0)
+  end
+
+  test "a missing register is the first one" do
+    assert_equal pixel(decode("#0~"), 0, 0), pixel(decode("#~"), 0, 0)
+  end
+
+  # The first two raster attributes are the height and the width of a pixel.
+  data("high" => ["2;1", [2, 12]], "wide" => ["1;3", [6, 6]], "square" => ["5;5", [2, 6]], "zero" => ["0;0", [2, 6]],
+       "missing" => [";", [2, 6]], "both" => ["4;6", [6, 12]], "too much" => ["999;1", [2, 60]])
+  test "draws pixels in the shape of the raster attributes" do |(shape, size)|
+    image = decode("\"#{shape};2;6#1;2;100;0;0#1@~")
+    assert_equal size, [image.width, image.height]
+    assert_equal RED, pixel(image, 0, 0)
+    assert_equal CLEAR, pixel(image, 0, image.height - 1)
+    assert_equal RED, pixel(image, image.width - 1, image.height - 1)
+    assert_equal image.width * image.height * 4, image.pixels.bytesize
+  end
+
+  test "counts all pixels of large ones" do
+    assert_raise(Obentou::Graphics::DecodeError) { decode("\"10;1;1000;2000@") }
+  end
+
   # Blank columns make the image wide without the cost of drawing it.
   test "stops drawing as soon as there are too many pixels" do
     decoder = Obentou::Graphics::Sixel.new("0;1", "!16384?#{"-@" * 2000}")

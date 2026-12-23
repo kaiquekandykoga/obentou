@@ -69,6 +69,55 @@ class KittyTransferTest < Test::Unit::TestCase
     assert_match(/\A\e_Gi=1;EINVAL/, @replies)
   end
 
+  data("OK" => ["q=1", "xyz", ""], "failure" => ["q=2", "", ""], "failure with q=1" => ["q=1", "", /;EINVAL/])
+  test "the last chunk can make the terminal quiet" do |(quiet, rest, answer)|
+    kitty("a=T,f=24,s=2,v=1,i=1,m=1", "abc")
+    kitty("m=0,#{quiet}", rest)
+    assert_match(answer.is_a?(String) ? /\A#{answer}\z/ : answer, @replies)
+  end
+
+  test "a chunk does not make a quiet transfer loud" do
+    kitty("a=T,f=24,s=2,v=1,i=1,q=2,m=1", "abc")
+    kitty("m=0,q=0", "xyz")
+    assert_equal ["abcxyz", ""], [placements.first&.image&.pixels, @replies]
+  end
+
+  # -- Transfers that fail -----------------------------------------------
+
+  data("not enough data" => "a=T,f=24,s=9,v=9", "unknown data" => "a=t,f=100", "no file" => "a=t,f=24,s=1,v=1,t=f")
+  test "the old image is gone when the new one for its id is damaged" do |control|
+    kitty("a=T,f=24,s=1,v=1,i=1,q=2", "old")
+    kitty("a=T,f=24,s=1,v=1,i=2,q=2", "abc")
+    kitty("#{control},i=1", "/no")
+    assert_equal [2], shown_ids
+    @replies.clear
+    kitty("a=p,i=1")
+    assert_match(/\A\e_Gi=1;ENOENT/, @replies)
+  end
+
+  test "a query that fails keeps the image with its id" do
+    kitty("a=T,f=24,s=1,v=1,i=1,q=2", "old")
+    kitty("a=q,f=24,s=9,v=9,i=1", "abc")
+    assert_match(/i=1;EINVAL/, @replies)
+    assert_equal [1], shown_ids
+    assert_equal "old", @terminal.images[1].pixels
+  end
+
+  test "refuses an unknown compression" do
+    kitty("a=T,f=24,s=1,v=1,i=1,o=g", "abc")
+    assert_match(/\A\e_Gi=1;EINVAL:.*compression/, @replies)
+    assert_empty placements
+  end
+
+  # A few thousand bytes can become very many.
+  test "decompresses only as much as the image needs" do
+    kitty("a=T,f=24,s=1,v=1,i=1,o=z", Zlib.deflate("abc#{"\0" * 1000}"))
+    assert_equal "\e_Gi=1;OK\e\\", @replies
+    @replies.clear
+    kitty("a=T,f=24,s=1,v=1,i=1,o=z", Zlib.deflate("\0" * 1_000_000))
+    assert_match(/i=1;EINVAL:too much compressed data/, @replies)
+  end
+
   # -- Image numbers -----------------------------------------------------
 
   test "shows the older image with a number after the newest one was deleted" do

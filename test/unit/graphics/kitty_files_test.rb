@@ -38,6 +38,23 @@ class KittyFilesTest < Test::Unit::TestCase
     assert_equal deletable, Command.deletable_path?(path)
   end
 
+  # A program on another computer, or in a sandbox, must not learn anything about files.
+  test "all files that cannot be shown have the same answer" do
+    Dir.mktmpdir do |directory|
+      paths = ["/dev/null", "/nonexistent/x", directory, write(directory, "small"), write(directory, "secret")]
+      paths.last(2).each { |path| File.binwrite(path, "ab") } # Too small, as root can read both.
+      File.chmod(0, paths[4])
+      paths.each { |path| send_file(path, medium: "f") }
+      ["f=100", "f=24,s=1,v=1,o=z"].each do |format|
+        @terminal.feed("\e_Ga=t,i=1,t=f,#{format};#{[paths[3]].pack("m0")}\e\\")
+      end
+      @terminal.feed("\e_Ga=t,i=1,t=f,O=-1,f=24,s=1,v=1;#{[paths[3]].pack("m0")}\e\\")
+    end
+    answers = @replies.scan(/\e_G.*?\e\\/)
+    assert_equal 8, answers.size
+    assert_equal ["\e_Gi=1;EBADF:cannot read the file\e\\"], answers.uniq
+  end
+
   test "deletes a temporary file when a directory has the mark" do
     Dir.mktmpdir do |directory|
       path = write(directory, "tty-graphics-protocol-xyz", "x.rgb")

@@ -17,6 +17,8 @@ module Obentou
       ].freeze
       # The color until the data selects one, as in xterm.
       DEFAULT_REGISTER = 3
+      # DEC: the sides of a pixel are at most 10 times as long as each other.
+      LONGEST_SIDE = 10
 
       class << self
         # Returns nil when the data draws nothing.
@@ -37,6 +39,7 @@ module Obentou
         @color = @colors[DEFAULT_REGISTER]
         @rows = []
         @x = @band = @width = 0
+        @pixel_width = @pixel_height = 1
       end
 
       def decode
@@ -46,9 +49,11 @@ module Obentou
         width = [width, @raster_width].max if @raster_width
         return if width.zero? || height.zero?
 
-        Graphics.check_size!(width, height)
-        check_area!(width, height)
-        Image.new(width:, height:, channels: 4, pixels: pixels(width, height))
+        shown_width = width * @pixel_width
+        shown_height = height * @pixel_height
+        Graphics.check_size!(shown_width, shown_height)
+        check_area!(shown_width, shown_height)
+        Image.new(width: shown_width, height: shown_height, channels: 4, pixels: pixels(width, height))
       end
 
       private
@@ -73,17 +78,19 @@ module Obentou
         Array.new(height) do |y|
           row = @rows[y] || []
           row.concat([nil] * (width - row.size)) if row.size < width
-          row.map { |color| color || background }.pack("N*")
+          row = row.map { |color| color || background }
+          row = row.flat_map { |color| [color] * @pixel_width } if @pixel_width > 1
+          row.pack("N*") * @pixel_height
         end.join
       end
 
       def read_command
         if (sixels = @scanner.scan(/[?-~]+/)) then sixels.each_byte { |byte| draw(byte - 63, 1) }
         elsif @scanner.skip(/!(\d+)([?-~])/) then draw(@scanner[2].ord - 63, [Graphics.number(@scanner[1]), 1].max)
-        elsif @scanner.skip(/#(\d+)(?:;(\d+);(\d+);(\d+);(\d+))?/) then select_color
+        elsif @scanner.skip(/#(\d*)(?:;(\d*))?(?:;(\d*))?(?:;(\d*))?(?:;(\d*))?/) then select_color
         elsif @scanner.skip(/\$/) then @x = 0
         elsif @scanner.skip(/-/) then next_band
-        elsif @scanner.skip(/"(\d*);(\d*);(\d+);(\d+)/) then set_raster
+        elsif @scanner.skip(/"(\d*)(?:;(\d*))?(?:;(\d*))?(?:;(\d*))?/) then set_raster
         else @scanner.getch
         end
       end
@@ -94,9 +101,16 @@ module Obentou
       end
 
       def set_raster
+        set_pixel_shape(*[@scanner[1], @scanner[2]].map { |digits| [Graphics.number(digits), 1].max })
         @raster_width = [Graphics.number(@scanner[3]), MAX_SIDE].min
         @raster_height = [Graphics.number(@scanner[4]), MAX_SIDE].min
         @raster_width = @raster_height = nil if @raster_width.zero? || @raster_height.zero?
+      end
+
+      # The shape is a proportion, and pixels are repeated to get it.
+      def set_pixel_shape(height, width)
+        divisor = height.gcd(width)
+        @pixel_height, @pixel_width = [height, width].map { |side| (side / divisor).clamp(1, LONGEST_SIDE) }
       end
 
       def select_color

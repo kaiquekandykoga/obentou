@@ -407,6 +407,21 @@ class KittyPlacementTest < Test::Unit::TestCase
     assert_equal [[0, 0, 1, 1], [1, 0, 1, 1]], placements.map(&:source)
   end
 
+  test "a placement id without an image id is ignored" do
+    3.times { kitty("a=T,f=24,s=1,v=1,p=5,C=1", "abc") }
+    assert_equal([0], placements.map(&:id))
+  end
+
+  data("right" => "x=2", "below" => "y=1", "far away" => "x=99999999999,y=5,w=1,h=1")
+  test "shows nothing of an image when the part is outside of it" do |part|
+    kitty("a=T,f=24,s=2,v=1,i=5,p=1,C=1", "abcxyz")
+    kitty("a=p,i=5,p=2,c=4,r=2,#{part}")
+    assert_equal([1], placements.map(&:id))
+    kitty("a=p,i=5,p=1,c=4,r=2,#{part}")
+    assert_empty placements
+    assert_equal 3, @replies.scan(";OK").size
+  end
+
   data("without an id" => ["a=T,f=24,s=1,v=1", "a=T,f=24,s=1,v=1"],
        "the same part" => ["a=T,i=5,f=24,s=1,v=1", "a=p,i=5"])
   test "a picture shown again in the same place does not pile up" do |(first, again)|
@@ -452,6 +467,37 @@ class KittyControlTest < Test::Unit::TestCase
     kitty("a=T,f=24,s=1,v=1,I=2", "new")
     assert_equal(%w[old new], placements.map { |placement| placement.image.pixels })
     assert_equal "old", @terminal.images[taken].pixels
+  end
+
+  test "a placement that does not exist does not take the data with it" do
+    kitty("a=t,f=24,s=1,v=1,i=1", "abc")
+    kitty("a=d,d=I,i=1,p=7")
+    assert_not_nil @terminal.images[1]
+    kitty("a=t,f=24,s=1,v=1,I=5", "abc")
+    kitty("a=d,d=N,I=5,p=7")
+    assert_not_nil @terminal.images.find_by_number(5)
+    kitty("a=p,i=1,p=7")
+    kitty("a=d,d=I,i=1,p=7")
+    assert_nil @terminal.images[1]
+  end
+
+  data("image" => "i", "number" => "I", "placement" => "i=1,p")
+  test "refuses ids that do not have 32 bits" do |key|
+    kitty("a=T,f=24,s=1,v=1,#{key}=4294967296", "abc")
+    assert_match(/=4294967296;EINVAL/, @replies)
+    assert_empty placements
+    @replies.clear
+    kitty("a=T,f=24,s=1,v=1,#{key}=4294967295", "abc")
+    assert_match(/=4294967295;OK/, @replies)
+  end
+
+  data("transmit and show" => "T", "show" => "p")
+  test "refuses a placement relative to another one" do |action|
+    kitty("a=t,f=24,s=1,v=1,i=1,q=2", "abc")
+    kitty("a=#{action},f=24,s=1,v=1,i=1,P=2,H=3", "abc")
+    assert_match(/\A\e_Gi=1;EINVAL:.*[Rr]elative placements are not supported\e\\\z/, @replies)
+    assert_empty placements
+    assert_equal [0, 0], cursor(@terminal)
   end
 
   test "keeps the data of shown images when there are too many" do
@@ -570,6 +616,16 @@ class ImageTest < Test::Unit::TestCase
     assert_equal([0, 0, 1, 0], [0, 99, 100, 150].map { |time| image.frame_index(time) })
     assert_equal 1, image.time_to_next_frame(99)
     assert_equal 50, image.time_to_next_frame(100)
+  end
+
+  # A file of a few megabytes can have a million frames.
+  test "finds a frame of a long animation quickly" do
+    frame = Obentou::Graphics::Frame.new(pixels: "a", delay: 20)
+    image = Obentou::Graphics::Image.new(width: 1, height: 1, channels: 1, frames: [frame] * 1_000_000)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    100.times { assert_equal 999_999, image.frame_index(19_999_999) }
+    assert_equal 1, image.time_to_next_frame(19_999_999)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1
   end
 
   test "stays on the last frame after the last play" do

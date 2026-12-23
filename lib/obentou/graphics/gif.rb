@@ -185,6 +185,7 @@ module Obentou
         visible = [width, @width - x].min
         return unless visible.positive?
 
+        colors = colors.dup.tap { |copy| copy[@control.transparent] = nil } if @control.transparent
         rows.each_with_index do |row, source|
           next if y + row >= @height
 
@@ -194,9 +195,11 @@ module Obentou
       end
 
       def paint(y, x, indexes, colors)
-        transparent = @control.transparent
-        pixels = @canvas[y].unpack("N#{indexes.bytesize}", offset: x * 4)
-        indexes.each_byte.with_index { |index, column| pixels[column] = colors[index] unless index == transparent }
+        pixels = colors.values_at(*indexes.bytes)
+        if @control.transparent
+          below = @canvas[y].unpack("N#{pixels.size}", offset: x * 4)
+          pixels = pixels.zip(below).map { |color, old| color || old }
+        end
         replace(y, x, pixels.pack("N*"))
       end
 
@@ -242,7 +245,8 @@ module Obentou
             end
             return parts.join if code == clear + 1 || limit <= 0
 
-            entry = table[code] || (previous && (previous + previous[0])) or return parts.join
+            # Only the code that comes next can be used before it is in the table.
+            entry = table[code] || (previous && code == table.size && (previous + previous[0])) or return parts.join
             parts << entry
             limit -= entry.bytesize
             if previous && table.size < MAX_CODE

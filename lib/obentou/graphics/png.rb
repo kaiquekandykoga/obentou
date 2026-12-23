@@ -5,6 +5,8 @@ module Obentou
     # Reads every kind of PNG, and writes 8-bit RGB and RGBA ones.
     class Png
       SIGNATURE = "\x89PNG\r\n\x1A\n".b.freeze
+      # The signature, and the length, type and data of the header.
+      FIRST_CHUNK_END = 29
       CHANNELS = { 0 => 1, 2 => 3, 3 => 1, 4 => 2, 6 => 4 }.freeze
       # The bit depths that each color type can have.
       DEPTHS = { 0 => [1, 2, 4, 8, 16], 2 => [8, 16], 3 => [1, 2, 4, 8], 4 => [8, 16], 6 => [8, 16] }.freeze
@@ -15,8 +17,20 @@ module Obentou
       # it does not decompress without end.
       EXCESS_LIMIT = 64 * 1024
 
+      # The most work for one picture, see #work. The terminal waits for it: Ruby
+      # needs up to a second for a LARGE picture, and up to twelve for the limit.
+      LARGE = 2 * 1024 * 1024
+      WORK_LIMIT = 32 * 1024 * 1024
+      BLACK = [0, 0, 0].freeze
+      TRANSPARENT = "\0".b.freeze
+      OPAQUE = "\xFF".b.freeze
+
       class << self
         def decode(data) = new(data).decode
+
+        # Whether Ruby needs long for the picture. Reads only the header, and
+        # raises DecodeError when nobody should decode the picture.
+        def large?(data) = new(data).large?
 
         def encode(width, height, pixels, channels: 4)
           stride = width * channels
@@ -39,13 +53,26 @@ module Obentou
         raise DecodeError, "not a PNG file" unless @data.start_with?(SIGNATURE)
 
         read_chunks
-        read_header
+        read_header(@chunks["IHDR"])
+        @transparency = @chunks["tRNS"] if @chunks.key?("tRNS")
+        @output_channels = [4, 6].include?(@color) || @transparency ? 4 : 3
         bytes = inflate
         pixels = @interlaced ? decode_interlaced(bytes) : decode_pass(bytes, 0, @width, @height).first.join
         Image.new(width: @width, height: @height, channels: @output_channels, pixels:)
       end
 
+      def large?
+        type, header = @data.unpack("x12a4a13") if @data.bytesize >= FIRST_CHUNK_END
+        return false unless type == "IHDR"
+
+        read_header(header)
+        work > LARGE
+      end
+
       private
+
+      # Filters take time for every byte, and colors for every pixel.
+      def work = [expected_size, @width * @height].max
 
       def read_chunks
         @chunks = Hash.new { |chunks, type| chunks[type] = "".b }
@@ -59,15 +86,14 @@ module Obentou
         end
       end
 
-      def read_header
-        @width, @height, @depth, @color, _, _, interlace = @chunks["IHDR"].unpack("NNC5")
+      def read_header(header)
+        @width, @height, @depth, @color, compression, filter, interlace = header.unpack("NNC5")
         raise DecodeError, "damaged PNG header" unless interlace && DEPTHS[@color]&.include?(@depth)
+        raise DecodeError, "unknown PNG method" unless compression.zero? && filter.zero? && interlace < 2
 
         Graphics.check_size!(@width, @height)
         @interlaced = interlace == 1
         @bits = CHANNELS[@color] * @depth
-        @transparency = @chunks["tRNS"] if @chunks.key?("tRNS")
-        @output_channels = [4, 6].include?(@color) || @transparency ? 4 : 3
       end
 
       def stride(width) = ((width * @bits) + 7) / 8
@@ -85,6 +111,8 @@ module Obentou
       end
 
       def inflate
+        raise DecodeError, "the PNG picture is too large" if work > WORK_LIMIT
+
         expected = expected_size
         # A picture with all its pixels can still have a damaged checksum.
         output = Graphics.inflate(@chunks["IDAT"], limit: expected + EXCESS_LIMIT, strict: false)
@@ -187,8 +215,8 @@ module Obentou
         case @color
         when 0 then expand_gray(samples, row)
         when 2 then expand_rgb(samples, row)
-        when 3 then samples.map { |index| palette[index] || palette[0] }.join
-        when 4 then samples.each_slice(2).flat_map { |gray, alpha| [gray, gray, gray, alpha] }.pack("C*")
+        when 3 then palette.values_at(*samples).join
+        when 4 then expand_gray_with_alpha(samples)
         when 6 then samples.pack("C*")
         end
       end
@@ -211,26 +239,37 @@ module Obentou
 
       def expand_gray(samples, row)
         scale = @depth < 8 ? 255 / ((1 << @depth) - 1) : 1
-        return samples.flat_map { |sample| [sample * scale] * 3 }.pack("C*") unless @transparency
+        return grays(scale).values_at(*samples).join unless @transparency
 
         clear = transparent_samples(1).first
-        samples.zip(whole_samples(samples, row)).flat_map do |sample, whole|
-          gray = sample * scale
-          [gray, gray, gray, whole == clear ? 0 : 255]
-        end.pack("C*")
+        return add_alpha(grays(scale).values_at(*samples), row.pack("C*").unpack("n*"), clear).join if @depth == 16
+
+        @clear_grays ||= add_alpha(grays(scale), 0...256, clear)
+        @clear_grays.values_at(*samples).join
       end
+
+      # Makes one RGBA integer of the two bytes of each pixel.
+      def expand_gray_with_alpha(samples)
+        samples.pack("C*").unpack("n*").map { |pair| ((pair >> 8) * 0x01010100) | (pair & 0xFF) }.pack("N*")
+      end
+
+      def grays(scale) = @grays ||= Array.new(1 << [@depth, 8].min) { |sample| ([sample * scale] * 3).pack("C*") }
 
       def expand_rgb(samples, row)
         return samples.pack("C*") unless @transparency
 
         clear = transparent_samples(3)
-        samples.each_slice(3).zip(whole_samples(samples, row).each_slice(3)).flat_map do |rgb, whole|
-          [*rgb, whole == clear ? 0 : 255]
-        end.pack("C*")
+        pixels = samples.pack("C*").scan(/.{3}/mn)
+        # Only the high byte of a 16 bit sample is shown, but both are compared.
+        return add_alpha(pixels, row.pack("C*").scan(/.{6}/mn), clear.pack("n3")).join if @depth == 16
+
+        add_alpha(pixels, pixels, (clear.pack("C3") if clear.max < 256)).join
       end
 
-      # Only the high byte of a 16 bit sample is shown, but both are compared.
-      def whole_samples(samples, row) = @depth == 16 ? row.pack("C*").unpack("n*") : samples
+      # A pixel is transparent when its whole value is +clear+.
+      def add_alpha(pixels, values, clear)
+        pixels.zip(values).map { |pixel, value| pixel + (value == clear ? TRANSPARENT : OPAQUE) }
+      end
 
       def transparent_samples(count)
         raise DecodeError, "damaged PNG transparency" if @transparency.bytesize < count * 2
@@ -238,6 +277,7 @@ module Obentou
         @transparency.unpack("n#{count}")
       end
 
+      # Every index has a color, also those that the file does not have.
       def palette
         @palette ||= begin
           raise DecodeError, "damaged PNG palette" unless (@chunks["PLTE"].bytesize % 3).zero?
@@ -248,7 +288,7 @@ module Obentou
           end
           raise DecodeError, "PNG palette is missing" if colors.empty?
 
-          colors
+          colors.fill((alphas ? [*BLACK, 255] : BLACK).pack("C*"), colors.size...256)
         end
       end
     end

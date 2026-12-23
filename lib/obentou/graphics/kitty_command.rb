@@ -23,6 +23,9 @@ module Obentou
       SHARED_MEMORY = "/dev/shm"
       # Keys that can be different in every chunk of a transfer.
       CHUNK_KEYS = %w[m q].freeze
+      MAX_ID = (1 << 32) - 1
+      PNG = 100
+      FORMATS = [24, 32, PNG].freeze
 
       # The Base64 text that is not decoded yet, and the size of all of it.
       attr_reader :payload, :encoded_size
@@ -69,11 +72,13 @@ module Obentou
       end
 
       # Adds the payload of the next chunk. A chunk can have its own padding,
-      # or end anywhere, so only text that ends in padding is decoded alone.
+      # or end anywhere, so only text that ends in padding is decoded alone. The
+      # last chunk that says how quiet the terminal is counts.
       def <<(chunk)
         decode_payload if @payload.end_with?("=")
-        @encoded_size += chunk.bytesize
-        @payload << chunk
+        @encoded_size += chunk.payload.bytesize
+        @payload << chunk.payload
+        @options["q"] = chunk["q"] if chunk.quiet.positive?
         self
       end
 
@@ -91,15 +96,21 @@ module Obentou
       def quiet = integer("q") || 0
       def id = positive("i")
       def number = positive("I")
+      def valid_ids? = [id, number, positive("p")].compact.all? { |id| id <= MAX_ID }
 
+      # Checks everything that the keys say before it reads or decompresses.
       def decode_image
-        data = load_data
-        data = Graphics.inflate(data, limit: FILE_LIMIT) if self["o"] == "z"
-        format = integer("f") || 32
-        return Decoder.decode(data) if format == 100
-        raise Failure.new("EINVAL", "unknown format") unless [24, 32].include?(format)
+        raise Failure.new("EINVAL", "unknown compression") unless [nil, "z"].include?(self["o"])
 
-        raw_image(data, format / 8)
+        format = integer("f") || 32
+        raise Failure.new("EINVAL", "unknown format") unless FORMATS.include?(format)
+
+        size = raw_size(format / 8) unless format == PNG
+        case self["t"] || "d"
+        when "d" then decode(direct_data, size, format)
+        when "f", "t" then decode_file(size, format)
+        else raise Failure.new("EINVAL", "unsupported transmission medium")
+        end
       rescue DecodeError => e
         raise Failure.new("EINVAL", e.message)
       end
@@ -115,33 +126,45 @@ module Obentou
         @payload.clear
       end
 
-      def raw_image(data, channels)
-        width = integer("s") || 0
-        height = integer("v") || 0
-        Graphics.check_size!(width, height)
-        size = width * height * channels
-        raise Failure.new("EINVAL", "not enough pixel data") if data.bytesize < size
-
-        Image.new(width:, height:, channels:, pixels: data.byteslice(0, size))
-      end
-
-      def load_data
+      def direct_data
         decode_payload
-        case self["t"] || "d"
-        when "d" then @data
-        when "f" then read_file(@data)
-        when "t" then read_file(@data).tap { remove_temporary(@data) }
-        else raise Failure.new("EINVAL", "unsupported transmission medium")
-        end
+        @data
       end
 
-      def read_file(path)
-        path = File.realpath(path)
-        raise Failure.new("EBADF", "not a regular file") unless self.class.readable_path?(path) && File.file?(path)
+      def width = integer("s") || 0
+      def height = integer("v") || 0
 
-        File.binread(path, [positive("S") || FILE_LIMIT, FILE_LIMIT].min, integer("O") || 0) || ""
-      rescue SystemCallError, ArgumentError, RangeError
+      def raw_size(channels)
+        Graphics.check_size!(width, height)
+        width * height * channels
+      end
+
+      # Only raw pixels have a +size+ that is known before.
+      def decode(data, size, format)
+        data = Graphics.inflate(data, limit: size ? size + Png::EXCESS_LIMIT : FILE_LIMIT) if self["o"]
+        return Decoder.decode(data) unless size
+        raise DecodeError, "not enough pixel data" if data.bytesize < size
+
+        Image.new(width:, height:, channels: format / 8, pixels: data.byteslice(0, size))
+      end
+
+      # The program can run on another computer or in a sandbox. It must not
+      # learn whether a file exists or what is in it, so there is one answer for
+      # all mistakes.
+      def decode_file(size, format)
+        path = direct_data
+        data = read_file(path, self["o"] ? FILE_LIMIT : size || FILE_LIMIT)
+        remove_temporary(path) if self["t"] == "t"
+        decode(data, size, format)
+      rescue DecodeError, SystemCallError, ArgumentError, RangeError
         raise Failure.new("EBADF", "cannot read the file")
+      end
+
+      def read_file(path, limit)
+        path = File.realpath(path)
+        raise DecodeError, "not a regular file" unless self.class.readable_path?(path) && File.file?(path)
+
+        File.binread(path, [positive("S") || limit, limit].min, integer("O") || 0) || ""
       end
 
       def remove_temporary(path)

@@ -155,6 +155,26 @@ class GifTest < Test::Unit::TestCase
     assert_equal 1, image.frames.size
   end
 
+  # The code 7 is not in the table yet, and 6 would be the next one.
+  test "shows the part before a code that cannot be there" do
+    data = [[4, 0, 7, 1, 5].map { |code| format("%03b", code).reverse }.join].pack("b*")
+    file = gif([0x2C, 0, 0, 2, 2, 0].pack("CvvvvC") + [2, data.bytesize].pack("CC") + data + "\0".b)
+    assert_equal [RED, CLEAR, CLEAR, CLEAR], pixels(Gif.decode(file).frames[0])
+  end
+
+  data("opaque" => nil, "transparent" => 1)
+  test "draws whole rows over the frame before" do |transparent|
+    below = Array.new(60 * 3) { |index| index % 3 }
+    above = Array.new(40 * 2) { |index| index % 2 }
+    image = Gif.decode(gif(frame(below, width: 60, height: 3),
+                           frame(above, x: 10, y: 1, width: 40, height: 2, transparent:), width: 60, height: 3))
+    shown = below.dup
+    above.each_with_index do |color, index|
+      shown[((1 + (index / 40)) * 60) + 10 + (index % 40)] = color unless color == transparent
+    end
+    assert_equal(shown.map { |color| [RED, BLUE, [0, 255, 0, 255]][color] }, pixels(image.frames[1]))
+  end
+
   test "reads many clear codes quickly" do
     data = [format("%09b", 256).reverse * 200_000].pack("b*")
     blocks = data.scan(/.{1,255}/mn).map { |block| [block.bytesize].pack("C") + block }.join

@@ -17,7 +17,9 @@ module Obentou
         @channels = channels
         @plays = plays
         @frames = frames || [Frame.new(pixels:, delay: 0)]
-        @duration = @frames.sum(&:delay)
+        @duration = 0
+        # When each frame ends. An animation can have a million frames.
+        @ends = @frames.map { |frame| @duration += frame.delay }
       end
 
       def pixels = @frames.first.pixels
@@ -36,12 +38,9 @@ module Obentou
         return [0, 0] unless animated?
         return [@frames.size - 1, nil] if @plays && time >= @plays * @duration
 
-        rest = time % @duration
-        @frames.each_with_index do |frame, index|
-          return [index, frame.delay - rest] if rest < frame.delay
-
-          rest -= frame.delay
-        end
+        moment = time % @duration
+        index = @ends.bsearch_index { |finish| finish > moment }
+        [index, @ends[index] - moment]
       end
     end
   end
