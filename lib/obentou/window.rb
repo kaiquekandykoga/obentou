@@ -41,6 +41,7 @@ module Obentou
       Sdl.load
       HINTS.each { |name, value| Sdl.set_hint(name, value) }
       Sdl.set_hint("SDL_MAC_BACKGROUND_APP", "1") if hidden
+      repeat_held_keys if Platform.macos?
       open_window(width, height, title, hidden)
       self.vsync = vsync
       Sdl.start_text_input
@@ -121,6 +122,11 @@ module Obentou
     end
 
     private
+
+    # While macOS offers accents for a held letter, it sends the letter only
+    # once. SDL turns that off too, but only as a default, which any value in the
+    # preferences of the user overrides. AppKit may read it as soon as SDL starts.
+    def repeat_held_keys = Native::Foundation.load.turn_off("ApplePressAndHoldEnabled")
 
     # Nothing stays open when a part of it fails.
     def open_window(width, height, title, hidden)

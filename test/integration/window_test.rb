@@ -146,12 +146,55 @@ class WindowTest < Test::Unit::TestCase
     assert_equal %w[obentou obentou], output.split
   end
 
+  # Whether macOS shows its menu of accents for a held key, before and after
+  # there is a window, and what another argument of the program is then.
+  HELD_KEY = <<~'RUBY'
+    require "obentou"
+    require "fiddle"
+    pointer = Fiddle::TYPE_VOIDP
+    runtime = Fiddle.dlopen("/usr/lib/libobjc.A.dylib")
+    Fiddle.dlopen("/System/Library/Frameworks/Foundation.framework/Foundation")
+    find_class, selector = %w[objc_getClass sel_registerName].map do |name|
+      Fiddle::Function.new(runtime[name], [pointer], pointer)
+    end
+    message = lambda do |receiver, name, *arguments, result: pointer|
+      function = Fiddle::Function.new(runtime["objc_msgSend"], [pointer] * (2 + arguments.size), result)
+      function.call(receiver, selector.call(name), *arguments)
+    end
+    string = ->(text) { message.call(find_class.call("NSString"), "stringWithUTF8String:", text) }
+    settings = message.call(find_class.call("NSUserDefaults"), "standardUserDefaults")
+    menu = lambda do
+      value = message.call(settings, "boolForKey:", string.call("ApplePressAndHoldEnabled"), result: Fiddle::TYPE_CHAR)
+      value.allbits?(1)
+    end
+    before = menu.call
+    begin
+      window = Obentou::Window.new(width: 100, height: 100, title: "test", hidden: true)
+    rescue Obentou::Error => e
+      puts "no display: #{e.message}"
+      exit
+    end
+    other = message.call(settings, "stringForKey:", string.call("ObentouTest"))
+    puts before, menu.call, other.null? ? "lost" : message.call(other, "UTF8String").to_s
+    window.close
+  RUBY
+
+  # The arguments of a program count more than any setting on the disk, so the
+  # result does not depend on those of this computer.
+  test "macOS repeats a held key instead of offering accents" do
+    omit("only macOS has this menu") unless Obentou::Platform.macos?
+    output, status = run_child(HELD_KEY, "-ApplePressAndHoldEnabled", "YES", "-ObentouTest", "kept")
+    omit(output) if output.start_with?("no display") && !ENV["OBENTOU_REQUIRE_DISPLAY"]
+    assert_not_nil status, "the window froze"
+    assert_equal %w[true false kept], output.split
+  end
+
   private
 
   # Returns the output and the status, which is nil when the child had to be killed.
-  def run_child(source)
+  def run_child(source, *arguments)
     library = File.expand_path("../../lib", __dir__)
-    Open3.popen2e(RbConfig.ruby, "-I", library, "-e", source) do |input, output, process|
+    Open3.popen2e(RbConfig.ruby, "-I", library, "-e", source, "--", *arguments) do |input, output, process|
       input.close
       finished = process.join(LIMIT)
       Process.kill(:KILL, process.pid) unless finished

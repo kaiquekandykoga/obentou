@@ -24,16 +24,38 @@ class WindowEventTest < Test::Unit::TestCase
     assert_equal [:wheel, expected], wheel(steps, precise, FLIPPED)
   end
 
-  # Runs the block with other functions in the place of those of SDL.
-  def with_sdl(functions)
-    sdl = Obentou::Native::Sdl
-    originals = functions.keys.to_h { |name| [name, (sdl.method(name) if sdl.singleton_methods(false).include?(name))] }
-    functions.each { |name, function| sdl.define_singleton_method(name) { |*arguments| function.call(*arguments) } }
+  # Runs the block with other functions in the place of those of a module.
+  def with_functions(library, functions)
+    own = library.singleton_methods(false)
+    originals = functions.keys.to_h { |name| [name, (library.method(name) if own.include?(name))] }
+    functions.each { |name, function| library.define_singleton_method(name) { |*values| function.call(*values) } }
     yield
   ensure
     originals.each do |name, original|
-      original ? sdl.define_singleton_method(name, original) : sdl.singleton_class.remove_method(name)
+      original ? library.define_singleton_method(name, original) : library.singleton_class.remove_method(name)
     end
+  end
+
+  def with_sdl(functions, &) = with_functions(Obentou::Native::Sdl, functions, &)
+
+  # Tries to open a window that gets no context, and returns the error and the
+  # names of the functions that were called. No library is loaded.
+  def fail_to_open(macos:)
+    calls = []
+    note = ->(name, result) { ->(*) { (calls << name) && result } }
+    foundation = Obentou::Native::Foundation
+    settings = { load: foundation, turn_off: nil }
+    functions = { load: nil, set_hint: 1, init: 0, gl_set_attribute: 0, load_opengl: nil, gl_unload_library: nil,
+                  create_window: Fiddle::Pointer.new(1), gl_create_context: Fiddle::NULL, get_error: +"no context",
+                  gl_delete_context: nil, destroy_window: nil, quit: nil }
+    error = with_functions(Obentou::Platform, macos?: -> { macos }) do
+      with_functions(foundation, settings.to_h { |name, result| [name, note.call(:"foundation_#{name}", result)] }) do
+        with_sdl(functions.to_h { |name, result| [name, note.call(name, result)] }) do
+          assert_raise(Obentou::Error) { Obentou::Window.new(width: 9, height: 9, title: "test") }
+        end
+      end
+    end
+    [error, calls]
   end
 
   # Before 2.0.18, SDL left what is now the precise distance as it was in memory.
@@ -43,17 +65,16 @@ class WindowEventTest < Test::Unit::TestCase
   end
 
   test "closes the window when it cannot have a context" do
-    calls = []
-    note = ->(name, result = 0) { ->(*) { (calls << name) && result } }
-    functions = { load: nil, set_hint: 1, init: 0, gl_set_attribute: 0, load_opengl: nil, gl_unload_library: nil,
-                  create_window: Fiddle::Pointer.new(1), gl_create_context: Fiddle::NULL, get_error: +"no context",
-                  gl_delete_context: nil, destroy_window: nil, quit: nil }
-    with_sdl(functions.to_h { |name, result| [name, note.call(name, result)] }) do
-      error = assert_raise(Obentou::Error) { Obentou::Window.new(width: 9, height: 9, title: "test") }
-      assert_equal "SDL: no context", error.message
-    end
+    error, calls = fail_to_open(macos: false)
+    assert_equal "SDL: no context", error.message
     assert_equal %i[destroy_window gl_unload_library quit], calls.last(3)
     assert_not_include calls, :gl_delete_context
+  end
+
+  data("macOS" => [true, %i[foundation_load foundation_turn_off init]], "other systems" => [false, %i[init]])
+  test "changes the settings of macOS before SDL starts, and nothing elsewhere" do |(macos, expected)|
+    _, calls = fail_to_open(macos:)
+    assert_equal expected, calls & %i[foundation_load foundation_turn_off init]
   end
 
   # An SDL_KeyboardEvent.
