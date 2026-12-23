@@ -15,6 +15,7 @@ module Obentou
       BLEND = 0xBE2
       UNPACK_ALIGNMENT = 0xCF5
       PACK_ALIGNMENT = 0xD05
+      MAX_TEXTURE_SIZE = 0xD33
       TEXTURE_2D = 0xDE1
       UNSIGNED_BYTE = 0x1401
       SHORT = 0x1402
@@ -52,7 +53,7 @@ module Obentou
         glDrawArraysInstanced: [[UINT, INT, INT, INT]], glEnable: [[UINT]], glEnableVertexAttribArray: [[UINT]],
         glFinish: [[]], glFramebufferTexture2D: [[UINT, UINT, UINT, UINT, INT]], glGenBuffers: [[INT, POINTER]],
         glGenFramebuffers: [[INT, POINTER]], glGenTextures: [[INT, POINTER]], glGenVertexArrays: [[INT, POINTER]],
-        glGetError: [[], UINT], glGetProgramInfoLog: [[UINT, INT, POINTER, POINTER]],
+        glGetError: [[], UINT], glGetIntegerv: [[UINT, POINTER]], glGetProgramInfoLog: [[UINT, INT, POINTER, POINTER]],
         glGetProgramiv: [[UINT, UINT, POINTER]], glGetShaderInfoLog: [[UINT, INT, POINTER, POINTER]],
         glGetShaderiv: [[UINT, UINT, POINTER]], glGetString: [[UINT], POINTER],
         glGetUniformLocation: [[UINT, POINTER], INT], glLinkProgram: [[UINT]], glPixelStorei: [[UINT, INT]],
@@ -90,6 +91,13 @@ module Obentou
         def integer(function, object, parameter)
           value = "\0".b * Fiddle::SIZEOF_INT
           public_send(function, object, parameter, value)
+          value.unpack1("i")
+        end
+
+        # How wide and high a texture can be.
+        def max_texture_size
+          value = "\0".b * Fiddle::SIZEOF_INT
+          get_integerv(MAX_TEXTURE_SIZE, value)
           value.unpack1("i")
         end
 

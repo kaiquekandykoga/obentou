@@ -5,6 +5,8 @@ module Obentou
     # One face of a font file at a fixed pixel size.
     class Face
       LOAD_FLAGS = Native::FreeType::LOAD_COLOR | Native::FreeType::LOAD_TARGET_LIGHT
+      # How many characters to remember.
+      INDEX_LIMIT = 16_384
       Records = Native::FreeType::Records
 
       attr_reader :source, :record
@@ -25,9 +27,12 @@ module Obentou
       # Yields a face and closes it. Returns nil when the file cannot be used.
       def self.with(source)
         face = load(source) or return
-        yield face
-        face.close
-        true
+        begin
+          yield face
+          true
+        ensure
+          face.close
+        end
       end
 
       # Returns nil when the file cannot be used.
@@ -97,7 +102,13 @@ module Obentou
         Native::FreeType.load_glyph(@pointer, index, LOAD_FLAGS).zero? ? slot.advance / 64.0 : 0.0
       end
 
-      def glyph_index(codepoint) = @indexes[codepoint] ||= Native::FreeType.char_index(@pointer, codepoint)
+      def glyph_index(codepoint)
+        @indexes[codepoint] || begin
+          @indexes.shift if @indexes.size >= INDEX_LIMIT
+          @indexes[codepoint] = Native::FreeType.char_index(@pointer, codepoint)
+        end
+      end
+
       def covers?(codepoint) = glyph_index(codepoint).positive?
 
       # +bold+ and +italic+ imitate a style that the font does not have.

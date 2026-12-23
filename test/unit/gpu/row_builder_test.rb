@@ -19,6 +19,7 @@ class RowBuilderTest < Test::Unit::TestCase
 
     def cell_width = 10
     def cell_height = 20
+    def strike_y = 7
     def ligatures? = true
 
     def glyphs(char, variant)
@@ -128,6 +129,15 @@ class RowBuilderTest < Test::Unit::TestCase
   test "replaces ligatures" do
     assert_equal [97, 999, 98], quads(build("a=>b").glyphs).map(&:u)
     assert_equal [97, "=".ord, "=".ord], quads(build("a==").glyphs).map(&:u)
+  end
+
+  test "replaces ligatures next to characters of several codepoints" do
+    assert_equal ["e".ord, 999, "e".ord], quads(build("e\u0301=>e\u0301").glyphs).map(&:u)
+    assert_equal ["=".ord, ">".ord], quads(build("=\u0338>").glyphs).map(&:u)
+  end
+
+  test "strikes text where the fonts say" do
+    assert_equal [@fonts.strike_y], quads(build("a", "9").glyphs).select { |quad| quad.mode.zero? }.map(&:y)
   end
 
   test "draws a wide character once" do

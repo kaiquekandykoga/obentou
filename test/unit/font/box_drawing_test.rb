@@ -56,6 +56,31 @@ class BoxDrawingTest < Test::Unit::TestCase
     end
   end
 
+  # The corners of a cell that a diagonal line reaches: upper left, upper right, lower left, lower right.
+  DIAGONALS = { "╱" => [false, true, true, false], "╲" => [true, false, false, true], "╳" => [true] * 4 }.freeze
+
+  test "diagonal lines go from corner to corner in cells of any shape" do
+    [[4, 8], [8, 16], [9, 19], [16, 50], [17, 17], [36, 71]].each do |width, height|
+      box = Obentou::Font::BoxDrawing.new(width, height)
+      DIAGONALS.each do |char, expected|
+        assert_true box.class.covers?(char.ord), "#{char} comes from the font"
+        rows = box.draw(char.ord).pixels.bytes.each_slice(width).to_a
+        corners = [rows.first.first, rows.first.last, rows.last.first, rows.last.last]
+        assert_equal expected, corners.map(&:positive?), "#{char} in #{width}x#{height}"
+        assert_true rows.all? { |row| row.any?(&:positive?) }, "a gap in #{char} in #{width}x#{height}"
+      end
+    end
+  end
+
+  test "the thinnest blocks are visible in cells of any size" do
+    (2..8).to_a.product((3..16).to_a).each do |width, height|
+      box = Obentou::Font::BoxDrawing.new(width, height)
+      %w[▁ ▏ ▔ ▕].each do |char|
+        assert_true box.draw(char.ord).pixels.bytes.any?(&:positive?), "#{char} in #{width}x#{height}"
+      end
+    end
+  end
+
   test "draws blocks" do
     assert_equal [255] * WIDTH * HEIGHT, draw("█").flatten
     assert_equal ([[0] * WIDTH] * 8) + ([[255] * WIDTH] * 8), draw("▄")

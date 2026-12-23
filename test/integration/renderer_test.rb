@@ -322,6 +322,37 @@ class RendererTest < Test::Unit::TestCase
     channels.call(bright).zip(channels.call(cell_colors(0, 0))) { |full, dim| assert_in_delta full / 2.0, dim, 2 }
   end
 
+  test "the end of unfinished text that is too long for the screen is visible" do
+    pictures = ["#{"x" * 30}弁#{"ab" * 9}", "弁#{"ab" * 9}"].map do |preedit|
+      draw(preedit:)
+      @image.pixels
+    end
+    assert_true pictures[0] == pictures[1], "the end is cut off"
+  end
+
+  # How many calls draw a frame.
+  def draw_calls(**)
+    count = 0
+    library = Obentou::Native::Gl
+    original = library.method(:draw_arrays_instanced)
+    library.define_singleton_method(:draw_arrays_instanced) { |*values| original.call(*values).tap { count += 1 } }
+    draw(**)
+    count
+  ensure
+    library.define_singleton_method(:draw_arrays_instanced, original)
+  end
+
+  test "draws a selection of any height with one call" do
+    selection = (0...5).map { |row| [row, row, 2] }
+    assert_equal draw_calls(selection: selection.first(1)), draw_calls(selection:)
+    @terminal.palette.selection = 0x334455
+    draw(selection:)
+    selection.each do |row, column, _|
+      assert_equal [0x334455] * 2, [cell(column, row), cell(column + 1, row)]
+      assert_equal @terminal.palette.background, cell(column + 2, row)
+    end
+  end
+
   test "reports no OpenGL errors" do
     @terminal.place_image(solid(1, 2, 3), width: 9, height: 9, z: -2_000_000_000)
     @terminal.feed("text \e[4:3mcurly\e[0m 弁当 🍱 == =>")
@@ -366,6 +397,29 @@ class RendererCursorTest < Test::Unit::TestCase
     assert_not_equal with_cursor, cell_colors(0, 0)
     corners = with_cursor.values_at(0, -1)
     assert_include corners, @terminal.palette.background
+  end
+
+  test "blinking text is hidden under the cursor too" do
+    draw_cursor(" ")
+    empty = @image.pixels
+    draw_cursor("\e[5;9mW\e[0m")
+    assert_false empty == @image.pixels
+    draw(cursor: true, blink: false)
+    assert_true empty == @image.pixels, "the character does not blink"
+  end
+
+  test "the bar cursor leaves a part of a narrow cell" do
+    fonts = @fonts
+    (4..8).each do |size|
+      @fonts = Obentou::Font::Collection.new(size:)
+      @terminal.feed("\e[6 q")
+      draw_cursor(" ")
+      assert_equal 2, cell_colors(0, 0).uniq.size, "size #{size}"
+      @fonts.close
+    end
+  ensure
+    @fonts = fonts
+    @fonts.start_over
   end
 
   test "the character under a cursor in the color of the window is visible" do
@@ -480,6 +534,56 @@ class RendererImageTest < Test::Unit::TestCase
     draw
     assert_equal([0], colors_of(160, 10).map { |color| color >> 16 }.uniq)
     assert_equal 0x0000ff, pixel(159, 0)
+  end
+
+  test "a fine line is visible in an image that is much smaller than its picture" do
+    stripes = picture(120, 120, channels: 3) { |x, _| x % 4 == 3 ? [0] * 3 : [255] * 3 }
+    { 30 => 191, 60 => 191, 40 => 191 }.each do |size, average|
+      @terminal.feed("\e[2J\e[H")
+      @terminal.place_image(stripes, width: size, height: size)
+      draw
+      levels = (0...size).map { |x| pixel(x, 5) & 0xFF }
+      assert_in_delta average, levels.sum / size.to_f, 3, "#{size} pixels"
+      assert_operator levels.max - levels.min, :<=, 130, "#{size} pixels"
+    end
+  end
+
+  # Draws with a graphics card that takes only textures of this size.
+  def draw_with_limit(limit)
+    renderer = self.class.renderer
+    images = renderer.instance_variable_get(:@images)
+    renderer.instance_variable_set(:@images, Obentou::Gpu::ImageTextures.new(size_limit: limit))
+    draw
+  ensure
+    renderer.instance_variable_set(:@images, images)
+  end
+
+  test "an image that is larger than a texture can be is drawn with fewer pixels" do
+    colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]]
+    image = picture(16, 12, channels: 3) { |x, y| colors[(x / 8) + (y / 6 * 2)] }
+    @terminal.place_image(image, width: 160, height: 60)
+    draw_with_limit(8)
+    corners = [pixel(2, 2), pixel(157, 2), pixel(2, 57), pixel(157, 57)]
+    assert_equal [0xff0000, 0x00ff00, 0x0000ff, 0xffff00], corners
+    @terminal.feed("\e[2J\e[H")
+    @terminal.place_image(image, width: 160, height: 60, source: [8, 6, 8, 6])
+    draw_with_limit(8)
+    assert_equal([0xffff00], colors_of(160, 60))
+  end
+
+  test "no texture is larger than the limit of the graphics card" do
+    sizes = []
+    library = Obentou::Native::Gl
+    original = library.method(:tex_image2d)
+    library.define_singleton_method(:tex_image2d) { |*values| original.call(*values).tap { sizes.push(*values[3, 2]) } }
+    textures = Obentou::Gpu::ImageTextures.new(size_limit: 8)
+    [[17, 3], [8, 8], [2, 30]].each { |width, height| textures.prepare([picture(width, height) { [255] * 4 }], 0) }
+    assert_operator sizes.max, :<=, 8
+    assert_equal 6, sizes.size
+    assert_equal 0, library.get_error
+  ensure
+    library.define_singleton_method(:tex_image2d, original)
+    textures&.prepare([], 0)
   end
 
   test "an image in its own size keeps its pixels" do

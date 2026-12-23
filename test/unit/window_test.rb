@@ -24,6 +24,38 @@ class WindowEventTest < Test::Unit::TestCase
     assert_equal [:wheel, expected], wheel(steps, precise, FLIPPED)
   end
 
+  # Runs the block with other functions in the place of those of SDL.
+  def with_sdl(functions)
+    sdl = Obentou::Native::Sdl
+    originals = functions.keys.to_h { |name| [name, (sdl.method(name) if sdl.singleton_methods(false).include?(name))] }
+    functions.each { |name, function| sdl.define_singleton_method(name) { |*arguments| function.call(*arguments) } }
+    yield
+  ensure
+    originals.each do |name, original|
+      original ? sdl.define_singleton_method(name, original) : sdl.singleton_class.remove_method(name)
+    end
+  end
+
+  # Before 2.0.18, SDL left what is now the precise distance as it was in memory.
+  data("without the field" => [[2, 0, 14], 3.0], "with the field" => [[2, 0, 18], 0.5], "newer" => [[2, 32, 0], 0.5])
+  test "ignores the precise distance of the wheel in versions of SDL that do not have it" do |(version, expected)|
+    with_sdl(version: -> { version }) { assert_equal [:wheel, expected], wheel(3, 0.5, NORMAL) }
+  end
+
+  test "closes the window when it cannot have a context" do
+    calls = []
+    note = ->(name, result = 0) { ->(*) { (calls << name) && result } }
+    functions = { load: nil, set_hint: 1, init: 0, gl_set_attribute: 0, load_opengl: nil, gl_unload_library: nil,
+                  create_window: Fiddle::Pointer.new(1), gl_create_context: Fiddle::NULL, get_error: +"no context",
+                  gl_delete_context: nil, destroy_window: nil, quit: nil }
+    with_sdl(functions.to_h { |name, result| [name, note.call(name, result)] }) do
+      error = assert_raise(Obentou::Error) { Obentou::Window.new(width: 9, height: 9, title: "test") }
+      assert_equal "SDL: no context", error.message
+    end
+    assert_equal %i[destroy_window gl_unload_library quit], calls.last(3)
+    assert_not_include calls, :gl_delete_context
+  end
+
   # An SDL_KeyboardEvent.
   def key(symbol, modifiers, scancode)
     event = [Obentou::Window::KEY_DOWN, 0, 1, 1, 0, scancode, symbol, modifiers].pack("L3CCx2llS")

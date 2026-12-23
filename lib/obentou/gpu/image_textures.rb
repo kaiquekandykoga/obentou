@@ -11,7 +11,8 @@ module Obentou
       # Milliseconds until an animation needs another picture, or nil.
       attr_reader :next_frame_in
 
-      def initialize
+      def initialize(size_limit: Gl.max_texture_size)
+        @size_limit = size_limit
         @entries = {}.compare_by_identity
         # Outlives the textures, so that an animation goes on while it is out of
         # view, but does not keep the images.
@@ -28,6 +29,11 @@ module Obentou
 
       def [](image) = @entries.fetch(image).name
 
+      # How many pixels of the image, in a row and in a column, one of its texture stands for.
+      def step(image) = [image.width, image.height].map { |size| size.ceildiv(@size_limit) }
+
+      def texture_size(image) = [image.width, image.height].zip(step(image)).map { |size, step| size.ceildiv(step) }
+
       private
 
       def create(image)
@@ -36,9 +42,24 @@ module Obentou
         # The shader filters. The default would need smaller copies of the image.
         Gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_MIN_FILTER, Gl::NEAREST)
         internal, format = formats(image)
-        Gl.tex_image2d(Gl::TEXTURE_2D, 0, internal, image.width, image.height, 0, format, Gl::UNSIGNED_BYTE,
-                       image.pixels)
+        Gl.tex_image2d(Gl::TEXTURE_2D, 0, internal, *texture_size(image), 0, format, Gl::UNSIGNED_BYTE,
+                       reduce(image, image.pixels))
         Entry.new(name:, frame: 0)
+      end
+
+      # Leaves out pixels of an image that is larger than a texture can be.
+      def reduce(image, pixels)
+        step = step(image)
+        return pixels if step == [1, 1]
+
+        stride = image.width * image.channels
+        width, height = texture_size(image)
+        cell = "a#{image.channels}"
+        rest = "x#{(step[0] - 1) * image.channels}"
+        Array.new(height) do |y|
+          row = pixels.byteslice(y * step[1] * stride, stride)
+          step[0] == 1 ? row : row.unpack(((cell + rest) * (width - 1)) + cell).join
+        end.join
       end
 
       def update(image, entry, time)
@@ -51,8 +72,8 @@ module Obentou
 
         entry.frame = frame
         Gl.bind_texture(Gl::TEXTURE_2D, entry.name)
-        Gl.tex_sub_image2d(Gl::TEXTURE_2D, 0, 0, 0, image.width, image.height, formats(image).last,
-                           Gl::UNSIGNED_BYTE, image.frames[frame].pixels)
+        Gl.tex_sub_image2d(Gl::TEXTURE_2D, 0, 0, 0, *texture_size(image), formats(image).last,
+                           Gl::UNSIGNED_BYTE, reduce(image, image.frames[frame].pixels))
       end
 
       def formats(image) = image.channels == 4 ? [Gl::RGBA8, Gl::RGBA] : [Gl::RGB8, Gl::RGB]

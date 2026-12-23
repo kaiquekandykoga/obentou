@@ -6,7 +6,7 @@ module Obentou
     # that they connect to their neighbours in any font.
     class BoxDrawing
       # The arms of U+2500..U+257F: left, up, right and down, where 1 is a
-      # light line, 2 a heavy one and 3 a double one. "...." is drawn elsewhere.
+      # light line, 2 a heavy one and 3 a double one. Those with "...." have no arms.
       ARMS = %w[
         1010 2020 0101 0202 .... .... .... .... .... .... .... .... 0011 0021 0012 0022
         1001 2001 1002 2002 0110 0120 0210 0220 1100 2100 1200 2200 0111 0121 0211 0112
@@ -25,6 +25,8 @@ module Obentou
       }.freeze
       # Rounded corners: the sides, as signs, where their two ends are.
       ARCS = { 0x256D => [1, 1], 0x256E => [-1, 1], 0x256F => [-1, -1], 0x2570 => [1, -1] }.freeze
+      # Diagonal lines: the ends of each at the top of the cell, 0 for the left one and 1 for the right one.
+      DIAGONALS = { 0x2571 => [1], 0x2572 => [0], 0x2573 => [0, 1] }.freeze
       # Quadrants of U+2596..U+259F: upper left, upper right, lower left, lower right.
       QUADRANTS = %w[0010 0001 1000 1011 1001 1110 1101 0100 0110 0111].freeze
       SHADES = { 0x2591 => 64, 0x2592 => 128, 0x2593 => 191 }.freeze
@@ -34,8 +36,7 @@ module Obentou
 
       def self.covers?(code)
         case code
-        when 0x2500..0x257F then ARMS[code - 0x2500] != "...." || DASHES.key?(code) || ARCS.key?(code)
-        when 0x2580..0x259F, POWERLINE then true
+        when 0x2500..0x259F, POWERLINE then true
         else false
         end
       end
@@ -53,6 +54,7 @@ module Obentou
         when POWERLINE then draw_powerline(code)
         when *DASHES.keys then draw_dashes(*DASHES[code])
         when *ARCS.keys then draw_arc(*ARCS[code])
+        when *DIAGONALS.keys then draw_diagonals(DIAGONALS[code])
         else draw_arms(ARMS[code - 0x2500].chars.map(&:to_i))
         end
         Bitmap.new(width: @width, height: @height, left: 0, top: 0, pixels: @pixels, color: false)
@@ -161,10 +163,18 @@ module Obentou
         fill(0, row, @width, row + 1, 0)
       end
 
+      # The middle of each line goes through two corners of the cell.
+      def draw_diagonals(ends)
+        reach = @light / 2.0 * Math.hypot(@width, @height)
+        sample do |x, y|
+          ends.any? { |top| (((top.zero? ? x : @width - x) * @height) - (y * @width)).abs <= reach }
+        end
+      end
+
       # -- Areas -----------------------------------------------------------
 
       def draw_block(code)
-        eighths = ->(length, count) { (length * count / 8.0).round }
+        eighths = ->(length, count) { [(length * count / 8.0).round, 1].max }
         case code
         when 0x2580 then fill(0, 0, @width, eighths.call(@height, 4))
         when 0x2584 then fill(0, eighths.call(@height, 4), @width, @height)

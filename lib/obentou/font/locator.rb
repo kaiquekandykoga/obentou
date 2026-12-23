@@ -14,15 +14,28 @@ module Obentou
         bsd: %w[~/.local/share/fonts ~/.fonts /usr/local/share/fonts /usr/X11R6/lib/X11/fonts /usr/pkg/share/fonts
                 /usr/X11R7/lib/X11/fonts]
       }.freeze
+      # What fontconfig would find for a name that stands for any font of a kind.
+      GENERIC_FAMILIES = {
+        "monospace" => ["Menlo", "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "FreeMono"]
+      }.freeze
+      # Styles that are only taken for a missing character when no plain font has it.
+      STYLED_FILE = /bold|italic|oblique/i
       FONTCONFIG_FORMAT = '%{file}\n%{index}\n' # rubocop:disable Style/FormatStringToken
       EXTENSIONS = %w[ttf otf ttc otc].freeze
       EMOJI_FAMILIES = { macos: "Apple Color Emoji", linux: "Noto Color Emoji", bsd: "Noto Color Emoji" }.freeze
+      GRINNING_FACE = 0x1F600
       # Fonts that together cover most characters, by the start of the file name.
       MACOS_FALLBACKS = ["Menlo", "ヒラギノ角ゴシック W3", "Hiragino Sans GB", "AppleSDGothicNeo", "Apple Symbols",
                          "Apple Braille", "STIXTwoMath", "Arial Unicode", "NotoSansSymbols",
                          # Myanmar, Khmer, Sinhala, Ethiopic, Inuktitut, Cherokee, and Yi with Mongolian.
                          "NotoSansMyanmar", "Khmer Sangam MN", "Sinhala Sangam MN", "Kefa", "EuphemiaCAS", "Geneva",
                          "STHeiti Light"].freeze
+      # Fonts for single letters and signs that the others do not have, such as
+      # one of Bengali and the bitcoin.
+      MACOS_LAST_FALLBACKS = ["Kohinoor", "KohinoorBangla", "KohinoorTelugu", "KohinoorGujarati", "NotoSansOriya",
+                              "NotoSansKannada", "Malayalam MN", "Tamil Sangam MN", "InaiMathi", "MuktaMahee",
+                              "Kailasa", "NotoSansArmenian", "ArialHB", "GeezaPro", "SFArabic", "Helvetica",
+                              "NewYork", "SFNS", "CJKSymbolsFallback"].freeze
       # macOS has one of these for every other script.
       RARE_SCRIPTS = /\ANoto(?:Sans|Serif)[^-]*-Regular\./
       # The names of the usual weights, the best one first. Plain italics have none.
@@ -49,12 +62,15 @@ module Obentou
 
       def emoji
         name = EMOJI_FAMILIES.fetch(@platform)
-        fontconfig? ? match("#{name}:lang=und-zsye") : scan_family(name)[0]
+        return scan_family(name)[0] unless fontconfig?
+
+        source = match("#{name}:lang=und-zsye")
+        source if source && draws_emoji?(source)
       end
 
       # Fonts to try, in this order, when the main font lacks a character.
       def fallbacks
-        @fallbacks ||= @platform == :macos ? macos_fallbacks : fontconfig("-s", "monospace")
+        @fallbacks ||= @platform == :macos ? macos_fallbacks : fontconfig_fallbacks
       end
 
       private
@@ -63,6 +79,11 @@ module Obentou
         return @fontconfig unless @fontconfig.nil?
 
         @fontconfig = @platform != :macos && !match("monospace").nil?
+      end
+
+      # Without an emoji font, fontconfig gives any other one.
+      def draws_emoji?(source)
+        Face.with(source) { |face| return face.covers?(GRINNING_FACE) }
       end
 
       def match(pattern) = fontconfig(pattern).first
@@ -90,7 +111,8 @@ module Obentou
 
       # Takes a list of families too, as fontconfig does.
       def scan_families(names)
-        names.split(",").lazy.map { |name| scan_family(name) }.find(&:any?) || []
+        names = names.split(",").flat_map { |name| GENERIC_FAMILIES.fetch(normalize(name), [name]) }
+        names.lazy.map { |name| scan_family(name) }.find(&:any?) || []
       end
 
       def scan_family(name)
@@ -149,13 +171,26 @@ module Obentou
         end
       end
 
+      # Without fontconfig, nothing tells which fonts have many characters.
+      def fontconfig_fallbacks
+        sources = fontconfig("-s", "monospace")
+        return sources if sources.any?
+
+        plain, styled = font_files.partition { |path| !File.basename(path).scrub.match?(STYLED_FILE) }
+        (plain + styled).map { |path| Source.new(path:, index: 0) }
+      end
+
       def macos_fallbacks
-        paths = MACOS_FALLBACKS.filter_map do |name|
-          wanted = normalize(name)
-          font_files.select { |file| normalize(File.basename(file)).start_with?(wanted) }.min_by(&:length)
+        first, last = [MACOS_FALLBACKS, MACOS_LAST_FALLBACKS].map do |names|
+          names.filter_map { |name| file_of(name) }
         end
         rare = font_files.select { |file| File.basename(file).scrub.match?(RARE_SCRIPTS) }
-        (paths | rare).map { |path| Source.new(path:, index: 0) }
+        (first | rare | last).map { |path| Source.new(path:, index: 0) }
+      end
+
+      def file_of(name)
+        wanted = normalize(name)
+        font_files.select { |file| normalize(File.basename(file)).start_with?(wanted) }.min_by(&:length)
       end
 
       # File names can have any bytes, and the encoding of the locale.

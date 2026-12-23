@@ -64,6 +64,31 @@ class WindowTest < Test::Unit::TestCase
     assert_equal "[1, 0, 1]", output.strip
   end
 
+  WAITING = <<~'RUBY'
+    require "obentou"
+    begin
+      window = Obentou::Window.new(width: 100, height: 100, title: "test", hidden: true)
+    rescue Obentou::Error => e
+      puts "no display: #{e.message}"
+      exit
+    end
+    window.wait_events(0) # What the new window has sent.
+    Thread.new { sleep 0.5; Process.kill(:TERM, Process.pid) }
+    begin
+      window.wait_events(nil) while true
+    rescue SignalException => e
+      puts e.message
+    end
+  RUBY
+
+  # Ruby handles a signal on the main thread, which SDL keeps while nothing happens.
+  test "a signal ends the program while the window waits for events" do
+    output, status = run_child(WAITING)
+    omit(output) if output.start_with?("no display") && !ENV["OBENTOU_REQUIRE_DISPLAY"]
+    assert_not_nil status, "the signal was ignored"
+    assert_equal "SIGTERM", output.strip
+  end
+
   # Reads the event for long unfinished text, with text that belongs to SDL. It
   # cannot go through the queue: sdl2-compat makes this event itself, from real
   # input, and drops one that a program sends, as its number has another meaning in SDL3.

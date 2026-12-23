@@ -274,36 +274,39 @@ module Obentou
 
       def draw_placement(placement, screen, view)
         image = placement.image
-        x, y, width, height = placement.source || [0, 0, image.width, image.height]
         left = view.padding + (placement.col * @fonts.cell_width) + placement.offset_x
         top = view.padding + ((placement.row - screen.viewport_top) * @fonts.cell_height) + placement.offset_y
         @pictures.set(:rectangle, left.to_f, top.to_f, placement.width.to_f * @fonts.cell_width,
                       placement.height.to_f * @fonts.cell_height)
-        @pictures.set(:source, x.to_f, y.to_f, width.to_f, height.to_f)
-        @pictures.set(:limits, *limits(placement).map(&:to_f))
+        source = placement.source || [0, 0, image.width, image.height]
+        source = source.zip(@images.step(image) * 2).map { |length, step| length.fdiv(step) }
+        @pictures.set(:source, *source)
+        @pictures.set(:limits, *limits(placement, source).map(&:to_f))
         Gl.bind_texture(Gl::TEXTURE_2D, @images[image])
         Gl.draw_arrays(Gl::TRIANGLE_STRIP, 0, 4)
       end
 
-      # The first and the last pixel that may be seen: left, top, right, bottom.
+      # The first and the last pixel of the texture that may be seen: left, top, right, bottom.
       # Erasable images are shown as a whole at first. What is left of one after
       # text has cut it still blends with the pixels behind the cut, as before.
-      def limits(placement)
-        image = placement.image
-        return [0, 0, image.width - 1, image.height - 1] if placement.erasable || placement.source.nil?
+      def limits(placement, (x, y, width, height))
+        if placement.erasable || placement.source.nil?
+          columns, rows = @images.texture_size(placement.image)
+          return [0, 0, columns - 1, rows - 1]
+        end
 
-        x, y, width, height = placement.source
         left, top = [x, y].map { |start| (start + ROUNDING_ERROR).floor }
         right, bottom = [x + width, y + height].map { |stop| (stop - ROUNDING_ERROR).ceil - 1 }
         [left, top, [right, left].max, [bottom, top].max]
       end
 
       def draw_selection(view)
-        view.selection.each do |row, column, count|
-          quad = @builder.rectangle(column * @fonts.cell_width, 0, count * @fonts.cell_width, @fonts.cell_height,
-                                    @palette.selection)
-          draw_overlay(quad, row, view)
+        width = @fonts.cell_width
+        height = @fonts.cell_height
+        quads = view.selection.map do |_, column, count|
+          @builder.rectangle(column * width, 0, count * width, height, @palette.selection)
         end
+        draw_quads(quads.join, view.selection.map { |row, _| (row * height).to_f }.pack("f*"), view)
       end
 
       # Returns the rectangles of the cursor or of unfinished text.
@@ -330,7 +333,8 @@ module Obentou
         return cursor_outline(x, width, height, thickness, color) unless focused
 
         case shape
-        when :bar then @builder.rectangle(x, 0, thickness * 2, height, color)
+        when :bar
+          @builder.rectangle(x, 0, [thickness * 2, @fonts.cell_width / 2].min.clamp(1..), height, color)
         when :underline then @builder.rectangle(x, height - (thickness * 2), width, thickness * 2, color)
         else
           @builder.rectangle(x, 0, width, height, color) +
@@ -344,11 +348,13 @@ module Obentou
           .map { |rectangle| @builder.rectangle(*rectangle, color) }.join
       end
 
-      # Text that would leave the screen starts further to the left.
+      # Text that would leave the screen starts further to the left. Of a text
+      # that is longer than a row, the end is visible, where the user writes.
       def preedit_quads(screen, preedit)
         clusters = preedit.each_grapheme_cluster.to_a
         room = screen.cols - clusters.sum { |cluster| Width.of(cluster) }
-        x = screen.x.clamp(0, [room, 0].max) * @fonts.cell_width
+        room += Width.of(clusters.shift) while room.negative?
+        x = screen.x.clamp(0, room) * @fonts.cell_width
         clusters.flat_map do |cluster|
           width = Width.of(cluster) * @fonts.cell_width
           char = cluster.length == 1 ? cluster.ord : cluster

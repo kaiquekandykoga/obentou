@@ -114,6 +114,23 @@ class LocatorTest < Test::Unit::TestCase
     assert_equal expected, locator.family(list).first.path
   end
 
+  data("macOS" => [:macos, "Menlo"], "Linux" => [:linux, "Liberation Mono"], "BSD" => [:bsd, "DejaVu Sans Mono"])
+  test "finds a font for monospace without fontconfig" do |(platform, family)|
+    locator = FakeFamilies.new("/f/a.ttf" => "Odd One", "/f/#{family}.ttf" => family)
+    locator.instance_variable_set(:@platform, platform)
+    locator.define_singleton_method(:fontconfig) { |*| [] }
+    paths = ["monospace", "No Font, Monospace"].map { |name| locator.family(name).first.path }
+    assert_equal ["/f/#{family}.ttf"], paths.uniq
+  end
+
+  test "has fallback fonts without fontconfig, the plain ones first" do
+    locator = FakeLocator.new("/f/Some-Bold.ttf", "/f/Some-Italic.ttf", "/f/Some-Regular.ttf", "/f/CJK.ttc")
+    locator.instance_variable_set(:@platform, :linux)
+    locator.define_singleton_method(:fontconfig) { |*| [] }
+    assert_equal(%w[Some-Regular.ttf CJK.ttc Some-Bold.ttf Some-Italic.ttf],
+                 locator.fallbacks.map { |source| File.basename(source.path) })
+  end
+
   data("list" => "No Font, Odd One", "nothing" => "", "comma" => ",")
   test "names all families of a list when none exists" do |list|
     error = assert_raise(Obentou::Font::NotFound) { FakeFamilies.new("/f/Menlo.ttc" => "Menlo").family(list) }
@@ -172,6 +189,8 @@ class LocatorTest < Test::Unit::TestCase
       (@patterns ||= []).concat(arguments)
       [Obentou::Font::Source.new(path: "/f/a.ttf", index: 0)]
     end
+
+    def draws_emoji?(_source) = true
   end
 
   test "escapes what has a meaning in a fontconfig pattern" do

@@ -32,7 +32,7 @@ module Obentou
       GL_CONTEXT_PROFILE_CORE = 1
 
       FUNCTIONS = {
-        SDL_Init: [[UINT], INT], SDL_Quit: [[], VOID], SDL_GetError: [[], POINTER],
+        SDL_Init: [[UINT], INT], SDL_Quit: [[], VOID], SDL_GetVersion: [[POINTER], VOID], SDL_GetError: [[], POINTER],
         SDL_SetHint: [[POINTER, POINTER], INT],
         SDL_CreateWindow: [[POINTER, INT, INT, INT, INT, UINT], POINTER], SDL_DestroyWindow: [[POINTER], VOID],
         SDL_SetWindowTitle: [[POINTER, POINTER], VOID], SDL_SetWindowFullscreen: [[POINTER, UINT], INT],
@@ -59,6 +59,9 @@ module Obentou
       end
 
       class << self
+        # Such as [2, 0, 14], or nil before the library is loaded.
+        attr_reader :version
+
         def load
           return self if @handle
 
@@ -67,6 +70,7 @@ module Obentou
           # calls our event watch, which needs Ruby's global lock. So no call
           # may hold the global lock while it waits for SDL's.
           FUNCTIONS.each { |name, signature| attach(ruby_name(name), @handle[name.to_s], *signature, blocking: true) }
+          @version = "\0\0\0".b.tap { |numbers| get_version(numbers) }.bytes
           self
         end
 

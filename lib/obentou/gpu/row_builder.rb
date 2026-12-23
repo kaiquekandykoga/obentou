@@ -52,13 +52,16 @@ module Obentou
 
         @glyphs = []
         @color_tint = color_tint(style)
+        blink = style.blink? ? BLINK : 0
         unless [Line::BLANK, Line::SPACER].include?(char)
           @fonts.glyphs(char, variant(style)).each do |glyph|
             part = clip(glyph, width, @fonts.cell_height)
-            add_glyph(part, rgba(color), 0, x) if part
+            add_glyph(part, rgba(color), blink, x) if part
           end
         end
-        add_decorations(x, width / @fonts.cell_width, style.with(underline_color: nil), color, 0) if style.decorated?
+        if style.decorated?
+          add_decorations(x, width / @fonts.cell_width, style.with(underline_color: nil), color, blink)
+        end
         pack(@glyphs)
       end
 
@@ -141,10 +144,7 @@ module Obentou
       def find_ligatures(chars, first, count, variant)
         return if count < 2 || !@fonts.ligatures?
 
-        cells = chars[first, count]
-        return if cells.any?(String)
-
-        text = cells.pack("U*")
+        text = codepoints(chars[first, count]).pack("U*")
         found = nil
         offset = 0
         while (match = LIGATURE.match(text, offset))
@@ -153,6 +153,12 @@ module Obentou
           (found ||= {})[first + match.begin(0)] = [match[0].length, glyphs]
         end
         found
+      end
+
+      # A cell with several codepoints is no part of a ligature, but takes its place.
+      def codepoints(cells)
+        cells.map! { |char| char.is_a?(String) ? Line::SPACER : char } if cells.any?(String)
+        cells
       end
 
       def add_character(char, variant, color, blink, x)
@@ -181,10 +187,9 @@ module Obentou
       def add_decorations(x, count, style, foreground, blink)
         width = count * @fonts.cell_width
         color = rgba(foreground)
-        thickness = @fonts.line_thickness
         add_underline(x, count, style, foreground, blink)
         add_line(x, 0, width, color, blink) if style.overline?
-        add_line(x, (@fonts.cell_height - thickness) * 11 / 20, width, color, blink) if style.strike?
+        add_line(x, @fonts.strike_y, width, color, blink) if style.strike?
       end
 
       def add_underline(x, count, style, foreground, blink)

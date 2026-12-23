@@ -40,8 +40,7 @@ module Obentou
           surface = load_stream(memory_stream(data, data.bytesize), 1)
           return if surface.null?
 
-          converted = convert(surface, RGBA32, 0)
-          free_surface(surface)
+          converted = convert_surface(surface)
           return if converted.null?
 
           begin
@@ -53,9 +52,17 @@ module Obentou
 
         private
 
-        def read_image(surface)
+        # Frees the original. The size comes first: a copy needs as much memory again.
+        def convert_surface(surface)
           record = Records::SurfaceRecord.new(surface)
           Graphics.check_size!(record.width, record.height)
+          convert(surface, RGBA32, 0)
+        ensure
+          free_surface(surface)
+        end
+
+        def read_image(surface)
+          record = Records::SurfaceRecord.new(surface)
           stride = record.width * 4
           bytes = record.pixels[0, record.pitch * record.height]
           pixels = if record.pitch == stride then bytes

@@ -24,6 +24,10 @@ module Obentou
     WINDOW_EVENTS = { 3 => [:redraw], 6 => [:resize], 12 => [:focus, true], 13 => [:focus, false] }.freeze
     BUTTONS = { 1 => :left, 2 => :middle, 3 => :right }.freeze
     IBEAM_CURSOR = 1
+    # The first version of SDL that tells the precise distance of the wheel.
+    PRECISE_WHEEL = [2, 0, 18].freeze
+    # In milliseconds. While SDL waits, Ruby cannot handle a signal that should end the program.
+    LONGEST_WAIT = 500
 
     HINTS = {
       "SDL_IME_SHOW_UI" => "1", "SDL_IME_SUPPORT_EXTENDED_TEXT" => "1",
@@ -36,14 +40,7 @@ module Obentou
       Sdl.load
       HINTS.each { |name, value| Sdl.set_hint(name, value) }
       Sdl.set_hint("SDL_MAC_BACKGROUND_APP", "1") if hidden
-      Sdl.check(Sdl.init(Sdl::INIT_VIDEO))
-      choose_context
-      Sdl.load_opengl
-      flags = Sdl::WINDOW_OPENGL | Sdl::WINDOW_RESIZABLE | Sdl::WINDOW_ALLOW_HIGHDPI
-      flags |= Sdl::WINDOW_HIDDEN if hidden
-      center = Sdl::WINDOW_POSITION_UNDEFINED
-      @window = Sdl.check(Sdl.create_window(title, center, center, width, height, flags))
-      @context = Sdl.check(Sdl.gl_create_context(@window))
+      open_window(width, height, title, hidden)
       self.vsync = vsync
       Sdl.start_text_input
       Sdl.set_cursor(Sdl.create_system_cursor(IBEAM_CURSOR))
@@ -53,8 +50,8 @@ module Obentou
 
     def close
       Sdl.del_event_watch(@watch, nil) if @watch
-      Sdl.gl_delete_context(@context)
-      Sdl.destroy_window(@window)
+      Sdl.gl_delete_context(@context) if @context
+      Sdl.destroy_window(@window) if @window
       Sdl.gl_unload_library
       Sdl.quit
     end
@@ -112,10 +109,10 @@ module Obentou
     # Interrupts wait_events. Safe to call from any thread.
     def wake_up = Sdl.push_event(@wake_up.dup)
 
-    # Waits up to +timeout+ milliseconds (nil: forever) and returns the events
-    # that are there.
+    # Waits up to +timeout+ milliseconds (nil: no limit) and returns the events
+    # that are there. Returns earlier, without any, when the wait is long.
     def wait_events(timeout)
-      return [] if Sdl.wait_event_timeout(@event, timeout || -1).zero?
+      return [] if Sdl.wait_event_timeout(@event, [timeout, LONGEST_WAIT].compact.min).zero?
 
       events = [translate(@event)]
       events << translate(@event) while Sdl.poll_event(@event) == 1
@@ -123,6 +120,21 @@ module Obentou
     end
 
     private
+
+    # Nothing stays open when a part of it fails.
+    def open_window(width, height, title, hidden)
+      Sdl.check(Sdl.init(Sdl::INIT_VIDEO))
+      choose_context
+      Sdl.load_opengl
+      flags = Sdl::WINDOW_OPENGL | Sdl::WINDOW_RESIZABLE | Sdl::WINDOW_ALLOW_HIGHDPI
+      flags |= Sdl::WINDOW_HIDDEN if hidden
+      center = Sdl::WINDOW_POSITION_UNDEFINED
+      @window = Sdl.check(Sdl.create_window(title, center, center, width, height, flags))
+      @context = Sdl.check(Sdl.gl_create_context(@window))
+    rescue Error
+      close
+      raise
+    end
 
     def choose_context
       { Sdl::GL_CONTEXT_MAJOR_VERSION => 3, Sdl::GL_CONTEXT_MINOR_VERSION => 3,
@@ -196,10 +208,12 @@ module Obentou
     # that the user chose: SDL_MOUSEWHEEL_FLIPPED only tells that it differs
     # from the one of the device.
     def wheel_event(event)
-      steps = event.unpack1("f", offset: 32)
-      steps = event.unpack1("l", offset: 20).to_f if steps.zero?
+      steps = event.unpack1("f", offset: 32) if precise_wheel?
+      steps = event.unpack1("l", offset: 20).to_f if steps.nil? || steps.zero?
       [:wheel, steps]
     end
+
+    def precise_wheel? = Sdl.version.nil? || (Sdl.version <=> PRECISE_WHEEL) >= 0
 
     def dropped_string(event) = take_string(Fiddle::Pointer.new(event.unpack1("J", offset: 8)))
   end
