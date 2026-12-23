@@ -64,6 +64,11 @@ class SearchTest < Test::Unit::TestCase
     assert_equal [0, 0], search("\\p{L}ento", regexp: true)
   end
 
+  test "a capital after the name of a class counts" do
+    assert_nil search("\\p{Alpha}wo BENTO", regexp: true)
+    assert_equal [1, 0], search("\\p{Alpha}wo Bento", regexp: true)
+  end
+
   test "typing more keeps the match while it still fits" do
     search("bent")
     go(:previous)
@@ -161,6 +166,13 @@ class SearchTest < Test::Unit::TestCase
     assert_operator time, :<, 0.5
     assert_match(/too long/, @search.error)
     assert_empty @search.highlights
+  end
+
+  # Reading this again from every property would take many seconds.
+  test "a long pattern of properties without an end is read quickly" do
+    seconds = clock { @search.update("\\P{" * 60_000, regexp: true) }
+    assert_not_nil @search.error
+    assert_operator seconds, :<, 1
   end
 
   test "a long search is done in short steps" do

@@ -10,7 +10,7 @@ module Obentou
       BUDGET = 0.003
       PATTERN_LIMIT = 0.02
       # Parts of a pattern in which a capital is no letter to look for.
-      NO_LETTERS = /\\[pP]\{[^}]*\}|\\./
+      NO_LETTERS = /\\[pP]\{[^{}]*\}|\\./
       # Parts that ask for capitals or small letters.
       LETTER_CASE = /\\[pP]\{\^?(?:Lu|Ll|Upper|Lower)|\[:\^?(?:upper|lower):/i
 
