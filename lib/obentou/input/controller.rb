@@ -1,26 +1,27 @@
 # frozen_string_literal: true
 
+require "forwardable"
+
 module Obentou
   module Input
-    # Decides what a key, a click or the wheel does: run a binding, go to the
-    # program, or change the selection and the scroll position.
+    # Decides what a key does: run a binding, go to the program, or go to the
+    # dialog that is open. Each key reaches one of them, exactly once.
     class Controller
-      CLICK_MODES = { 1 => :cell, 2 => :word, 0 => :line }.freeze
-      WHEEL_LINES = 3
-      # The modes that change what a key sends.
-      KEY_MODES = %i[app_cursor newline].freeze
+      extend Forwardable
 
-      attr_writer :selection
       attr_reader :preedit
+
+      def_delegators :@pointer, :selection, :selection=, :wheel
+      def_delegator :@pointer, :down, :mouse_down
+      def_delegator :@pointer, :move, :mouse_move
+      def_delegator :@pointer, :up, :mouse_up
 
       def initialize(app)
         @app = app
-        @wheel = 0.0
-        @presses = {} # What the held buttons are for, the last one at the end.
+        @pointer = Pointer.new(app, self)
+        @held = {} # The keys that the program will want to be told the release of.
+        @used = {} # The held keys that something else has used.
       end
-
-      # A program can switch to another screen, or start again with a new one.
-      def selection = (@selection if @selection&.on?(terminal.screen))
 
       # Called before the events that arrived together are handled. The text of
       # a key is always among them: later text belongs to something else.
@@ -28,201 +29,201 @@ module Obentou
 
       # Called after them: a key that still waits for its text has none.
       def end_batch
-        _, bytes = take_waiting
-        send_input(bytes) if bytes
+        press, action = take_waiting
+        send_key(press, action) if press
       end
 
-      def key(press)
+      # +action+ is :press, :repeat or :release.
+      def key(press, action = :press)
+        return release(press) if action == :release
+        return silent_key(press, action) if press.silent?
+
         end_batch
         # SDL also reports the text of a key; ignore it when the key was used.
         @ignore_text = true
         return if @preedit # The input method is using the key.
-        return follow_viewport { @app.run_binding(press) } if @app.binding?(press)
 
-        bytes = encoder.encode(press, terminal_modes)
-        return @ignore_text = false unless bytes || press.super?
-        return @waiting = [press, bytes] if bytes && waits_for_text?(press)
+        @used.delete(name_of(press)) if action == :press
+        return @used[name_of(press)] = true if use(press, action)
+        # It is still held since it did something else.
+        return if @used.key?(name_of(press))
+        return @waiting = [press, action] if encoder.needs_text?(press, action:)
 
-        send_input(bytes) if bytes
+        send_key(press, action)
       end
 
       def text(text)
-        press, bytes = take_waiting
-        return send_input(with_text(press, bytes, text)) if press
+        press, action = take_waiting
+        if press
+          @ignore_text = false # There can be more, when it is long.
+          return send_key(press, action, text:)
+        end
 
         ignored = @ignore_text && @preedit.nil?
         @preedit = nil
-        send_input(text) unless ignored
+        return if ignored
+        return type_in_dialog(text) if dialog
+
+        bytes = encoder.encode_text(text)
+        send_input(bytes) if bytes
       end
 
       def preedit=(text)
+        return if dialog && !dialog.text?
+
         # The finished text can arrive after the input method cleared this. But
         # some clear it after every key, also when there was nothing.
         @ignore_text = false if @preedit || !text.empty?
         @waiting = nil unless text.empty?
         @preedit = text.empty? ? nil : text
-        show_cursor if @preedit
+        show_cursor if @preedit && dialog.nil?
         @app.redraw
       end
 
-      # Positions are in pixels from the first cell.
-      def mouse_down(button, x, y, clicks, modifiers)
-        @presses.delete(button) # Its release can get lost.
-        @last_cell = cell_at(x, y)
-        use = press(button, @last_cell, clicks, modifiers)
-        @presses[button] = use if use
+      # Tells the program that no key is held any more: the window does not hear
+      # of the releases when it has lost the focus, and a dialog keeps them.
+      def release_keys
+        @held.each_value { |press| send_release(press.with(modifiers: 0)) }
+        @held.clear
       end
 
-      def mouse_move(x, y, modifiers)
-        cell = cell_at(x, y)
-        return if cell == @last_cell
+      # What the user pastes: a dialog comes before the program.
+      def paste
+        return @app.api.paste unless dialog
 
-        @last_cell = cell
-        button, use = @presses.to_a.last
-        use = :program if button.nil? && program_wants_mouse?(modifiers)
-        return report(:move, button, cell, modifiers) if use == :program
-        return unless use == :selection && selection
-
-        selection.extend_to(*cell)
+        dialog.paste(@app.clipboard)
         @app.redraw
       end
 
-      def mouse_up(button, x, y, modifiers)
-        @last_cell = cell_at(x, y)
-        case @presses.delete(button)
-        when :program then report(:up, button, @last_cell, modifiers)
-        when :selection then @app.api.copy if @app.config.copies_on_select && selection && !selection.empty?
+      # -- Dialogs ---------------------------------------------------------
+
+      # The one that is open, or nil.
+      def dialog = (@dialog if @dialog&.open?)
+
+      # Begins to search, or goes on with the search that is open.
+      def search
+        if dialog.is_a?(SearchDialog)
+          dialog.again
+        else
+          show(@search = SearchDialog.new(terminal, query: @search&.query || "", regexp: @search&.regexp || false))
         end
+        @app.redraw
       end
 
-      # +steps+ can be a part of a step; positive values go up.
-      def wheel(steps, modifiers)
-        @wheel = 0.0 if (@wheel * steps).negative? # The direction changed.
-        @wheel += steps
-        return report_wheel(modifiers) if program_wants_mouse?(modifiers)
+      # Shows labels, if there is something to choose.
+      def hints
+        return if dialog.is_a?(HintDialog)
 
-        lines = (@wheel * WHEEL_LINES).truncate
-        return if lines.zero?
-
-        @wheel -= lines.fdiv(WHEEL_LINES)
-        follow_viewport { scroll(lines) }
+        actions = @app.config.hints
+        dialog = HintDialog.new(terminal, actions.keys) { |hint| follow(hint, actions[hint.pattern]) }
+        show(dialog) if dialog.open?
       end
+
+      # Runs the block when the user agrees. +kind+ is for asks?.
+      def ask(kind, question, &) = show(Question.new(kind, question, &))
+      def asks?(kind) = dialog.is_a?(Question) && dialog.kind == kind
+
+      # Called in every round of the main loop.
+      def step
+        @app.redraw if dialog&.step
+      end
+
+      def labels = dialog&.labels || []
+      # +version+ changes whenever the screen does.
+      def highlights(version) = dialog&.highlights(version) || []
 
       private
 
       def terminal = @app.terminal
-      def terminal_modes = KEY_MODES.select { |name| terminal.mode?(name) }
+      def encoder = KeyEncoder.for(terminal, @app.config)
+      def take_waiting = @waiting.tap { @waiting = nil }
+
+      # The other modifiers can change while a key is held.
+      def name_of(press) = [press.layout_key, press.keypad]
+
+      def show(dialog)
+        release_keys
+        @waiting = @preedit = nil
+        @dialog = dialog
+        @app.redraw
+      end
+
+      # Returns true when the key is not for the program.
+      def use(press, action)
+        return use_in_dialog(press, action == :repeat) if dialog
+        return false unless @app.binding?(press)
+
+        @pointer.follow_viewport { @app.run_binding(press) }
+        true
+      end
+
+      def use_in_dialog(press, repeated)
+        case @app.binding_for(press)
+        when :quit then @app.run_binding(press) unless repeated
+        when :paste then paste
+        when *dialog.action then dialog.again unless repeated
+        else @ignore_text = dialog.key(press, repeated:)
+        end
+        @app.redraw
+        true
+      end
+
+      def type_in_dialog(text)
+        dialog.text(text)
+        @app.redraw
+      end
+
+      def follow(hint, block)
+        if block then @app.guard("hint") { block.call(@app.api, hint.text) }
+        elsif hint.kind == :link then @app.api.open_link(hint.text)
+        else @app.api.copy(hint.text)
+        end
+      end
+
+      # These do nothing on their own, but some programs want to know.
+      def silent_key(press, action)
+        return if dialog || (bytes = encoder.encode(press, action:)).nil?
+
+        end_batch
+        hold(press)
+        @app.send_bytes(bytes)
+      end
+
+      def release(press)
+        @used.delete(name_of(press))
+        return unless @held.key?(name_of(press))
+
+        end_batch
+        @held.delete(name_of(press))
+        send_release(press)
+      end
+
+      def send_release(press)
+        bytes = encoder.encode(press, action: :release)
+        @app.send_bytes(bytes) if bytes
+      end
+
+      def hold(press)
+        @held[name_of(press)] = press if encoder.releases?
+      end
+
+      def send_key(press, action, text: nil)
+        bytes = encoder.encode(press, action:, text:)
+        # Without them, the text that follows belongs to the key.
+        return @ignore_text &&= press.super? unless bytes
+
+        hold(press)
+        send_input(bytes)
+      end
 
       def send_input(bytes)
-        @selection = nil
+        self.selection = nil
         show_cursor
         @app.send_bytes(bytes)
         @app.redraw
       end
 
-      def take_waiting = @waiting.tap { @waiting = nil }
-
-      # The right Alt can be AltGr, and which sign Shift gives depends on the
-      # keyboard. On a Mac, Option chooses another character in any case, and so
-      # does Ctrl a control character.
-      def waits_for_text?(press)
-        return false if press.ctrl? || !press.key.is_a?(String)
-
-        press.right_alt || (press.alt? && press.shift? && !Platform.macos?)
-      end
-
-      def with_text(press, bytes, text)
-        return "\e#{text}" unless press.right_alt
-
-        # Another text than the one of the key: this was AltGr and not Alt.
-        bytes.casecmp?("\e#{text}") ? bytes : text
-      end
-
       def show_cursor = terminal.screen.scroll_viewport(-terminal.screen.scroll_offset)
-
-      def cell_at(x, y)
-        [(x / terminal.cell_width).floor.clamp(0, terminal.cols - 1),
-         (y / terminal.cell_height).floor.clamp(0, terminal.rows - 1)]
-      end
-
-      # Another text is under the mouse after the block scrolled.
-      def follow_viewport
-        offset = terminal.screen.scroll_offset
-        yield
-        return if terminal.screen.scroll_offset == offset || @presses.values.last != :selection
-
-        selection&.extend_to(*@last_cell)
-      end
-
-      def encoder = KeyEncoder.new(alt_sends_escape: @app.config.alt_sends_escape)
-
-      # Returns what the movement and the release of the button are for.
-      def press(button, cell, clicks, modifiers)
-        return :link if open_link(button, cell, modifiers)
-
-        if program_wants_mouse?(modifiers)
-          report(:down, button, cell, modifiers)
-          return :program
-        end
-
-        case button
-        when :left
-          start_selection(cell, clicks)
-          :selection
-        when :middle
-          @app.api.paste
-          :paste
-        end
-      end
-
-      # Shift keeps the mouse for the terminal, as in other terminals. So does
-      # the history, which the program knows nothing about.
-      def program_wants_mouse?(modifiers)
-        terminal.mouse_tracking && !modifiers.anybits?(KeyPress::SHIFT) && terminal.screen.scroll_offset.zero?
-      end
-
-      def report(action, button, cell, modifiers)
-        x, y = cell
-        # The mouse did not move since the window became smaller.
-        x = x.clamp(0, terminal.cols - 1)
-        # A button can be held while the history is shown.
-        y = (y - terminal.screen.scroll_offset).clamp(0, terminal.rows - 1)
-        bytes = MouseEncoder.encode(action, button, x, y, tracking: terminal.mouse_tracking,
-                                                          sgr: terminal.mode?(:mouse_sgr), modifiers:)
-        @app.send_bytes(bytes) if bytes
-      end
-
-      def open_link(button, cell, modifiers)
-        wanted = Platform.macos? ? KeyPress::SUPER : KeyPress::CTRL
-        return false unless button == :left && modifiers.anybits?(wanted)
-
-        link = LinkFinder.find(terminal.screen, *cell) or return false
-        @app.api.open_link(link)
-        true
-      end
-
-      def start_selection(cell, clicks)
-        @selection = Selection.new(terminal.screen, *cell, mode: CLICK_MODES.fetch(clicks % 3))
-        @app.redraw
-      end
-
-      # Programs decide how far a step goes.
-      def report_wheel(modifiers)
-        steps = @wheel.truncate
-        @wheel -= steps
-        button = steps.positive? ? :wheel_up : :wheel_down
-        steps.abs.times { report(:down, button, @last_cell || [0, 0], modifiers) }
-      end
-
-      def scroll(lines)
-        if terminal.alternate? && terminal.mode?(:alternate_scroll)
-          key = KeyPress.new(key: lines.positive? ? :up : :down, modifiers: 0)
-          @app.send_bytes(encoder.encode(key, terminal_modes) * lines.abs)
-        else
-          terminal.screen.scroll_viewport(lines)
-          @app.redraw
-        end
-      end
     end
   end
 end

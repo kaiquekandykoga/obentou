@@ -11,7 +11,7 @@ class TerminalReportsTest < Test::Unit::TestCase
   data("ESC Z" => "\eZ", "C1 control" => "\u009A", "CSI c" => "\e[c")
   test "tells its attributes after" do |request|
     @terminal.feed(request)
-    assert_equal "\e[?62;4;22c", @replies
+    assert_equal "\e[?62;4;22;52c", @replies
   end
 
   data("primary" => "c", "secondary" => ">c")
@@ -60,5 +60,10 @@ class TerminalReportsTest < Test::Unit::TestCase
   test "the row of a cursor above the scroll region is not negative" do
     @terminal.feed("\e[?6h\e[1;3H\e7\e[3;4r\e8\e[6n\e[?6n")
     assert_equal "\e[1;3R\e[?1;3R", @replies
+  end
+
+  test "always answers whether the theme is dark, whatever colors a program chose" do
+    @terminal.feed("\e]11;#000000\a\e[?996n")
+    assert_equal "\e[?997;2n", @replies
   end
 end

@@ -30,15 +30,19 @@ module Obentou
         address_at(before + text_of(line) + text_after(screen, row), before.length + line.text(0, x + 1).length - 1)
       end
 
-      def self.address_at(text, index)
-        offset = 0
-        while (match = ADDRESS.match(text, offset))
+      # Yields every address in a text, and where it begins, in bytes.
+      def self.each_address(text)
+        text.scan(ADDRESS) do
+          match = Regexp.last_match
           address = without_trailing(match[0])
-          last = match.begin(0) + address.length - 1
-          return address[COMPLETE] && address if index.between?(match.begin(0), last)
-
-          offset = match.end(0)
+          yield address, match.byteoffset(0)[0] if address.match?(COMPLETE)
         end
+      end
+
+      def self.address_at(text, index)
+        place = text[0, index].bytesize
+        each_address(text) { |address, from| return address if place.between?(from, from + address.bytesize - 1) }
+        nil
       end
 
       # Leaves out the punctuation after an address, and the closing brackets

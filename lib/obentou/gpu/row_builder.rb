@@ -65,6 +65,16 @@ module Obentou
         pack(@glyphs)
       end
 
+      # The colors of text and of its cell. The background is nil when
+      # it is the default one: the window shows it.
+      def colors(style)
+        foreground = @palette.resolve(style.fg, @palette.foreground)
+        background = style.bg && @palette.resolve(style.bg, @palette.background)
+        foreground, background = background || @palette.background, foreground if style.inverse?
+        foreground = Color.blend(foreground, background || @palette.background, FAINT_AMOUNT) if style.faint?
+        [foreground, background]
+      end
+
       # The colors of the cursor on a cell, and of the text in a block cursor. A
       # program or a theme can choose the color that the cell has already.
       def cursor_colors(style)
@@ -111,15 +121,6 @@ module Obentou
         @color_tint = color_tint(style)
         add_text(line.chars, first, count, variant(style), rgba(foreground), blink)
         add_decorations(first * width, count, style, foreground, blink) if style.decorated?
-      end
-
-      # The background is nil when it is the default one: the window shows it.
-      def colors(style)
-        foreground = @palette.resolve(style.fg, @palette.foreground)
-        background = style.bg && @palette.resolve(style.bg, @palette.background)
-        foreground, background = background || @palette.background, foreground if style.inverse?
-        foreground = Color.blend(foreground, background || @palette.background, FAINT_AMOUNT) if style.faint?
-        [foreground, background]
       end
 
       def add_text(chars, first, count, variant, color, blink)

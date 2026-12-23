@@ -24,10 +24,14 @@ module Obentou
         when "4" then palette_colors(text)
         when "7" then change_cwd(text)
         when "8" then change_link(text)
+        when "9" then notify_or_progress(text)
         when "10", "11", "12", "17" then dynamic_colors(code.to_i, text)
         when "52" then write_clipboard(text)
+        when "99" then notify_in_parts(text)
         when "104" then reset_palette(text)
         when "110", "111", "112", "117" then @palette.reset(DYNAMIC_COLORS.fetch(code.to_i - 100))
+        when "133" then mark_command(text)
+        when "777" then notify_with_title(text)
         when "1337" then iterm_command(text)
         end
       end

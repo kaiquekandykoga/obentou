@@ -27,6 +27,11 @@ class ThemeTest < Test::Unit::TestCase
     assert_equal 16, Obentou::Theme.fetch(name).ansi.size
   end
 
+  data(light: false, obentou: true, solarized_dark: true, gruvbox: true)
+  test "knows whether it is dark" do |expected|
+    assert_equal expected, Obentou::Theme.fetch(data_label).dark?
+  end
+
   private
 
   # The WCAG contrast ratio of two colors, from 1 to 21.

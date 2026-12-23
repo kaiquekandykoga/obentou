@@ -2,7 +2,8 @@
 
 module Obentou
   module Input
-    # Encodes keys the way xterm does.
+    # Encodes keys the way xterm does, or the one of kitty when a program asked
+    # for it with +flags+.
     class KeyEncoder
       CURSOR_KEYS = { up: "A", down: "B", right: "C", left: "D", home: "H", end: "F" }.freeze
       FUNCTION_KEYS = { f1: "P", f2: "Q", f3: "R", f4: "S" }.freeze
@@ -18,19 +19,66 @@ module Obentou
         "-" => "\x1F", "_" => "\x1F", "8" => "\x7F", "?" => "\x7F"
       }.freeze
 
-      # Without +alt_sends_escape+, Alt only composes characters.
-      def initialize(alt_sends_escape: true)
-        @alt_sends_escape = alt_sends_escape
+      # The modes of a terminal that change what a key sends.
+      MODES = %i[app_cursor newline].freeze
+
+      # What a key sends to the program of +terminal+ now.
+      def self.for(terminal, config)
+        new(alt_sends_escape: config.alt_sends_escape, flags: terminal.keyboard_flags,
+            modes: MODES.select { |name| terminal.mode?(name) })
       end
 
-      # Returns nil when the key should produce text, or nothing.
-      def encode(press, modes)
-        return if press.super?
+      # Without +alt_sends_escape+, Alt only composes characters.
+      def initialize(alt_sends_escape: true, flags: 0, modes: [])
+        @modes = modes
+        @alt_sends_escape = alt_sends_escape
+        @kitty = KittyKeys.new(flags)
+      end
 
-        press.key.is_a?(Symbol) ? encode_named(press, modes) : encode_character(press)
+      # +action+ is :press, :repeat or :release, and +text+ what the key typed,
+      # if that is known. Returns nil when the key should produce text, or nothing.
+      def encode(press, modes = @modes, action: :press, text: nil)
+        typed = types_text?(press, text)
+        return (text unless action == :release) if typed && !@kitty.all_keys?
+        return @kitty.encode(press, action, text:, typed:) if @kitty.encodes?(press, action)
+
+        encode_like_xterm(press, modes, text) unless action == :release
+      end
+
+      # Text that arrived without a key.
+      def encode_text(text) = @kitty.encode_text(text)
+
+      # Whether the program wants to know when a key is up again.
+      def releases? = @kitty.events?
+
+      # Whether +encode+ should wait for the text of the key. The right Alt can
+      # be AltGr, and which sign Shift gives depends on the keyboard. On a Mac,
+      # Option chooses another character in any case, and so does Ctrl a control
+      # character.
+      def needs_text?(press, action: :press)
+        return false if action == :release || !press.key.is_a?(String) || press.ctrl? || press.super?
+        return press.right_alt || (press.shift? && !Platform.macos?) if press.alt? && @alt_sends_escape
+
+        @kitty.needs_text?
       end
 
       private
+
+      def types_text?(press, text)
+        return false if !press.key.is_a?(String) || press.ctrl? || press.super?
+
+        !press.alt? || !@alt_sends_escape || alt_gr?(press, text)
+      end
+
+      # Another text than the one of the key: this was AltGr and not Alt.
+      def alt_gr?(press, text) = press.right_alt && !text.nil? && !press.character.casecmp?(text)
+
+      def encode_like_xterm(press, modes, text)
+        return if press.super?
+        return encode_named(press, modes) if press.key.is_a?(Symbol)
+
+        text && press.alt? && !press.ctrl? && !press.right_alt ? "\e#{text}" : encode_character(press)
+      end
 
       def encode_named(press, modes)
         key = press.key

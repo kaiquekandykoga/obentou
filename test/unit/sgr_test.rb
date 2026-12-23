@@ -76,4 +76,11 @@ class SgrTest < Test::Unit::TestCase
   test "the parts of an extended color can follow a semicolon in a" do |(params, expected)|
     assert_equal Style::DEFAULT.with(fg: expected, flags: Style::INVERSE), apply("#{params};7")
   end
+
+  data(["", "1;3", "2;5;7;8;9;53", "4:3;58;5;1", "31;42", "97;100", "38;5;16;48;5;231", "38;2;1;2;3;48;2;0;0;0;4"]
+         .to_h { |params| [params, params] })
+  test "describes a style with parameters that make it again" do |params|
+    style = Obentou::Sgr.apply(Obentou::Style::DEFAULT, params)
+    assert_equal style, Obentou::Sgr.apply(Obentou::Style::DEFAULT, Obentou::Sgr.describe(style))
+  end
 end

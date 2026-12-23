@@ -19,12 +19,25 @@ class ApiTest < Test::Unit::TestCase
       @clipboard = ""
     end
 
-    def config = Obentou::Config.new
+    def config = @config ||= Obentou::Config.new
     def send_bytes(bytes) = @sent << bytes
     def redraw = @calls << :redraw
     def quit = @calls << :quit
     def reload_config = @calls << :reload_config
     def after(seconds, &block) = @calls << [seconds, block]
+    def search = @calls << :search
+    def hints = @calls << :hints
+    def notify(title, body) = @calls << [:notify, title, body]
+    def show_theme(theme) = @terminal.palette.apply(config.color_theme(theme))
+
+    # The user says yes, unless a test wants to look at the question first.
+    def ask(kind, question, &answer)
+      @calls << [:ask, kind, question]
+      @waits ? @answer = answer : answer.call
+    end
+
+    def wait_with_answers = @waits = true
+    def answer = @answer.call
   end
 
   setup do
@@ -80,6 +93,33 @@ class ApiTest < Test::Unit::TestCase
     @terminal.feed("1mX")
     assert_equal "note X", @api.text.strip
     assert_not_equal Obentou::Style::DEFAULT.fg, @terminal.screen.lines.first.styles[5].fg
+  end
+
+  data("one line" => ["ls\n", "Paste 1 line? It may run at once.  return: paste   escape: cancel"],
+       "more" => ["ls\r\npwd\nw", "Paste 3 lines? They may run at once.  return: paste   escape: cancel"])
+  test "asks before lines go to a program that could run them" do |(text, question)|
+    @app.wait_with_answers
+    @app.clipboard = text
+    @api.paste
+    assert_empty @app.sent
+    assert_equal [:ask, :paste, question], @app.calls.last
+    @app.clipboard = "rm -r /\n"
+    @app.answer
+    assert_equal text.gsub(/\r?\n/, "\r"), @app.sent
+  end
+
+  test "does not ask when nothing can run at once, for scripts, or when the user does not want it" do
+    @app.clipboard = "ls -la\t."
+    @api.paste
+    @api.paste("ls\n")
+    @terminal.feed("\e[?2004h")
+    @app.clipboard = "ls\n"
+    @api.paste
+    @terminal.feed("\e[?2004l")
+    @app.config.confirm_paste(false)
+    @api.paste
+    assert_equal "ls -la\t.ls\r\e[200~ls\r\e[201~ls\r", @app.sent
+    assert_not_include @app.calls.flatten, :ask
   end
 
   data("nothing" => "", "control characters" => "\e\0")
@@ -296,6 +336,18 @@ class ApiTest < Test::Unit::TestCase
     assert_equal [20, 3, "title", "/tmp", [1, 0]], [@api.cols, @api.rows, @api.title, @api.cwd, @api.cursor]
   end
 
+  test "shows a notification for a script" do
+    @api.notify("done")
+    @api.notify("done", title: "tests")
+    assert_equal [[:notify, "obentou", "done"], [:notify, "tests", "done"]], @app.calls
+  end
+
+  test "opens the search and the hints" do
+    @api.search
+    @api.hints
+    assert_equal %i[search hints], @app.calls
+  end
+
   test "every named action exists" do
     Obentou::Api::ACTIONS.each { |name| assert_true @api.respond_to?(name), name.to_s }
   end
@@ -325,5 +377,65 @@ class ApiTest < Test::Unit::TestCase
     $stderr.string
   ensure
     $stderr = original
+  end
+end
+
+# What scripts can do with the commands of a shell that marks its prompts.
+class ApiCommandsTest < Test::Unit::TestCase
+  setup do
+    @terminal = Obentou::Terminal.new(cols: 20, rows: 3)
+    @app = ApiTest::FakeApp.new(@terminal)
+    @api = Obentou::Api.new(@app)
+  end
+
+  test "goes from prompt to prompt" do
+    run_commands
+    screen = @terminal.screen
+    tops = %i[previous_prompt previous_prompt previous_prompt next_prompt next_prompt next_prompt
+              next_prompt].map do |name|
+      @api.public_send(name)
+      screen.viewport_top
+    end
+    assert_equal [4, 0, 0, 4, screen.base, screen.base, screen.base], tops
+  end
+
+  test "selects and copies the output of the last command that has ended" do
+    run_commands
+    @api.select_output
+    assert_equal "b1\nb2 long line that wraps", @api.selection
+    @api.copy_output
+    assert_equal "b1\nb2 long line that wraps", @app.clipboard
+    @terminal.feed("sleep\r\n\e]133;C\ax\r\n")
+    @api.copy_output
+    assert_equal "b1\nb2 long line that wraps", @app.clipboard
+    @terminal.feed("y\e]133;D;0\a")
+    @api.copy_output
+    assert_equal "x\ny", @app.clipboard
+  end
+
+  test "without the output of a command, nothing changes" do
+    @app.clipboard = "kept"
+    %i[select_output copy_output previous_prompt next_prompt].each { |name| @api.public_send(name) }
+    @terminal.feed("\e]133;A\a$ \e]133;B\atrue\r\n\e]133;C\a\e]133;D;0\a")
+    %i[select_output copy_output].each { |name| @api.public_send(name) }
+    assert_equal ["kept", nil], [@app.clipboard, @app.selection]
+  end
+
+  test "copies what the history still has of a long output" do
+    @terminal.history_limit = 2
+    @terminal.feed("\e]133;A\a$ \e]133;B\aseq\r\n\e]133;C\a#{(1..9).to_a.join("\r\n")}\r\n\e]133;D;0\a")
+    @api.copy_output
+    assert_equal "6\n7\n8\n9", @app.clipboard
+    @api.select_output
+    assert_equal "6\n7\n8\n9", @api.selection
+  end
+
+  private
+
+  # Three prompts, the last one without a command: at the rows 0, 4 and 8.
+  def run_commands
+    @terminal.feed("\e]133;A\a$ \e]133;B\aa\r\n\e]133;C\aa1\r\na2\r\na3\r\n\e]133;D;0\a")
+    @terminal.feed("\e]133;A\a$ \e]133;B\ab\r\n\e]133;C\ab1\r\nb2 long line that wraps\r\n\e]133;D;1\a")
+    @terminal.feed("\e]133;A\a$ \e]133;B\a")
   end
 end

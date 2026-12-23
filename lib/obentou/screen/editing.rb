@@ -77,6 +77,7 @@ module Obentou
         kept.last.unwrap
         @lines = kept + Array.new(@rows - kept.size) { Line.new(@cols) }
         @y -= rows.begin
+        keep_command(rows)
         x, y = @saved_position
         @saved_position = [x, [y - rows.begin, 0].max]
         @placements.clear

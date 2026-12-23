@@ -19,10 +19,13 @@ module Obentou
         "?l" => :disable_private_modes, "?n" => :private_status_report, "?J" => :erase_display,
         "?K" => :erase_line, "?S" => :graphics_attributes, "?$p" => :report_private_mode,
         "$p" => :report_mode, ">c" => :secondary_attributes, ">q" => :report_version, " q" => :select_cursor,
-        "!p" => :soft_reset
+        "!p" => :soft_reset, "?u" => :report_keyboard_flags, ">u" => :push_keyboard_flags,
+        "<u" => :pop_keyboard_flags, "=u" => :change_keyboard_flags
       }.freeze
 
       PARAMETER_LIMIT = 65_535
+      # Each has two codes: one that blinks and one that does not.
+      CURSOR_SHAPES = %i[block underline bar].freeze
 
       def csi(prefix, params, intermediates, final)
         @tail = nil
@@ -33,6 +36,16 @@ module Obentou
         name = SEQUENCES["#{prefix}#{intermediates}#{final}"] or return
         name == :repeat ? repeat(last_char, numbers(params)) : send(name, numbers(params))
       end
+
+      # Tells a program that wants to know it how large the screen is now.
+      def report_size
+        return unless mode?(:resize_reports)
+
+        reply("\e[48;#{rows};#{cols};#{rows * @cell_height};#{cols * @cell_width}t")
+      end
+
+      # Tells a program that wants to know it whether the theme is dark now.
+      def report_color_scheme = mode?(:theme_updates) && reply_color_scheme
 
       private
 
@@ -147,12 +160,13 @@ module Obentou
       def toggle_mode(name, enabled)
         return unless name
 
-        @modes.subtract(Modes::MOUSE_TRACKING) if Modes::MOUSE_TRACKING.include?(name)
+        [Modes::MOUSE_TRACKING, Modes::MOUSE_ENCODING].each { |names| @modes.subtract(names) if names.include?(name) }
         enabled ? @modes.add(name) : @modes.delete(name)
         case name
         when :origin then move_cursor(0, 0)
         when :autowrap then [@primary, @alternate].each { |screen| screen.autowrap = enabled }
         when :cursor_blink then @blink_chosen = true
+        when :resize_reports then report_size
         when :saved_cursor then enabled ? save_cursor : restore_cursor
         when *Modes::ALTERNATE_SCREEN
           enabled ? @modes.merge(Modes::ALTERNATE_SCREEN) : @modes.subtract(Modes::ALTERNATE_SCREEN)
@@ -179,7 +193,13 @@ module Obentou
       end
 
       def report_mode(params) = reply_mode("", params[0].to_i, Modes::ANSI)
-      def report_private_mode(params) = reply_mode("?", params[0].to_i, Modes::PRIVATE)
+
+      def report_private_mode(params)
+        code = params[0].to_i
+        return reply("\e[?#{code};3$y") if Modes::ALWAYS_SET.include?(code)
+
+        reply_mode("?", code, Modes::PRIVATE)
+      end
 
       def reply_mode(prefix, code, names)
         name = names[code]
@@ -191,7 +211,8 @@ module Obentou
 
       # -- Reports ---------------------------------------------------------
 
-      def primary_attributes(params) = params[0].to_i.zero? && reply("\e[?62;4;22c")
+      # A VT220 with sixel images (4), colors (22) and a clipboard to write (52).
+      def primary_attributes(params) = params[0].to_i.zero? && reply("\e[?62;4;22;52c")
       def secondary_attributes(params) = params[0].to_i.zero? && reply("\e[>1;100;0c")
       def report_version(params) = params[0].to_i.zero? && reply("\eP>|obentou #{VERSION}\e\\")
 
@@ -208,8 +229,12 @@ module Obentou
         when 15 then reply("\e[?13n") # There is no printer.
         when 25 then reply("\e[?20n") # The function keys are not locked.
         when 26 then reply("\e[?27;1n") # The keyboard is a North American one.
+        when 996 then reply_color_scheme
         end
       end
+
+      # The theme counts, and not a background that a program chose.
+      def reply_color_scheme = reply("\e[?997;#{@palette.theme.dark? ? 1 : 2}n")
 
       # A program can restore a cursor that is above the scroll region.
       def cursor_report = "#{[reported_row, 0].max + 1};#{@screen.x + 1}"
@@ -258,7 +283,7 @@ module Obentou
         return if code > 6
 
         @shape_chosen = true
-        @cursor_shape = %i[block underline bar][(code - 1) / 2]
+        @cursor_shape = CURSOR_SHAPES[(code - 1) / 2]
         toggle_mode(:cursor_blink, code.odd?)
       end
 

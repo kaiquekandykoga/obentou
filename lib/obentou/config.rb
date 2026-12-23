@@ -10,7 +10,8 @@ module Obentou
   class Config
     class Invalid < Error; end
 
-    HOOKS = %i[start exit title bell cwd resize focus blur output].freeze
+    HOOKS = %i[start exit title bell cwd resize focus blur output notification].freeze
+    NOTIFY_WHEN = %i[unfocused always never].freeze
     # In the order of the palette.
     COLOR_NAMES = ["", "bright_"].flat_map do |prefix|
       %w[black red green yellow blue magenta cyan white].map { |name| :"#{prefix}#{name}" }
@@ -23,13 +24,16 @@ module Obentou
       "cmd+c" => :copy, "cmd+v" => :paste, "cmd+k" => :clear, "cmd+=" => :increase_font_size,
       "cmd+shift+=" => :increase_font_size, "cmd+plus" => :increase_font_size, "cmd+-" => :decrease_font_size,
       "cmd+0" => :reset_font_size, "cmd+shift+r" => :reload_config, "cmd+q" => :quit, "cmd+w" => :quit,
-      "cmd+ctrl+f" => :toggle_fullscreen
+      "cmd+ctrl+f" => :toggle_fullscreen, "cmd+f" => :search, "cmd+shift+o" => :hints,
+      "cmd+up" => :previous_prompt, "cmd+down" => :next_prompt, "cmd+shift+a" => :select_output,
+      "cmd+shift+c" => :copy_output
     }.freeze
     OTHER_BINDINGS = {
       "ctrl+shift+c" => :copy, "ctrl+shift+v" => :paste, "shift+insert" => :paste, "ctrl+shift+k" => :clear,
       "ctrl+=" => :increase_font_size, "ctrl+shift+=" => :increase_font_size, "ctrl+plus" => :increase_font_size,
       "ctrl+-" => :decrease_font_size, "ctrl+0" => :reset_font_size, "ctrl+shift+r" => :reload_config,
-      "ctrl+shift+q" => :quit, "f11" => :toggle_fullscreen
+      "ctrl+shift+q" => :quit, "f11" => :toggle_fullscreen, "ctrl+shift+f" => :search, "ctrl+shift+o" => :hints,
+      "ctrl+shift+up" => :previous_prompt, "ctrl+shift+down" => :next_prompt, "ctrl+shift+a" => :select_output
     }.freeze
 
     class << self
@@ -111,7 +115,8 @@ module Obentou
     # +font_place+ is the line that chose the font: only the window can look for it.
     attr_reader :font_place, :font_family, :font_size, :line_height, :ligatures, :columns, :rows, :padding,
                 :cursor_shape, :cursor_blink, :history_limit, :command, :environment, :max_fps, :vsync,
-                :alt_sends_escape, :copies_on_select, :bindings, :hooks, :timers
+                :alt_sends_escape, :copies_on_select, :bindings, :hooks, :timers, :hints, :theme_pair, :notify_when,
+                :notify_after, :confirms_paste, :confirms_quit, :marks_commands
 
     def initialize
       font(nil)
@@ -122,11 +127,16 @@ module Obentou
       copy_on_select(false)
       # On a Mac, Option types characters such as "é" and "€".
       option_as_alt(!Platform.macos?)
+      notifications
+      confirm_paste(true)
+      confirm_quit(true)
+      command_marks(true)
       @theme = Theme.default
       @color_changes = {}
       @environment = {}
       @hooks = Hash.new { |hooks, name| hooks[name] = [] }
       @timers = []
+      @hints = {}
       @bindings = {}
       COMMON_BINDINGS.merge(Platform.macos? ? MACOS_BINDINGS : OTHER_BINDINGS).each { |chord, name| bind(chord, name) }
     end
@@ -145,8 +155,16 @@ module Obentou
       @ligatures = ligatures
     end
 
-    def theme(name)
-      @theme = Theme.fetch(name)
+    # One theme by its name, or two that follow the system.
+    def theme(name = nil, light: nil, dark: nil)
+      raise ArgumentError, "theme needs the name of a theme, or light: and dark:" unless
+        name.nil? ^ (light.nil? && dark.nil?)
+      raise ArgumentError, "theme needs both a light and a dark one" if name.nil? && (light.nil? || dark.nil?)
+
+      # The light one is used as long as the system does not tell.
+      pair = { light: Theme.fetch(light), dark: Theme.fetch(dark) } unless name
+      @theme = pair ? pair[:light] : Theme.fetch(name)
+      @theme_pair = pair
     end
 
     # Changes colors of the theme by name: foreground, red, bright_red...
@@ -215,6 +233,28 @@ module Obentou
       @copies_on_select = enabled
     end
 
+    # Shows what programs tell, and that a command has ended which took longer
+    # than +after+ seconds (nil: never).
+    def notifications(when: :unfocused, after: 10)
+      @notify_when = known("time for notifications", binding.local_variable_get(:when), NOTIFY_WHEN)
+      @notify_after = after && number(after, 0..)
+    end
+
+    # Asks before several lines are pasted that a program could run at once.
+    def confirm_paste(enabled)
+      @confirms_paste = enabled
+    end
+
+    # Asks before the end of a window in which a program runs.
+    def confirm_quit(enabled)
+      @confirms_quit = enabled
+    end
+
+    # Shows beside a prompt whether its command worked, and how long it took.
+    def command_marks(enabled)
+      @marks_commands = enabled
+    end
+
     # -- Scripting ---------------------------------------------------------
 
     # Runs an action of Api::ACTIONS, or a block, when a chord is pressed.
@@ -234,6 +274,14 @@ module Obentou
 
       with_sign = press.with(key: sign)
       @bindings[with_sign] || @bindings[with_sign.with(modifiers: press.modifiers ^ Input::KeyPress::SHIFT)]
+    end
+
+    # Finds more on the screen for the hints. The block gets the terminal and the
+    # text that was chosen. Without a block, the text is copied.
+    def hint(pattern, &block)
+      raise ArgumentError, "hint needs a regular expression, not #{pattern.inspect}" unless pattern.is_a?(Regexp)
+
+      @hints[pattern] = block
     end
 
     # Runs a block with the terminal, and what happened, on every event.

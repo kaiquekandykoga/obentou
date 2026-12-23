@@ -10,6 +10,7 @@ permissions:
 
 env:
   OBENTOU_REQUIRE_DISPLAY: "1"
+  OBENTOU_REQUIRE_SHELLS: "1"
 
 jobs:
   linux:
@@ -20,7 +21,7 @@ jobs:
       - run: >
           sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libsdl2-2.0-0
           libsdl2-image-2.0-0 libfreetype6 libharfbuzz0b libgl1-mesa-dri fontconfig fonts-dejavu-core
-          fonts-noto-color-emoji
+          fonts-noto-color-emoji zsh
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "4.0"

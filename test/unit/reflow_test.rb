@@ -37,4 +37,16 @@ class ReflowTest < Test::Unit::TestCase
     reflow = Obentou::Reflow.new(terminal.screen.lines.first(1), 3)
     assert_equal [3, 2], reflow.locate(2, 2)
   end
+
+  # A program can put a position into every row of one very long line.
+  test "finds positions in a long paragraph fast" do
+    rows = 20_000
+    lines = Array.new(rows) { Obentou::Line.new(4).tap { |line| line.write(0, [97] * 4, Obentou::Style::DEFAULT) } }
+    lines[..-2].each(&:wrap)
+    reflow = Obentou::Reflow.new(lines, 3)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    located = Array.new(rows) { |row| reflow.locate(row, 1) }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+    assert_equal(Array.new(rows) { |row| ((row * 4) + 1).divmod(3) }, located)
+  end
 end

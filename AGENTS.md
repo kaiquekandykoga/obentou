@@ -16,12 +16,12 @@ The main agent plans. Sub-agents change code.
 3. **Implement (sub-agent).** Follow the TDD cycle below and report back what changed and what the tests say.
 4. **Verify (main agent).** Read the diff, run `bundle exec rake`, and hand defects back to the same sub-agent.
 
-| Sub-agent           | Owns                                                                                                     |
-| ------------------- | -------------------------------------------------------------------------------------------------------- |
-| `terminal-engineer` | Emulation: `parser`, `terminal`, `terminal/{csi,osc,modes}`, `screen`, `line`, `reflow`, `sgr`, `width`    |
-| `graphics-engineer` | Inline images: `graphics/`, `terminal/graphics_protocols`                                                |
-| `renderer-engineer` | GPU, fonts and C libraries: `gpu/`, `font/`, `native/`, `window`, `platform`                             |
-| `app-engineer`      | Program and user: `app`, `session`, `input/`, `config`, `api`, `cli`, `doctor`, `theme`, `examples/`       |
+| Sub-agent           | Owns                                                                                                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `terminal-engineer` | Emulation: `parser`, `terminal`, `terminal/` without graphics, `screen`, `screen/`, `command`, `line`, `reflow`, `sgr`, `width`                                  |
+| `graphics-engineer` | Inline images: `graphics/`, `terminal/graphics_protocols`                                                                                                        |
+| `renderer-engineer` | GPU, fonts and C libraries: `gpu/`, `font/`, `native/`, `window`, `appearance`, `platform`                                                                       |
+| `app-engineer`      | Program and user: `app`, `session`, `input/`, `config`, `api`, `cli`, `doctor`, `theme`, `theme_switch`, `alerts`, `notifier`, `shell_integration/`, `examples/` |
 
 They are defined in `.claude/agents/`. Tests belong to the owner of the code they test. When a change crosses a
 border, hand it off in order of dependency: emulation, graphics, renderer, application. Parts that share no files can
@@ -65,6 +65,8 @@ PTY --> Session --> Parser --> Terminal --> Screen --> RowBuilder --> Renderer -
 - `Line#cache` holds the packed geometry of a row. Every method that changes a line has to clear it.
 - Rows are counted from the top of the screen, except in placements and selections: those use absolute line numbers
   (`Screen#base`) and so follow their text.
+- At most one `Input::Dialog` (search, hints, a question) is open. It gets all keys, and the program none. The renderer
+  draws it, and everything else over the cells, from the fields of `Gpu::View`.
 - Only the main thread touches the terminal and the window. `Session` threads only move bytes and wake it up.
 
 ## Rules

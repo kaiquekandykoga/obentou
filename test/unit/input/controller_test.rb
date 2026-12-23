@@ -1,34 +1,9 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "controller_fakes"
 
 class ControllerTest < Test::Unit::TestCase
-  class FakeApi
-    attr_reader :calls
-
-    def initialize = @calls = []
-    def paste = @calls << :paste
-    def copy = @calls << :copy
-    def open_link(link) = @calls << link
-  end
-
-  class FakeApp
-    attr_reader :terminal, :config, :api, :sent, :bound
-
-    def initialize(terminal, config)
-      @terminal = terminal
-      @config = config
-      @api = FakeApi.new
-      @sent = +""
-      @bound = []
-    end
-
-    def send_bytes(bytes) = @sent << bytes
-    def redraw = nil
-    def binding?(press) = !@config.binding_for(press).nil?
-    def run_binding(press) = @bound << @config.binding_for(press)
-  end
-
   KeyPress = Obentou::Input::KeyPress
   NUM_LOCK = 0x1000
 
@@ -41,7 +16,7 @@ class ControllerTest < Test::Unit::TestCase
   end
 
   def build
-    @app = FakeApp.new(@terminal, @config)
+    @app = ControllerFakes::FakeApp.new(@terminal, @config)
     @input = Obentou::Input::Controller.new(@app)
   end
 
@@ -74,6 +49,24 @@ class ControllerTest < Test::Unit::TestCase
     @input.text("5")
     type("ctrl+c", "c")
     assert_equal "\r5\x03", @app.sent
+  end
+
+  # Shift is pressed before a click that extends, and Ctrl before a shortcut.
+  test "a modifier alone changes nothing" do
+    @terminal.feed("1\r\n2\r\n3\r\n4\r\n5\r\n6")
+    @terminal.screen.scroll_viewport(2)
+    @input.mouse_down(:left, 5, 5, 2, 0)
+    [224, 225, 57, 83].each { |scancode| @input.key(KeyPress.from_sdl((1 << 30) | scancode, 0x41)) }
+    assert_not_nil @input.selection
+    assert_equal 2, @terminal.screen.scroll_offset
+    assert_empty @app.sent
+  end
+
+  test "a modifier leaves the text of the key before it alone" do
+    @input.key(KeyPress.parse("ctrl+c"))
+    @input.key(KeyPress.from_sdl((1 << 30) | 225, 1))
+    @input.text("c")
+    assert_equal "\x03", @app.sent
   end
 
   test "keypad keys send their text once and can be bound" do
@@ -376,7 +369,7 @@ class ControllerTextTest < Test::Unit::TestCase
   setup do
     @config = Obentou::Config.new
     @config.option_as_alt(true)
-    @app = ControllerTest::FakeApp.new(Obentou::Terminal.new(cols: 20, rows: 4), @config)
+    @app = ControllerFakes::FakeApp.new(Obentou::Terminal.new(cols: 20, rows: 4), @config)
     @input = Obentou::Input::Controller.new(@app)
   end
 

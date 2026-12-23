@@ -1,0 +1,81 @@
+# frozen_string_literal: true
+
+module Obentou
+  class App
+    # Fits the fonts, the terminal and the program to the window.
+    module Sizes
+      # The size of the window changes its scale by a little, when a point is no
+      # whole number of pixels.
+      SCALE_ERROR = 0.01
+
+      private
+
+      # Pixels per point. A window without a size, such as a minimized one, has
+      # none: it will get the last one back.
+      def scale
+        scale = @window.scale
+        scale.finite? && scale.positive? ? scale : @scale || 1.0
+      end
+
+      def open_fonts(config, size)
+        Font::Collection.new(size: (size * scale).round, family: config.font_family,
+                             line_height: config.line_height, ligatures: config.ligatures)
+      rescue Font::NotFound => e
+        raise e.class, "#{e.message} (#{config.font_place})" if config.font_place
+
+        raise
+      end
+
+      def use_fonts(fonts)
+        @fonts&.close
+        @fonts = @renderer.fonts = fonts
+        @scale = scale
+        @terminal.set_cell_size(fonts.cell_width, fonts.cell_height)
+        redraw
+      end
+
+      def padding = (@config.padding * scale).round
+      def grid_pixels = [@terminal.cols * @fonts.cell_width, @terminal.rows * @fonts.cell_height]
+
+      def grid_size(cols, rows)
+        [(cols * @fonts.cell_width) + (padding * 2), (rows * @fonts.cell_height) + (padding * 2)]
+      end
+
+      # Gives the terminal as many cells as fit in the window.
+      def fit_grid
+        width, height = @window.pixel_size
+        return unless width.positive? && height.positive?
+
+        # The window can move to another display.
+        use_fonts(open_fonts(@config, @font_size)) if (scale - @scale).abs > SCALE_ERROR
+        cols = (width - (padding * 2)) / @fonts.cell_width
+        rows = (height - (padding * 2)) / @fonts.cell_height
+        redraw
+        before = [@terminal.cols, @terminal.rows]
+        @terminal.resize(cols, rows)
+        resize_session
+        return if before == [@terminal.cols, @terminal.rows]
+
+        @input.selection = nil
+        run_hooks(:resize, @terminal.cols, @terminal.rows)
+      end
+
+      # Programs that draw images need the size in pixels too, which can change
+      # without the grid.
+      def resize_session
+        size = [@terminal.cols, @terminal.rows, grid_pixels]
+        return if size == @session_size
+
+        @session_size = size
+        @session&.resize(@terminal.cols, @terminal.rows, pixels: grid_pixels)
+        @terminal.report_size
+      end
+
+      # macOS does not return to the main loop until the mouse is released.
+      def resize_while_dragging
+        fit_grid
+        draw
+      end
+    end
+  end
+end

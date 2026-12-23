@@ -33,7 +33,7 @@ class KeyPressTest < Test::Unit::TestCase
     assert_equal KeyPress.parse("ctrl+c"), KeyPress.from_sdl("c".ord, 0x40)
     assert_equal KeyPress.parse("alt+left"), KeyPress.from_sdl((1 << 30) | 80, 0x100)
     assert_equal KeyPress.parse("f12"), KeyPress.from_sdl((1 << 30) | 69, 0)
-    assert_nil KeyPress.from_sdl((1 << 30) | 224, 0x40)
+    assert_nil KeyPress.from_sdl((1 << 30) | 300, 0x40)
   end
 
   test "tells the right Alt, which chooses characters on many keyboards, but not on a Mac" do
@@ -55,7 +55,7 @@ class KeyPressTest < Test::Unit::TestCase
   test "without Num Lock the keypad moves the cursor, but not on a Mac" do
     scancodes = (89..99).map { |scancode| (1 << 30) | scancode }
     keys = ->(state, platform) { scancodes.map { |code| KeyPress.from_sdl(code, state, platform:)&.key } }
-    moves = [:end, :down, :page_down, :left, nil, :right, :home, :up, :page_up, :insert, :delete]
+    moves = %i[end down page_down left begin right home up page_up insert delete]
     assert_equal moves, keys.call(0, :linux)
     assert_equal moves, keys.call(0, :bsd)
     assert_equal "1234567890.".chars, keys.call(NUM_LOCK, :linux)
@@ -88,5 +88,62 @@ class KeyPressTest < Test::Unit::TestCase
   )
   test "keeps the character of the layout otherwise" do |(character, state, scancode)|
     assert_equal character, KeyPress.from_sdl(character.ord, state, scancode).key
+  end
+
+  data(
+    "left_control" => 224, "left_shift" => 225, "left_alt" => 226, "left_super" => 227, "right_control" => 228,
+    "right_shift" => 229, "right_alt" => 230, "right_super" => 231, "caps_lock" => 57, "num_lock" => 83,
+    "scroll_lock" => 71, "print_screen" => 70, "pause" => 72, "menu" => 101
+  )
+  test "keys that only some programs want are silent" do |scancode|
+    press = KeyPress.from_sdl((1 << 30) | scancode, 0)
+    assert_equal data_label.to_sym, press.key
+    assert_true press.silent?
+  end
+
+  test "other keys are not silent" do
+    %w[a return f13 left ctrl+shift+a].each { |chord| assert_false KeyPress.parse(chord).silent?, chord }
+  end
+
+  test "knows which keys only change others" do
+    changes = ->(scancode) { KeyPress.from_sdl((1 << 30) | scancode, 0).modifier? }
+    assert_equal [true] * 11, [*224..231, 57, 83, 71].map(&changes)
+    assert_equal [false] * 4, [70, 72, 101, 80].map(&changes)
+  end
+
+  test "tells Caps Lock and Num Lock, but no Num Lock on a Mac" do
+    locks = ->(state, platform) { KeyPress.from_sdl("a".ord, state, platform:).locks }
+    assert_equal KeyPress::CAPS_LOCK | KeyPress::NUM_LOCK, locks.call(0x3000, :linux)
+    assert_equal KeyPress::CAPS_LOCK, locks.call(0x3000, :macos)
+    assert_equal 0, locks.call(0x0001, :linux)
+    assert_equal [64, 128], [KeyPress::CAPS_LOCK, KeyPress::NUM_LOCK]
+  end
+
+  test "tells the keypad from the other keys" do
+    assert_true KeyPress.from_sdl((1 << 30) | 88, 0).keypad
+    assert_true KeyPress.from_sdl((1 << 30) | 92, 0, platform: :linux).keypad
+    assert_false KeyPress.from_sdl(13, 0, 40).keypad
+    assert_false KeyPress.from_sdl((1 << 30) | 80, 0, 80).keypad
+  end
+
+  test "knows the US key, and the one of the layout that it replaces in a shortcut" do
+    press = KeyPress.from_sdl("с".ord, 0x40, 6)
+    assert_equal %w[c c с], [press.key, press.us_key, press.layout_key]
+    press = KeyPress.from_sdl("с".ord, 0, 6)
+    assert_equal %w[с c с], [press.key, press.us_key, press.layout_key]
+    press = KeyPress.parse("ctrl+c")
+    assert_equal [nil, "c"], [press.us_key, press.layout_key]
+  end
+
+  # Bindings are found with these as the keys of a hash.
+  test "presses of the same chord are equal, whatever else is known about them" do
+    plain = KeyPress.parse("ctrl+5")
+    press = KeyPress.from_sdl((1 << 30) | 93, 0x2040, 93, platform: :macos)
+    assert_equal [true, KeyPress::CAPS_LOCK], [press.keypad, press.locks]
+    assert_equal plain, press
+    assert_equal :found, { plain => :found }[press]
+    assert_not_equal KeyPress.parse("5"), press
+    assert_not_equal plain, plain.with(right_alt: true)
+    assert_not_equal plain, "ctrl+5"
   end
 end

@@ -13,14 +13,15 @@ module Obentou
 
       class << self
         # +action+ is :down, :up or :move; +x+ and +y+ are cells from zero.
-        # Returns nil when the program does not want the event.
-        def encode(action, button, x, y, tracking:, sgr:, modifiers: 0)
+        # With +pixels+, they are pixels from zero, and the format is always the
+        # new one. Returns nil when the program does not want the event.
+        def encode(action, button, x, y, tracking:, sgr:, modifiers: 0, pixels: false)
           return unless wanted?(action, button, tracking)
 
           code = BUTTONS.fetch(button)
           code += modifier_bits(modifiers) unless tracking == :mouse_press
           code += MOTION if action == :move
-          return "\e[<#{code};#{x + 1};#{y + 1}#{action == :up ? "m" : "M"}" if sgr
+          return "\e[<#{code};#{x.floor + 1};#{y.floor + 1}#{action == :up ? "m" : "M"}" if sgr || pixels
           return if x > OLD_FORMAT_LIMIT || y > OLD_FORMAT_LIMIT
 
           code = (code & ~3) | RELEASE if action == :up

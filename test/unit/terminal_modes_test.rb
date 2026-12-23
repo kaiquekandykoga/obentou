@@ -126,4 +126,44 @@ class TerminalModesTest < Test::Unit::TestCase
     assert_equal "  cd", screen_text(@terminal)[1]
     assert_equal [4, 1], cursor(@terminal)
   end
+
+  # As in xterm, one setting tells how positions of the mouse are encoded.
+  test "the last encoding of the mouse counts" do
+    feed("\e[?1006h\e[?1016h\e[?1006;1016$p\e[?1016$p")
+    assert_equal([false, true], %i[mouse_sgr mouse_pixels].map { |name| @terminal.mode?(name) })
+    assert_equal "\e[?1006;2$y\e[?1016;1$y", @replies
+    feed("\e[?1016l")
+    assert_equal([false, false], %i[mouse_sgr mouse_pixels].map { |name| @terminal.mode?(name) })
+  end
+
+  test "grapheme clusters are always on" do
+    feed("\e[?2027$p\e[?2027l\e[?2027$p\e[?2027h\e[?2027$p\e[2027$p")
+    assert_equal "#{"\e[?2027;3$y" * 3}\e[2027;0$y", @replies
+  end
+
+  test "reports the size when it is asked to, and at once" do
+    @terminal.set_cell_size(8, 16)
+    @terminal.report_size
+    assert_empty @replies
+    feed("\e[?2048h")
+    assert_equal "\e[48;4;10;64;80t", @replies
+    @terminal.resize(20, 5)
+    @terminal.report_size
+    assert_equal "\e[48;4;10;64;80t\e[48;5;20;80;160t", @replies
+    feed("\e[?2048l")
+    @replies.clear
+    @terminal.report_size
+    assert_empty @replies
+  end
+
+  test "reports a new color scheme when it is asked to" do
+    @terminal.report_color_scheme
+    assert_empty @replies
+    feed("\e[?2031h")
+    assert_empty @replies
+    @terminal.report_color_scheme
+    @terminal.palette.apply(Obentou::Theme.fetch(:obentou))
+    @terminal.report_color_scheme
+    assert_equal "\e[?997;2n\e[?997;1n", @replies
+  end
 end

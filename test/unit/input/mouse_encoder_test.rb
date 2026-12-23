@@ -3,8 +3,8 @@
 require "test_helper"
 
 class MouseEncoderTest < Test::Unit::TestCase
-  def encode(action, button, x, y, tracking:, sgr: true, modifiers: 0)
-    Obentou::Input::MouseEncoder.encode(action, button, x, y, tracking:, sgr:, modifiers:)
+  def encode(action, button, x, y, tracking:, sgr: true, modifiers: 0, **)
+    Obentou::Input::MouseEncoder.encode(action, button, x, y, tracking:, sgr:, modifiers:, **)
   end
 
   test "encodes buttons in both formats" do
@@ -38,5 +38,13 @@ class MouseEncoderTest < Test::Unit::TestCase
 
   test "cannot send far positions in the old format" do
     assert_nil encode(:down, :left, 300, 0, tracking: :mouse_click, sgr: false)
+  end
+
+  test "sends positions in pixels, always in the new format" do
+    options = { tracking: :mouse_motion, sgr: false, pixels: true }
+    assert_equal "\e[<0;1;1M", encode(:down, :left, 0, 0, **options)
+    assert_equal "\e[<0;1235;457m", encode(:up, :left, 1234.75, 456.2, **options)
+    assert_equal "\e[<35;300;2M", encode(:move, nil, 299, 1, **options)
+    assert_nil encode(:move, nil, 299, 1, **options, tracking: :mouse_click)
   end
 end

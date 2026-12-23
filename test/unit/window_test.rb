@@ -57,15 +57,22 @@ class WindowEventTest < Test::Unit::TestCase
   end
 
   # An SDL_KeyboardEvent.
-  def key(symbol, modifiers, scancode)
-    event = [Obentou::Window::KEY_DOWN, 0, 1, 1, 0, scancode, symbol, modifiers].pack("L3CCx2llS")
+  def key(symbol, modifiers, scancode, type: Obentou::Window::KEY_DOWN, repeat: 0)
+    state = type == Obentou::Window::KEY_DOWN ? 1 : 0
+    event = [type, 0, 1, state, repeat, scancode, symbol, modifiers].pack("L3CCx2llS")
     Translator.new.translate(event.ljust(Obentou::Window::EVENT_SIZE, "\0"))
   end
 
   test "shortcuts work on a keyboard without Latin letters" do
     left_ctrl = 0x40
-    assert_equal [:key, Obentou::Input::KeyPress.parse("ctrl+c")], key("с".ord, left_ctrl, 6)
-    assert_equal [:key, Obentou::Input::KeyPress.new(key: "с", modifiers: 0)], key("с".ord, 0, 6)
+    assert_equal [:key, Obentou::Input::KeyPress.parse("ctrl+c"), :press], key("с".ord, left_ctrl, 6)
+    assert_equal [:key, Obentou::Input::KeyPress.new(key: "с", modifiers: 0), :press], key("с".ord, 0, 6)
+  end
+
+  data("press" => [0x300, 0, :press], "repeat" => [0x300, 1, :repeat], "release" => [0x301, 0, :release])
+  test "tells what happened to a key" do |(type, repeat, expected)|
+    name, press, action = key("a".ord, 0, 4, type:, repeat:)
+    assert_equal [:key, "a", expected], [name, press&.key, action]
   end
 
   # Replaces SDL_free, and returns the addresses that the block frees.

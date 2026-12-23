@@ -9,7 +9,9 @@ module Obentou
       @source = lines
       @cols = cols
       @lines = []
-      @starts = [] # Source index => [first new index of its paragraph, cells before it].
+      # Source index => [first new index of its paragraph, cells before each of
+      # the new lines of the paragraph, cells of the paragraph before the row].
+      @starts = []
       build
     end
 
@@ -19,15 +21,14 @@ module Obentou
     def locate(row, col)
       return [@lines.size + row - @source.size, col] if row >= @source.size
 
-      first, offset = @starts.fetch(row)
-      offset += col
-      index = first
-      while (line = @lines[index]) && line.wrapped && offset >= used(line)
-        offset -= used(line)
-        index += 1
-      end
-      [index, offset]
+      first, offsets, before = @starts.fetch(row)
+      offset = before + col
+      index = (offsets.bsearch_index { |start| start > offset } || offsets.size) - 1
+      [first + index, offset - offsets[index]]
     end
+
+    ONE_LINE = [0].freeze
+    private_constant :ONE_LINE
 
     private
 
@@ -44,36 +45,38 @@ module Obentou
     def append(first, last)
       start = @lines.size
       if first == last && @source[first].length <= @cols
-        @starts << [start, 0]
+        @starts << [start, ONE_LINE, 0]
         @lines << @source[first].tap do |line|
           line.resize(@cols)
           line.unwrap
         end
       else
-        split(*join(first, last, start))
+        offsets = []
+        split(*join(first, last, start, offsets), offsets)
       end
     end
 
-    def join(first, last, start)
+    def join(first, last, start, offsets)
       chars = []
       styles = []
       first.upto(last) do |index|
         line = @source[index]
         count = index == last ? line.length : used(line)
-        @starts << [start, chars.size]
+        @starts << [start, offsets, chars.size]
         chars.concat(line.chars.first(count))
         styles.concat(line.styles.first(count))
       end
       [chars, styles]
     end
 
-    def split(chars, styles)
+    def split(chars, styles, offsets)
       offset = 0
       loop do
         count = chunk_size(chars, offset)
         line = Line.from(chars[offset, count], styles[offset, count])
         line.resize(@cols)
         @lines << line
+        offsets << offset
         offset += count
         break if offset >= chars.size
 

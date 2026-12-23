@@ -1,18 +1,21 @@
 # frozen_string_literal: true
 
+require_relative "app/sizes"
+
 module Obentou
   # A terminal in a window: connects the program, the emulator, the renderer
   # and the user. Everything here runs on the main thread.
   class App
+    include Sizes
+
     # How long output is processed before the window gets a turn.
     OUTPUT_BUDGET = 0.006
     BLINK_INTERVAL = 0.53
     # A program that forgets to end a synchronized update must not freeze us.
     SYNCHRONIZED_LIMIT = 0.15
-    # The size of the window changes its scale by a little, when a point is no
-    # whole number of pixels.
-    SCALE_ERROR = 0.01
     SYNCHRONIZED_END = "\e[?2026l".b.freeze
+    # A program that was stopped cannot say that its work does not go on.
+    PROGRESS_LIMIT = 15
 
     Timer = Struct.new(:time, :interval, :block)
 
@@ -31,7 +34,8 @@ module Obentou
       @blink = true
       @blinking = true
       @dirty = true
-      @next_frame = @next_blink = @drawn_blink = 0
+      @changes = 0
+      @next_frame = @next_blink = 0
     end
 
     # Returns the exit status of the program.
@@ -51,13 +55,25 @@ module Obentou
 
     # -- Used by scripts and input -----------------------------------------
 
-    def redraw = @dirty = true
+    # For everything that looks different now, but for the blinking.
+    def redraw
+      @changes += 1
+      @dirty = true
+    end
+
+    def focused? = @focused
     def quit = @done = true
     def send_bytes(bytes) = @session&.write(bytes)
     def selection = @input.selection
     def clipboard = @window.clipboard
     def toggle_fullscreen = @window.toggle_fullscreen
-    def binding?(press) = !@config.binding_for(press).nil?
+    def binding_for(press) = @config.binding_for(press)
+    def binding?(press) = !binding_for(press).nil?
+    def search = @input.search
+    def hints = @input.hints
+    def ask(kind, question, &) = @input.ask(kind, question, &)
+    def notify(title, body) = @alerts.show(title, body)
+    def show_theme(theme) = @themes.show(theme)
 
     def selection=(selection)
       @input.selection = selection
@@ -82,9 +98,24 @@ module Obentou
     def capture = @renderer.capture(@terminal, view)
 
     def run_binding(press)
-      action = @config.binding_for(press)
-      action.is_a?(Symbol) ? guard("binding") { @api.public_send(action) } : guard("binding") { action.call(@api) }
+      action = binding_for(press)
+      guard("binding") do
+        case action
+        when :quit then request_quit
+        when Symbol then @api.public_send(action)
+        else action.call(@api)
+        end
+      end
       redraw
+    end
+
+    # A mistake in a script must not take the terminal down.
+    def guard(what)
+      yield
+    rescue SystemExit, SignalException
+      raise
+    rescue Exception => e # rubocop:disable Lint/RescueException
+      Api.report "error in a #{what}: #{describe(e)}"
     end
 
     # Everything that can fail comes first: a mistake changes nothing.
@@ -112,6 +143,8 @@ module Obentou
       @window = Window.new(width: 800, height: 500, title: "obentou", hidden: @hidden, vsync: @config.vsync)
       @renderer = Gpu::Renderer.new
       @terminal = Terminal.new(cols: @config.columns, rows: @config.rows, history_limit: @config.history_limit)
+      @alerts = Alerts.new(self)
+      @themes = ThemeSwitch.new(@terminal) { redraw }
       Graphics::Decoder.fallback = Native::SdlImage.method(:decode) if Native::SdlImage.load
       apply_config
       use_fonts(open_fonts(@config, @font_size))
@@ -122,7 +155,7 @@ module Obentou
     end
 
     def apply_config
-      @terminal.palette.apply(@config.color_theme)
+      @themes.use(@config)
       @terminal.history_limit = @config.history_limit
       @terminal.set_default_cursor(@config.cursor_shape, blink: @config.cursor_blink)
       @input ||= Input::Controller.new(self)
@@ -143,88 +176,21 @@ module Obentou
 
     def close
       @session&.close
+      @themes&.close
       @fonts&.close
       @window&.close
-    end
-
-    # -- Sizes -------------------------------------------------------------
-
-    # Pixels per point. A window without a size, such as a minimized one, has
-    # none: it will get the last one back.
-    def scale
-      scale = @window.scale
-      scale.finite? && scale.positive? ? scale : @scale || 1.0
-    end
-
-    def open_fonts(config, size)
-      Font::Collection.new(size: (size * scale).round, family: config.font_family,
-                           line_height: config.line_height, ligatures: config.ligatures)
-    rescue Font::NotFound => e
-      raise e.class, "#{e.message} (#{config.font_place})" if config.font_place
-
-      raise
-    end
-
-    def use_fonts(fonts)
-      @fonts&.close
-      @fonts = @renderer.fonts = fonts
-      @scale = scale
-      @terminal.set_cell_size(fonts.cell_width, fonts.cell_height)
-      redraw
-    end
-
-    def padding = (@config.padding * scale).round
-    def grid_pixels = [@terminal.cols * @fonts.cell_width, @terminal.rows * @fonts.cell_height]
-
-    def grid_size(cols, rows)
-      [(cols * @fonts.cell_width) + (padding * 2), (rows * @fonts.cell_height) + (padding * 2)]
-    end
-
-    # Gives the terminal as many cells as fit in the window.
-    def fit_grid
-      width, height = @window.pixel_size
-      return unless width.positive? && height.positive?
-
-      # The window can move to another display.
-      use_fonts(open_fonts(@config, @font_size)) if (scale - @scale).abs > SCALE_ERROR
-      cols = (width - (padding * 2)) / @fonts.cell_width
-      rows = (height - (padding * 2)) / @fonts.cell_height
-      redraw
-      before = [@terminal.cols, @terminal.rows]
-      @terminal.resize(cols, rows)
-      resize_session
-      return if before == [@terminal.cols, @terminal.rows]
-
-      @input.selection = nil
-      run_hooks(:resize, @terminal.cols, @terminal.rows)
-    end
-
-    # Programs that draw images need the size in pixels too, which can change
-    # without the grid.
-    def resize_session
-      size = [@terminal.cols, @terminal.rows, grid_pixels]
-      return if size == @session_size
-
-      @session_size = size
-      @session&.resize(@terminal.cols, @terminal.rows, pixels: grid_pixels)
-    end
-
-    # macOS does not return to the main loop until the mouse is released.
-    def resize_while_dragging
-      fit_grid
-      draw
     end
 
     # -- Main loop ---------------------------------------------------------
 
     def step
-      events = @window.wait_events(timeout)
-      @input.start_batch
-      events.each { |event| handle_event(event) }
-      @input.end_batch
+      handle_events(@window.wait_events(timeout))
+      @themes.poll
       read_output
+      @input.step
       run_timers
       update_blink
+      update_progress
       limit_synchronized_update
       draw if @dirty && now >= frame_time
       quit if @session.closed? && !@session.output?
@@ -232,29 +198,50 @@ module Obentou
 
     # Milliseconds until something has to happen, or nil.
     def timeout
-      return 0 if @session.output?
+      return 0 if @session.output? || @input.dialog&.waiting?
 
       times = @timers.map(&:time)
       times << @next_blink if blinking?
+      times << @progress_end
       times << (@dirty ? frame_time : @next_picture)
       times.compact.min&.then { |time| ((time - now) * 1000).clamp(0, 60_000).ceil }
     end
 
+    def handle_events(events)
+      # The menu of macOS also reports the key that quits as an end of the window.
+      events -= [[:quit]] if events.any? { |event| quits?(event) }
+      @input.start_batch
+      events.each { |event| handle_event(event) }
+      @input.end_batch
+    end
+
+    def quits?((name, press, action)) = name == :key && action != :release && binding_for(press) == :quit
+
     def handle_event(event)
       case event
-      in [:key, press] then show_cursor { @input.key(press) }
+      in [:key, press, :release] then @input.key(press, :release)
+      in [:key, press, action] then show_cursor { @input.key(press, action) }
       in [:text, text] then show_cursor { @input.text(text) }
       in [:preedit, text] then @input.preedit = text
       in [:mouse_down, button, x, y, clicks] then @input.mouse_down(button, *to_grid(x, y), clicks, @window.modifiers)
       in [:mouse_up, button, x, y, _] then @input.mouse_up(button, *to_grid(x, y), @window.modifiers)
       in [:mouse_move, x, y] then @input.mouse_move(*to_grid(x, y), @window.modifiers)
       in [:wheel, steps] then @input.wheel(steps, @window.modifiers)
-      in [:drop, path] then @api.paste_path(path)
+      in [:drop, path] then drop(path)
       in [:resize] then fit_grid
       in [:redraw] then redraw
       in [:focus, focused] then change_focus(focused)
-      in [:quit] then quit
+      in [:quit] then request_quit
       end
+    end
+
+    def drop(path) = @input.dialog ? @input.dialog.paste(path) : @api.paste_path(path)
+
+    # The user wants to quit. Asking twice is an answer.
+    def request_quit
+      return quit if !@config.confirms_quit || @input.asks?(:quit) || !@session&.busy?
+
+      ask(:quit, "A program is still running.  return: quit   escape: cancel") { quit }
     end
 
     def to_grid(x, y)
@@ -265,6 +252,8 @@ module Obentou
     def change_focus(focused)
       @focused = focused
       @blinking = false
+      @themes.refresh if focused
+      @input.release_keys unless focused
       send_bytes(focused ? "\e[I" : "\e[O") if @terminal.mode?(:focus_events)
       run_hooks(focused ? :focus : :blur)
       redraw
@@ -297,6 +286,9 @@ module Obentou
       case name
       when :title then @window.title = arguments.first
       when :clipboard then return self.clipboard = arguments.first
+      when :notification then @alerts.program(*arguments)
+      when :command_finished then @alerts.command_finished(*arguments)
+      when :progress then @progress_end = (now + PROGRESS_LIMIT if arguments.first)
       end
       run_hooks(name, *arguments)
     end
@@ -323,15 +315,29 @@ module Obentou
 
     def view
       width, height = @window.pixel_size
+      screen = @terminal.screen
+      marks = @config.marks_commands ? Input::CommandMarks.marks(screen) : []
+      notes = @config.marks_commands ? Input::CommandMarks.notes(screen) : []
       Gpu::View.new(width:, height:, padding:, selection: @input.selection&.visible_ranges || [],
-                    cursor: @blink || !@terminal.cursor_blink? || !@focused, focused: @focused, blink: @blink,
-                    time: (now * 1000).to_i, preedit: @input.preedit)
+                    cursor: !bar_cursor && (@blink || !@terminal.cursor_blink? || !@focused), focused: @focused,
+                    blink: @blink, time: (now * 1000).to_i, preedit: @input.preedit, marks:,
+                    labels: notes + @input.labels, highlights: @input.highlights(@changes),
+                    bar: @input.dialog&.bar, progress: (@terminal.progress if @progress_end))
     end
+
+    # The column where the user writes in the bar, or nil.
+    def bar_cursor = @input.dialog&.bar&.last
 
     def place_input_method
       scale = self.scale
-      x = padding + (@terminal.screen.x * @fonts.cell_width)
-      y = padding + (@terminal.screen.y * @fonts.cell_height)
+      column = @terminal.screen.x
+      row = @terminal.screen.y
+      if bar_cursor
+        column = [bar_cursor, @terminal.cols - 1].min
+        row = @terminal.rows - 1
+      end
+      x = padding + (column * @fonts.cell_width)
+      y = padding + (row * @fonts.cell_height)
       area = [x, y, @fonts.cell_width, @fonts.cell_height].map { |pixels| (pixels / scale).round }
       return if area == @text_area
 
@@ -340,10 +346,19 @@ module Obentou
 
     # -- Time --------------------------------------------------------------
 
-    def blinking? = @renderer.blinking? || (@focused && @terminal.cursor_visible? && @terminal.cursor_blink?)
+    def blinking?
+      @renderer.blinking? || (@focused && !bar_cursor && @terminal.cursor_visible? && @terminal.cursor_blink?)
+    end
+
+    def update_progress
+      return unless @progress_end && now >= @progress_end
+
+      @progress_end = nil
+      @dirty = true
+    end
 
     def update_blink
-      redraw if @next_picture && now >= @next_picture
+      @dirty = true if @next_picture && now >= @next_picture
       before = @blinking
       @blinking = blinking?
       return if !@blinking || (before && now < @next_blink)
@@ -351,7 +366,7 @@ module Obentou
       # Something that begins to blink is visible first.
       @blink = !before || !@blink
       @next_blink = now + BLINK_INTERVAL
-      redraw
+      @dirty = true
     end
 
     # The cursor stays visible while the user types.
@@ -382,15 +397,6 @@ module Obentou
       return unless @config.hooks.key?(name)
 
       @config.hooks[name].each { |hook| guard("#{name} hook") { hook.call(@api, *arguments) } }
-    end
-
-    # A mistake in a script must not take the terminal down.
-    def guard(what)
-      yield
-    rescue SystemExit, SignalException
-      raise
-    rescue Exception => e # rubocop:disable Lint/RescueException
-      Api.report "error in a #{what}: #{describe(e)}"
     end
 
     # The message of an exception is code of the script too.

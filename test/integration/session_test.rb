@@ -111,6 +111,23 @@ class SessionTest < Test::Unit::TestCase
     assert_match(/abc/, read_until(/abc/))
   end
 
+  test "is busy while a shell runs another program" do
+    start("/bin/sh", "-i", env: { "PS1" => "ready> ", "ENV" => nil })
+    read_until(/ready> /)
+    assert_false @session.busy?
+    @session.write("sleep 20\n")
+    assert_true(eventually { @session.busy? })
+    @session.write("\x03")
+    assert_true(eventually { !@session.busy? })
+  end
+
+  test "is not busy without a shell, or after the end" do
+    start("/bin/cat")
+    assert_false @session.busy?
+    @session.close
+    assert_false @session.busy?
+  end
+
   test "passes the environment and the directory" do
     start("/bin/sh", "-c", "echo $BENTO; pwd", env: { "BENTO" => "lunch" }, directory: "/")
     assert_match(%r{lunch\r\n/\r\n}, read_until(/never/))
@@ -220,6 +237,11 @@ class SessionTest < Test::Unit::TestCase
   end
 
   private
+
+  def eventually
+    200.times { yield ? (return true) : sleep(0.02) }
+    false
+  end
 
   def utf8_flag? = PTY.open { |_, terminal| IO.popen(%w[stty -a], in: terminal, &:read) }.include?("iutf8")
 

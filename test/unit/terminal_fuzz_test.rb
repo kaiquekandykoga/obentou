@@ -19,7 +19,12 @@ class TerminalFuzzTest < Test::Unit::TestCase
     "\e*0", "\e+0", "\en", "\eo", "\eN", "\eO", "\u008E", "\e-A", "\e(%5", "\u2028", "\e[99b", "\e[?1047h",
     "\e[2;2H", "\e[1J", "\e[1K", "\e[2X", "\e_Ga=T,s=1,v=1,c=3,r=3,C=1,q=2;AAAAAA==\e\\", "\e]7;file://h/%00%FF\a",
     "\e[2^", "\e[0T", "\e[1:2H", "\e[?6:7h", "\e[1:2;38;5:1m", "\x1A", "\e]02;b\a", "\u102C", "\u302E", "弁\e[99b",
-    "\e[44m", "\e[?1048h", "\e_Ga=T,s=1,v=1,q=2,m=1;AAAA\e\\"
+    "\e[44m", "\e[?1048h", "\e_Ga=T,s=1,v=1,q=2,m=1;AAAA\e\\",
+    "\e]133;A\a", "\e]133;A;cl=line\a$ ", "\e]133;B\a", "\e]133;C\a", "\e]133;D;1\a", "\e]133;A;k=s\a", "\e[2;4r",
+    "\e[L", "\e[M", "\e[S", "\e[T", "\n\n\n", "\e[>5u", "\e[<u", "\e[=3;2u", "\e[?u", "\e[?1016h", "\e[?2027l",
+    "\e[?2031h", "\e[?2048h", "\e[?996n", "\eP$qm\e\\", "\eP$q q\e\\", "\eP$q", "\eP+q544E;zz\e\\", "\eP+q",
+    "\e]9;hi\a", "\e]9;4;1;50\a", "\e]9;4;0\a", "\e]9;4;2\a", "\e]777;notify;a;b\a", "\e]99;i=1:d=0;a\a",
+    "\e]99;i=1:e=1:p=body;/w==\a", "\e]99;p=?;\a"
   ].freeze
 
   test "random input keeps the grid consistent" do
@@ -34,6 +39,7 @@ class TerminalFuzzTest < Test::Unit::TestCase
     cols, rows = size.call
     terminal = Obentou::Terminal.new(cols:, rows:, history_limit: random.rand(0..10))
     terminal.set_cell_size(4, 6)
+    terminal.on_reply { |bytes| assert_true bytes.valid_encoding? }
     200.times do
       case random.rand(40)
       when 0, 1 then terminal.resize(*size.call)
@@ -44,6 +50,7 @@ class TerminalFuzzTest < Test::Unit::TestCase
       end
       assert_true consistent?(terminal.screen), "seed #{seed}"
       assert_true consistent_placements?(terminal.screen), "seed #{seed}"
+      assert_true consistent_commands?(terminal), "seed #{seed}"
     end
   end
 
@@ -58,6 +65,17 @@ class TerminalFuzzTest < Test::Unit::TestCase
     lines = ((screen.base - screen.history.size)...(screen.base + screen.rows))
     screen.placements.size <= Obentou::Screen::PLACEMENT_COUNT_LIMIT &&
       screen.placements.all? { |placement| placement.covers?(lines) && placement.width.positive? }
+  end
+
+  def consistent_commands?(terminal)
+    screen = terminal.screen
+    prompts = screen.commands.map(&:prompt)
+    return prompts.empty? if terminal.alternate?
+
+    ends = screen.commands.map { |command| [command.input, command.output, command.finish].compact.max || [0, 0] }
+    lines = ((screen.base - screen.history.size)...(screen.base + screen.rows))
+    prompts.all? { |row, _| lines.cover?(row) } && prompts.sort == prompts &&
+      ends.zip(prompts.drop(1)).all? { |last, following| following.nil? || (last <=> following) <= 0 }
   end
 
   def consistent_line?(line, cols)

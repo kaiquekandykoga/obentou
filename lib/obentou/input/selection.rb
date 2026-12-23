@@ -16,6 +16,11 @@ module Obentou
         @extended = mode != :cell
       end
 
+      # Selects from one position, as [absolute row, column], up to another one.
+      def self.between(screen, from, to)
+        new(screen, 0, 0).tap { |selection| selection.send(:select, from, to) }
+      end
+
       def extend_to(x, y)
         @head = position(x, y)
         @bounds = nil
@@ -49,6 +54,14 @@ module Obentou
       end
 
       private
+
+      def select(from, to)
+        @anchor = from
+        # Before the first column is the end of the row above.
+        @head = to[1].zero? ? [to[0] - 1, @screen.cols - 1] : [to[0], to[1] - 1]
+        @bounds = nil
+        @extended = true
+      end
 
       def position(x, y)
         [@screen.viewport_top + y.clamp(0, @screen.rows - 1), x.clamp(0, @screen.cols - 1)]

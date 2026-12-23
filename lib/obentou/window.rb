@@ -2,7 +2,7 @@
 
 module Obentou
   # A window with an OpenGL context. Turns SDL events into plain arrays such as
-  # [:key, KeyPress] or [:resize].
+  # [:key, KeyPress, :press] or [:resize].
   class Window
     Sdl = Native::Sdl
 
@@ -10,6 +10,7 @@ module Obentou
     QUIT = 0x100
     WINDOW = 0x200
     KEY_DOWN = 0x300
+    KEY_UP = 0x301
     TEXT_EDITING = 0x302
     TEXT_INPUT = 0x303
     LONG_TEXT_EDITING = 0x305
@@ -160,7 +161,8 @@ module Obentou
       case event.unpack1("L")
       when QUIT then [:quit]
       when WINDOW then WINDOW_EVENTS[event.getbyte(12)]
-      when KEY_DOWN then key_event(event)
+      when KEY_DOWN then key_event(event, event.getbyte(13).zero? ? :press : :repeat)
+      when KEY_UP then key_event(event, :release)
       when TEXT_INPUT then [:text, text_of(event)]
       when TEXT_EDITING then [:preedit, text_of(event)]
       when LONG_TEXT_EDITING then long_preedit_event(event)
@@ -192,10 +194,10 @@ module Obentou
       pointer.to_s.force_encoding(Encoding::UTF_8).tap { Sdl.free(pointer) }
     end
 
-    def key_event(event)
+    def key_event(event, action)
       scancode, symbol, modifiers = event.unpack("l2S", offset: 16)
       press = Input::KeyPress.from_sdl(symbol, modifiers, scancode)
-      [:key, press] if press
+      [:key, press, action] if press
     end
 
     def mouse_event(name, event)
