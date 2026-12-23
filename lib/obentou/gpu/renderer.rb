@@ -23,7 +23,7 @@ module Obentou
 
       # What needs glyphs, and so has to be built before the atlases are used.
       # Apart from the cached rows, it is in pieces: [y, rectangles].
-      Frame = Data.define(:rows, :cursor, :highlighted_text, :overlay)
+      Frame = Data.define(:rows, :cursor, :selected_text, :highlighted_text, :overlay)
 
       # +next_frame_in+ tells the milliseconds until something that moves needs another frame, or is nil.
       attr_reader :fonts, :next_frame_in
@@ -70,7 +70,7 @@ module Obentou
         draw_pieces(pieces_of(frame.rows, :backgrounds), view)
         draw_placements(below, terminal.screen, view)
         draw_pieces(selection(view) + @overlay.highlights(terminal.screen.visible_lines, view), view)
-        draw_pieces(pieces_of(frame.rows, :glyphs) + frame.highlighted_text, view)
+        draw_pieces(pieces_of(frame.rows, :glyphs) + frame.selected_text + frame.highlighted_text, view)
         draw_placements(above, terminal.screen, view)
         draw_pieces(frame.cursor + frame.overlay, view)
       end
@@ -164,14 +164,17 @@ module Obentou
       def build_parts(terminal, view)
         screen = terminal.screen
         Frame.new(rows: build_rows(terminal), cursor: build_cursor(terminal, view),
+                  selected_text: @overlay.selected_text(screen.visible_lines, view),
                   highlighted_text: @overlay.highlighted_text(screen.visible_lines, view),
                   overlay: @overlay.build(view, screen.cols, screen.rows))
       end
 
       # Identifies what needs glyphs. The cursor is not part of it, so that its
-      # blinking does not build a crowded screen again.
+      # blinking does not build a crowded screen again. Most selected text is not
+      # drawn again, and then selecting more of it needs no glyphs.
       def contents(frame, view)
-        [frame.rows.map(&:object_id), view.preedit, view.highlights, view.labels, view.bar]
+        selection = view.selection if frame.selected_text.any?
+        [frame.rows.map(&:object_id), view.preedit, view.highlights, view.labels, view.bar, selection]
       end
 
       def build_rows(terminal)

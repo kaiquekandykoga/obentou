@@ -689,15 +689,11 @@ class RendererImageTest < Test::Unit::TestCase
   end
 end
 
-class RendererOverlayTest < Test::Unit::TestCase
-  include RendererHelpers
-
+# Themes, and how well text can be read in them.
+module ReadabilityHelpers
   THEMES = { "light" => :light, "dark" => :obentou }.freeze
-  PADDING = 8
 
   def use_theme(name) = @terminal.palette.apply(Obentou::Theme.fetch(name))
-
-  def background = @terminal.palette.background
 
   # From 1 (the same) to 21 (black on white), as in WCAG 2.
   def contrast(one, other)
@@ -714,6 +710,85 @@ class RendererOverlayTest < Test::Unit::TestCase
     colors = cell_colors(col, row)
     colors.uniq.map { |color| contrast(color, colors.first) }.max
   end
+end
+
+class RendererSelectionTest < Test::Unit::TestCase
+  include RendererHelpers
+  include ReadabilityHelpers
+
+  data(THEMES)
+  test "selected inverse text is readable" do |theme|
+    use_theme(theme)
+    @terminal.feed("\e[7mW弁\e[0m")
+    draw(selection: [[0, 0, 3]])
+    [0, 1].each do |col|
+      assert_equal @terminal.palette.selection, cell_colors(col, 0).first
+      assert_operator clearness(col, 0), :>=, 3, "column #{col}"
+    end
+  end
+
+  test "selected inverse text is darker than the selection in the light theme" do
+    use_theme(:light)
+    @terminal.feed("\e[7m█\e[0m")
+    draw(selection: [[0, 0, 1]])
+    assert_equal @terminal.palette.foreground, cell(0, 0)
+  end
+
+  data("plain in light" => [:light, "39"], "plain in dark" => [:obentou, "39"], "colored" => [:obentou, "31"],
+       "bold" => [:light, "1;34"], "lines" => [:light, "4;9;58:5:1"])
+  test "selected text that is readable keeps its pixels" do |(theme, params)|
+    use_theme(theme)
+    text = "\e[H\e[#{params}mWa => 弁\e[0m"
+    red, green, blue = @terminal.palette.selection.digits(256).reverse
+    @terminal.feed("\e[48;2;#{red};#{green};#{blue}m#{text.delete_suffix("\e[0m")}\e[0m")
+    draw
+    expected = @image.pixels
+    @terminal.feed(text)
+    draw(selection: [[0, 0, 8]])
+    assert_true expected == @image.pixels, "the text has changed"
+  end
+
+  test "a match on selected text looks like any other match" do
+    use_theme(:obentou)
+    @terminal.feed("\e[7mabc\e[0m")
+    highlights = [[0, 1, 1, :current]]
+    draw(highlights:)
+    expected = cell_colors(1, 0)
+    draw(highlights:, selection: [[0, 0, 3]])
+    assert_equal expected, cell_colors(1, 0)
+    assert_operator clearness(0, 0), :>=, 3
+  end
+
+  test "selected text of the history is readable" do
+    use_theme(:light)
+    @terminal.feed("\e[7m█\e[0m#{"\r\n" * 7}")
+    @terminal.screen.scroll_viewport(100)
+    draw(selection: [[0, 0, 20]])
+    assert_equal [@terminal.palette.foreground, @terminal.palette.selection], [cell(0, 0), cell(1, 0)]
+  end
+
+  test "selected text that is secret stays so" do
+    @terminal.feed("\e[8;7mW")
+    draw(selection: [[0, 0, 1]])
+    assert_equal [@terminal.palette.selection], cell_colors(0, 0).uniq
+  end
+
+  test "a selection does not build rows again, nor add calls for text" do
+    @terminal.feed("\e[7m#{"a" * 100}")
+    count = draw_calls
+    rows = @terminal.screen.lines.map(&:cache)
+    assert_equal count + 1, draw_calls(selection: (0...5).map { |row| [row, 0, 20] })
+    assert_true(rows.zip(@terminal.screen.lines).all? { |row, line| row.equal?(line.cache) })
+  end
+end
+
+class RendererOverlayTest < Test::Unit::TestCase
+  include RendererHelpers
+  include ReadabilityHelpers
+
+  PADDING = 8
+
+  def background = @terminal.palette.background
 
   data(THEMES)
   test "highlights matches, and the current one more" do |theme|
@@ -744,6 +819,23 @@ class RendererOverlayTest < Test::Unit::TestCase
     @terminal.feed("\e[38;2;0;0;160m█")
     draw(highlights: [[0, 0, 1, :match]])
     assert_equal 0x0000a0, cell(0, 0)
+  end
+
+  data("whole" => [0, 5], "from a second half" => [1, 4], "one half of each" => [1, 2], "with a blank" => [3, 2],
+       "up to a first half" => [0, 3])
+  test "decorated wide characters are whole in a match" do |(column, count)|
+    use_theme(:light)
+    last = column + count == 5 ? 5 : 4
+    first = column == 3 ? 2 : 0
+    # The same text in the colors of the match, and no match.
+    colors = [Obentou::Gpu::Overlay::DARK_TEXT, Obentou::Gpu::Overlay::HIGHLIGHTS[:light][:match]]
+    foreground, background = colors.map { |color| color.digits(256).reverse.join(";") }
+    @terminal.feed("\e[4;9;38;2;#{foreground};48;2;#{background}m弁当 ")
+    draw
+    expected = (first...last).map { |col| cell_colors(col, 0) }
+    @terminal.feed("\e[H\e[0;4;9;7m弁当 ")
+    draw(highlights: [[0, column, count, :match]])
+    (first...last).zip(expected) { |col, colors| assert_true colors == cell_colors(col, 0), "column #{col}" }
   end
 
   test "highlighted text that is secret stays so" do
@@ -935,6 +1027,40 @@ class RendererOverlayTest < Test::Unit::TestCase
         assert_true expected == @image.pixels, "garbled after #{count} older glyphs"
       end
     end
+  end
+
+  test "makes room on a crowded atlas for selected text only when it is drawn again" do
+    letters = RendererTest::LETTERS
+    with_small_atlas do
+      [["\e[0m", 0], ["\e[7m", 1]].each do |params, times|
+        @terminal.feed("\e[H#{params}#{letters}")
+        draw
+        generation = @fonts.generation
+        2.times { draw(selection: [[0, 0, 20]]) }
+        assert_equal generation + times, @fonts.generation, params.inspect
+      end
+    end
+  end
+
+  # A ligature has other glyphs than its characters, which are drawn when a part is selected.
+  test "makes room on the atlas for a selected part of a ligature" do
+    fonts = @fonts
+    with_small_atlas do
+      @fonts.define_singleton_method(:ligatures?) { true }
+      @fonts.define_singleton_method(:ligature) { |*| glyphs("x".ord, 0) }
+      @terminal.feed("\e[7m=>")
+      draw(selection: [[0, 0, 1]])
+      expected = @image.pixels
+      older = "ABCDEFGHIJKLMNOP"
+      (0..older.length).each do |count|
+        @fonts.start_over
+        older[0, count].each_char { |char| @fonts.glyphs(char.ord, 0) }
+        draw(selection: [[0, 0, 1]])
+        assert_true expected == @image.pixels, "garbled after #{count} older glyphs"
+      end
+    end
+  ensure
+    @fonts = fonts
   end
 
   test "starts over once when the overlays do not fit on the atlas" do

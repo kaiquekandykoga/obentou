@@ -19,6 +19,8 @@ module Obentou
       # The luminance between dark and light colors, by the contrast to black and to white.
       MIDDLE = 0.18
       LEAST_CONTRAST = 3
+      # Lower, because 3 would change the colors of ordinary text in the built-in themes.
+      LEAST_CONTRAST_OF_SELECTED_TEXT = 2
       LUMINANCE = { 16 => 0.2126, 8 => 0.7152, 0 => 0.0722 }.freeze
 
       PROGRESS_COLORS = { error: 1, paused: 3 }.freeze
@@ -57,7 +59,28 @@ module Obentou
             style = line.styles[column]
             next if blank?(line, column) || legible[@builder.colors(style).first]
 
-            [row * @fonts.cell_height, cell(line, column, columns.end, color)]
+            [row * @fonts.cell_height, cell(line, column, color)]
+          end
+        end
+      end
+
+      # The same for text on the selection. Where a match lies over it, only the
+      # match counts.
+      def selected_text(lines, view)
+        return [] if view.selection.empty?
+
+        color = color_on_selection
+        legible = legible_styles
+        matches = each_highlight(lines, view).group_by(&:first)
+        view.selection.each_with_object([]) do |(row, column, count), pieces|
+          line, columns = visible_part(lines, row, column, count)
+          next unless line
+
+          without_matches(columns, matches[row]).each do |part|
+            @builder.each_run(line, part) do |first, size, style|
+              quads = selected_run(line, first, first + size, color) unless legible[style]
+              pieces << [row * @fonts.cell_height, quads] if quads
+            end
           end
         end
       end
@@ -103,6 +126,36 @@ module Obentou
 
       def text_on(color) = luminance(color) < MIDDLE ? LIGHT_TEXT : DARK_TEXT
 
+      def color_on_selection
+        selection = @palette.selection
+        contrast(@palette.foreground, selection) >= LEAST_CONTRAST ? @palette.foreground : text_on(selection)
+      end
+
+      # Whether text in a style can stay as it is on the selection. Cells share
+      # their styles, so identity is enough, and faster than comparing them.
+      def legible_styles
+        Hash.new do |known, style|
+          known[style] = style.hidden? || contrast(@builder.colors(style).first, @palette.selection) >=
+                                          LEAST_CONTRAST_OF_SELECTED_TEXT
+        end.compare_by_identity
+      end
+
+      # Cells of one style, up to column +stop+. Returns nil when all of them are blank.
+      def selected_run(line, first, stop, color)
+        first = (first...stop).find { |column| !blank?(line, column) } or return
+        width = @fonts.cell_width
+        @builder.rectangle(first * width, 0, (stop - first) * width, @fonts.cell_height, @palette.selection) +
+          @builder.run_text(line, first, stop - first, color)
+      end
+
+      # The parts of the columns that are not in a match.
+      def without_matches(columns, matches)
+        return [columns] unless matches
+
+        rest = columns.to_a - matches.flat_map { |_, _, matched| matched.to_a }
+        rest.slice_when { |one, other| other > one + 1 }.map { |part| part.first...(part.last + 1) }
+      end
+
       # Text for the bar and for labels can come from anywhere.
       def clean(text) = text.scrub.tr("\u0000-\u001F\u007F-\u009F", " ")
 
@@ -114,20 +167,33 @@ module Obentou
 
         colors = HIGHLIGHTS[dark? ? :dark : :light]
         view.highlights.filter_map do |row, column, count, kind|
-          line = lines[row] unless row.negative?
-          next unless line
-
-          columns = [column, 0].max...[column + count, line.styles.size].min
-          [row, line, columns, colors.fetch(kind)] if columns.any?
+          line, columns = visible_part(lines, row, column, count)
+          [row, line, columns, colors.fetch(kind)] if line
         end
       end
 
-      def blank?(line, column)
-        [Line::BLANK, Line::SPACER].include?(line.chars[column]) && !line.styles[column].decorated?
+      # The line and those of the columns that it has, or nil. Wide characters
+      # are part of it as a whole.
+      def visible_part(lines, row, column, count)
+        line = lines[row] unless row.negative?
+        return unless line
+
+        first = [column, 0].max
+        stop = [column + count, line.size].min
+        return unless first < stop
+
+        first -= 1 if first.positive? && line.spacer?(first)
+        stop += 1 if line.spacer?(stop)
+        [line, first...stop]
       end
 
-      def cell(line, column, stop, color)
-        width = @fonts.cell_width * (column + 1 < stop && line.spacer?(column + 1) ? 2 : 1)
+      # The second half of a wide character is drawn with the first one.
+      def blank?(line, column)
+        line.spacer?(column) || (line.chars[column] == Line::BLANK && !line.styles[column].decorated?)
+      end
+
+      def cell(line, column, color)
+        width = @fonts.cell_width * (line.spacer?(column + 1) ? 2 : 1)
         x = column * @fonts.cell_width
         @builder.rectangle(x, 0, width, @fonts.cell_height, color) +
           @builder.cell_text(line.chars[column], line.styles[column], text_on(color), x, width)

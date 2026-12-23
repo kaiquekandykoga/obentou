@@ -53,16 +53,34 @@ module Obentou
         @glyphs = []
         @color_tint = color_tint(style)
         blink = style.blink? ? BLINK : 0
-        unless [Line::BLANK, Line::SPACER].include?(char)
-          @fonts.glyphs(char, variant(style)).each do |glyph|
-            part = clip(glyph, width, @fonts.cell_height)
-            add_glyph(part, rgba(color), blink, x) if part
-          end
-        end
+        add_character(char, variant(style), rgba(color), blink, x) unless [Line::BLANK, Line::SPACER].include?(char)
         if style.decorated?
           add_decorations(x, width / @fonts.cell_width, style.with(underline_color: nil), color, blink)
         end
+        clip_glyphs(x, x + width)
         pack(@glyphs)
+      end
+
+      # The same for cells next to each other that have one style.
+      def run_text(line, first, count, color)
+        @glyphs = []
+        add_run(line, first, count, line.styles[first].with(underline_color: nil), color)
+        clip_glyphs(first * @fonts.cell_width, (first + count) * @fonts.cell_width)
+        pack(@glyphs)
+      end
+
+      # Yields the first column, the number of cells and the style of neighbours that look the same.
+      def each_run(line, columns = 0...line.size)
+        styles = line.styles
+        first = columns.begin
+        stop = columns.end
+        while first < stop
+          style = styles[first]
+          last = first + 1
+          last += 1 while last < stop && (styles[last].equal?(style) || styles[last] == style)
+          yield first, last - first, style
+          first = last
+        end
       end
 
       # The colors of text and of its cell. The background is nil when
@@ -95,19 +113,6 @@ module Obentou
       def color_tint(style) = style.faint? ? DIMMED : UNCHANGED
       def variant(style) = (style.flags & Style::BOLD) | ((style.flags & Style::ITALIC) >> 1)
 
-      def each_run(line)
-        styles = line.styles
-        size = styles.size
-        first = 0
-        while first < size
-          style = styles[first]
-          last = first + 1
-          last += 1 while last < size && (styles[last].equal?(style) || styles[last] == style)
-          yield first, last - first, style
-          first = last
-        end
-      end
-
       def build_run(line, first, count, style)
         width = @fonts.cell_width
         foreground, background = colors(style)
@@ -116,11 +121,15 @@ module Obentou
         end
         return if style.hidden?
 
-        blink = style.blink? ? BLINK : 0
         @blinking ||= style.blink?
+        add_run(line, first, count, style, foreground)
+      end
+
+      def add_run(line, first, count, style, color)
+        blink = style.blink? ? BLINK : 0
         @color_tint = color_tint(style)
-        add_text(line.chars, first, count, variant(style), rgba(foreground), blink)
-        add_decorations(first * width, count, style, foreground, blink) if style.decorated?
+        add_text(line.chars, first, count, variant(style), rgba(color), blink)
+        add_decorations(first * @fonts.cell_width, count, style, color, blink) if style.decorated?
       end
 
       def add_text(chars, first, count, variant, color, blink)
@@ -173,14 +182,25 @@ module Obentou
                      glyph.color ? @color_tint : color, (glyph.color ? COLOR : MASK) | blink)
       end
 
-      # The part of a glyph that is inside of its cell, or nil.
-      def clip(glyph, width, height)
-        left, right = [glyph.x, glyph.x + glyph.width].map { |x| x.clamp(0, width) }
-        top, bottom = [glyph.y, glyph.y + glyph.height].map { |y| y.clamp(0, height) }
-        return if left == right || top == bottom
+      # Keeps what is between two edges of the row.
+      def clip_glyphs(left, right)
+        height = @fonts.cell_height
+        @glyphs = @glyphs.each_slice(10).flat_map do |quad|
+          x, y, width, tall = quad
+          next quad if x >= left && y >= 0 && x + width <= right && y + tall <= height
 
-        glyph.with(x: left, y: top, width: right - left, height: bottom - top, u: glyph.u + left - glyph.x,
-                   v: glyph.v + top - glyph.y)
+          clip(quad, left, right, height)
+        end
+      end
+
+      def clip((x, y, width, height, u, v, _, _, color, mode), left, right, bottom)
+        start, stop = [x, x + width].map { |edge| edge.clamp(left, right) }
+        top, bottom = [y, y + height].map { |edge| edge.clamp(0, bottom) }
+        return [] if start == stop || top == bottom
+
+        width = stop - start
+        height = bottom - top
+        [start, top, width, height, u + start - x, v + top - y, width, height, color, mode]
       end
 
       # -- Lines over and under text ---------------------------------------

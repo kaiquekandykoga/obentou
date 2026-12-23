@@ -144,4 +144,21 @@ class RowBuilderTest < Test::Unit::TestCase
     build("弁x")
     assert_equal [1, 21], quads(@row.glyphs).map(&:x)
   end
+
+  test "draws cells once more in one color, with their ligatures" do
+    build("a=> b", "4;58:5:1")
+    glyphs = quads(@builder.run_text(@terminal.screen.lines[0], 1, 4, 0x123456))
+    assert_equal([[11, 999], [41, 98], [10, 0]], glyphs.map { |quad| [quad.x, quad.u] })
+    assert_equal [rgba(0x123456)], glyphs.map(&:color).uniq
+    assert_equal 40, glyphs.last.width
+  end
+
+  test "text that is drawn once more stays inside of its cells" do
+    glyph = Obentou::Font::Glyph.new(x: -3, y: -2, width: 16, height: 30, u: 100, v: 50, color: false)
+    @fonts.define_singleton_method(:glyphs) { |*| [glyph] }
+    build("abc")
+    first, second = quads(@builder.run_text(@terminal.screen.lines[0], 1, 2, 0))
+    assert_equal [10, 0, 13, 20, 103, 52, 13, 20], first.to_h.values.first(8)
+    assert_equal [17, 0, 13, 20, 100, 52, 13, 20], second.to_h.values.first(8)
+  end
 end
