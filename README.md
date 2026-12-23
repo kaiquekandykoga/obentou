@@ -23,17 +23,48 @@ Ruby talks directly to SDL2, OpenGL and FreeType.
 
 ## Installation
 
+```sh
+curl -fsSL https://raw.githubusercontent.com/kaiquekandykoga/obentou/master/install.sh | sh
+```
+
+- **macOS:** `Obentou.app` in `/Applications`, or in `~/Applications` when you cannot write there. What the app reports
+  is in `~/Library/Logs/obentou.log`.
+- **Linux and BSD:** the program in `~/.local/share/obentou`, and an entry in the menu of applications.
+- **Everywhere:** the command `obentou` in `~/.local/bin`.
+
+On macOS, Homebrew installs Ruby and the libraries when they are missing. Without it, and on other systems, the
+installer changes nothing until they are there, and says what to install. It never uses `sudo`.
+
+Run it again to update. `OBENTOU_REF` chooses a branch, tag or commit, and `OBENTOU_RUBY` the Ruby to use:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kaiquekandykoga/obentou/master/install.sh | OBENTOU_REF=my-branch sh
+```
+
+To remove obentou, delete these. Your configuration in `~/.config/obentou` stays.
+
+```sh
+rm -rf /Applications/Obentou.app ~/Library/Logs/obentou.log ~/.local/bin/obentou    # macOS
+rm -rf ~/.local/share/obentou ~/.local/share/applications/obentou.desktop ~/.local/bin/obentou \
+  ~/.local/share/icons/hicolor/scalable/apps/obentou.svg                              # Linux, BSD
+```
+
+### From source
+
 Ruby 3.3 or newer, and the system libraries:
 
-| System           | Command                                                                           |
-| ---------------- | --------------------------------------------------------------------------------- |
-| macOS (Homebrew) | `brew install sdl2 freetype harfbuzz sdl2_image`                                  |
-| macOS (MacPorts) | `sudo port install libsdl2 freetype harfbuzz libsdl2_image`                       |
-| openSUSE         | `sudo zypper install libSDL2-2_0-0 libfreetype6 libharfbuzz0 libSDL2_image-2_0-0` |
-| FreeBSD          | `sudo pkg install sdl2 freetype2 harfbuzz sdl2_image`                             |
-| OpenBSD          | `doas pkg_add sdl2 harfbuzz sdl2-image`                                           |
-| NetBSD           | `sudo pkgin install SDL2 freetype2 harfbuzz SDL2_image`                           |
-| DragonFly BSD    | `sudo pkg install sdl2 freetype2 harfbuzz`                                        |
+| System           | Command                                                                             |
+| ---------------- | ----------------------------------------------------------------------------------- |
+| macOS (Homebrew) | `brew install sdl2 freetype harfbuzz sdl2_image`                                    |
+| macOS (MacPorts) | `sudo port install libsdl2 freetype harfbuzz libsdl2_image`                         |
+| Debian, Ubuntu   | `sudo apt-get install libsdl2-2.0-0 libfreetype6 libharfbuzz0b libsdl2-image-2.0-0` |
+| Fedora           | `sudo dnf install SDL2 freetype harfbuzz SDL2_image`                                |
+| Arch Linux       | `sudo pacman -S sdl2 freetype2 harfbuzz sdl2_image`                                 |
+| openSUSE         | `sudo zypper install libSDL2-2_0-0 libfreetype6 libharfbuzz0 libSDL2_image-2_0-0`   |
+| FreeBSD          | `sudo pkg install sdl2 freetype2 harfbuzz sdl2_image`                               |
+| OpenBSD          | `doas pkg_add sdl2 harfbuzz sdl2-image`                                             |
+| NetBSD           | `sudo pkgin install SDL2 freetype2 harfbuzz SDL2_image`                             |
+| DragonFly BSD    | `sudo pkg install sdl2 freetype2 harfbuzz`                                          |
 
 HarfBuzz (ligatures, joined emoji) and SDL2_image (JPEG, WebP and others, and large PNG files) are optional; DragonFly
 BSD has no package of SDL2_image. Without it, PNG files that are larger than a 4K picture are refused. On Linux and BSD,
