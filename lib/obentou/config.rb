@@ -10,7 +10,9 @@ module Obentou
   class Config
     class Invalid < Error; end
 
-    HOOKS = %i[start exit title bell cwd resize focus blur output notification].freeze
+    HOOKS = %i[
+      start exit title bell cwd resize focus blur output notification command_started command_finished
+    ].freeze
     NOTIFY_WHEN = %i[unfocused always never].freeze
     # In the order of the palette.
     COLOR_NAMES = ["", "bright_"].flat_map do |prefix|
@@ -26,14 +28,15 @@ module Obentou
       "cmd+0" => :reset_font_size, "cmd+shift+r" => :reload_config, "cmd+q" => :quit, "cmd+w" => :quit,
       "cmd+ctrl+f" => :toggle_fullscreen, "cmd+f" => :search, "cmd+shift+o" => :hints,
       "cmd+up" => :previous_prompt, "cmd+down" => :next_prompt, "cmd+shift+a" => :select_output,
-      "cmd+shift+c" => :copy_output
+      "cmd+shift+c" => :copy_output, "cmd+shift+p" => :command_palette
     }.freeze
     OTHER_BINDINGS = {
       "ctrl+shift+c" => :copy, "ctrl+shift+v" => :paste, "shift+insert" => :paste, "ctrl+shift+k" => :clear,
       "ctrl+=" => :increase_font_size, "ctrl+shift+=" => :increase_font_size, "ctrl+plus" => :increase_font_size,
       "ctrl+-" => :decrease_font_size, "ctrl+0" => :reset_font_size, "ctrl+shift+r" => :reload_config,
       "ctrl+shift+q" => :quit, "f11" => :toggle_fullscreen, "ctrl+shift+f" => :search, "ctrl+shift+o" => :hints,
-      "ctrl+shift+up" => :previous_prompt, "ctrl+shift+down" => :next_prompt, "ctrl+shift+a" => :select_output
+      "ctrl+shift+up" => :previous_prompt, "ctrl+shift+down" => :next_prompt, "ctrl+shift+a" => :select_output,
+      "ctrl+shift+p" => :command_palette
     }.freeze
 
     class << self
@@ -132,10 +135,12 @@ module Obentou
     end
 
     # +font_place+ is the line that chose the font: only the window can look for it.
+    # +commands+ are those that a script adds to the palette, as blocks by their name.
     attr_reader :font_place, :font_family, :font_size, :line_height, :ligatures, :columns, :rows, :padding,
-                :cursor_shape, :cursor_blink, :history_limit, :command, :environment, :max_fps, :vsync,
+                :cursor_shape, :cursor_blink, :history_limit, :shell_command, :environment, :max_fps, :vsync,
                 :alt_sends_escape, :copies_on_select, :bindings, :hooks, :timers, :hints, :theme_pair, :notify_when,
-                :notify_after, :confirms_paste, :confirms_quit, :marks_commands
+                :notify_after, :confirms_paste, :confirms_quit, :marks_commands, :commands, :status_block,
+                :controlled_remotely
 
     def initialize
       font(nil)
@@ -150,12 +155,14 @@ module Obentou
       confirm_paste(true)
       confirm_quit(true)
       command_marks(true)
+      remote_control(false)
       @theme = Theme.default
       @color_changes = {}
       @environment = {}
       @hooks = Hash.new { |hooks, name| hooks[name] = [] }
       @timers = []
       @hints = {}
+      @commands = {}
       @bindings = {}
       COMMON_BINDINGS.merge(Platform.macos? ? MACOS_BINDINGS : OTHER_BINDINGS).each { |chord, name| bind(chord, name) }
     end
@@ -231,7 +238,7 @@ module Obentou
         arguments.any?(Array)
 
       words = command.map { |word| word.is_a?(Array) ? word.map { |part| without_nul(part) } : without_nul(word) }
-      @command = (words if command.any?)
+      @shell_command = (words if command.any?)
     end
 
     # A variable that is nil is removed.
@@ -279,6 +286,12 @@ module Obentou
       @marks_commands = enabled
     end
 
+    # Lets other programs of the user control the terminal through a socket.
+    # Whoever can write to it can type into the shell.
+    def remote_control(enabled)
+      @controlled_remotely = enabled
+    end
+
     # -- Scripting ---------------------------------------------------------
 
     # Runs an action of Api::ACTIONS, or a block, when a chord is pressed.
@@ -306,6 +319,23 @@ module Obentou
       raise ArgumentError, "hint needs a regular expression, not #{pattern.inspect}" unless pattern.is_a?(Regexp)
 
       @hints[pattern] = block
+    end
+
+    # Adds an entry to the command palette, which runs the block with the
+    # terminal. The last one with the same name counts.
+    def command(name, &block)
+      raise ArgumentError, "command needs a name, not #{name.inspect}" if name.to_s.strip.empty?
+      raise ArgumentError, "command needs a block" unless block
+
+      @commands[name.to_s] = block
+    end
+
+    # Adds a row below the terminal. The block gets the terminal and returns the
+    # text of the row, about once a second and when something has changed.
+    def status_bar(&block)
+      raise ArgumentError, "status_bar needs a block" unless block
+
+      @status_block = block
     end
 
     # Runs a block with the terminal, and what happened, on every event.

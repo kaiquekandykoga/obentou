@@ -1,0 +1,68 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class FuzzyTest < Test::Unit::TestCase
+  def search(texts, query)
+    Obentou::Input::Fuzzy.new(texts).search(query).map { |index| texts[index] }
+  end
+
+  data("nothing" => "", "spaces" => "  ")
+  test "finds everything in its order with" do |query|
+    assert_equal %w[b a c], search(%w[b a c], query)
+  end
+
+  test "letter case does not matter" do
+    assert_equal ["Copy Output"], search(["Copy Output", "paste"], "copy output")
+    assert_equal ["ÉCOLE"], search(%w[ÉCOLE a], "école")
+    assert_equal ["git push"], search(["git push"], "GIT")
+  end
+
+  test "a word matches when its characters come in this order" do
+    assert_equal ["increase_font_size"], search(%w[increase_font_size size_font], "ifs")
+    assert_empty search(%w[abc], "acb")
+    assert_empty search(%w[abc], "abcc")
+  end
+
+  test "every word has to match, wherever it is" do
+    texts = ["git push origin", "git pull", "push it"]
+    assert_equal ["push it", "git push origin"], search(texts, "push it")
+    assert_equal ["git push origin"], search(texts, "origin  git")
+  end
+
+  test "whole parts come before scattered letters, and starts of words before the middle" do
+    texts = ["sxxcxan", "xscan", "x scan", "scan", "xsxcxaxn"]
+    assert_equal ["x scan", "scan", "xscan", "sxxcxan", "xsxcxaxn"], search(texts, "scan")
+    assert_equal %w[a_copy recopy], search(%w[recopy a_copy], "copy")
+  end
+
+  test "an entry with fewer scattered words is better" do
+    texts = ["gxixt pxuxsxh", "git pxuxsxh", "legit push", "git push"]
+    assert_equal texts.reverse, search(texts, "git push")
+  end
+
+  # Nobody types so many letters and leaves some out.
+  test "a very long word has to be there as a whole" do
+    text = "ab" * 50
+    assert_equal([[text], [text]], ["b" * 20, "ba" * 40].map { |query| search([text], query) })
+    assert_empty search([text], "b" * 40)
+  end
+
+  test "signs are no patterns" do
+    assert_equal ["a.*b"], search(["axxb", "a.*b"], ".*")
+    assert_equal ["ls -R"], search(["ls -R", "ls R"], "-r")
+  end
+
+  test "characters of several bytes match as a whole" do
+    assert_equal ["弁当 屋"], search(["弁当 屋", "当弁"], "弁屋")
+  end
+
+  # The time limit is far above what it needs, for slow computers.
+  test "is quick with many long entries, whatever the query is" do
+    texts = Array.new(10_000) { |index| "#{"a" * 90} #{index}" }
+    fuzzy = Obentou::Input::Fuzzy.new(texts)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ["a", "ab", "#{"a" * 80}b", (["a"] * 20).join(" ")].each { |query| fuzzy.search(query) }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 3
+  end
+end

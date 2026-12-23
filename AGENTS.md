@@ -21,7 +21,7 @@ The main agent plans. Sub-agents change code.
 | `terminal-engineer` | Emulation: `parser`, `terminal`, `terminal/` without graphics, `screen`, `screen/`, `command`, `line`, `reflow`, `sgr`, `width`                                                                           |
 | `graphics-engineer` | Inline images: `graphics/`, `terminal/graphics_protocols`                                                                                                                                                 |
 | `renderer-engineer` | GPU, fonts and C libraries: `gpu/`, `font/`, `native/`, `window`, `window/`, `appearance`, `platform`                                                                                                     |
-| `app-engineer`      | Program and user: `app`, `session`, `input/`, `config`, `config_watch`, `api`, `cli`, `doctor`, `theme`, `theme_switch`, `alerts`, `notifier`, `shell_integration/`, `examples/`, `install.sh`, `script/` |
+| `app-engineer`      | Program and user: `app`, `session`, `input/`, `config`, `config_watch`, `api`, `cli`, `doctor`, `theme`, `theme_switch`, `alerts`, `notifier`, `remote_control`, `shell_integration/`, `examples/`, `install.sh`, `script/` |
 
 They are defined in `.claude/agents/`. Tests belong to the owner of the code they test. When a change crosses a
 border, hand it off in order of dependency: emulation, graphics, renderer, application. Parts that share no files can
@@ -70,9 +70,12 @@ PTY --> Session --> Parser --> Terminal --> Screen --> RowBuilder --> Renderer -
 - `Line#cache` holds the packed geometry of a row. Every method that changes a line has to clear it.
 - Rows are counted from the top of the screen, except in placements and selections: those use absolute line numbers
   (`Screen#base`) and so follow their text.
-- At most one `Input::Dialog` (search, hints, a question) is open. It gets all keys, and the program none. The renderer
-  draws it, and everything else over the cells, from the fields of `Gpu::View`.
-- Only the main thread touches the terminal and the window. `Session` threads only move bytes and wake it up.
+- At most one `Input::Dialog` (search, hints, a list such as the command palette, a question) is open. It gets all keys,
+  and the program none. The renderer draws it, and everything else over the cells, from the fields of `Gpu::View`.
+- Only the main thread touches the terminal and the window. The threads of `Session` and `RemoteControl::Server` only
+  move bytes and wake it up.
+- Scripts get `Api` and `Api::Command`, never `Terminal` or the internal `Command`. The text of a command is read from
+  the screen when it is asked for, and not kept.
 
 ## Rules
 
@@ -82,7 +85,7 @@ PTY --> Session --> Parser --> Terminal --> Screen --> RowBuilder --> Renderer -
   of comments. Comments explain why.
 - **Hot paths.** `Parser`, `Screen#write`, `Line` and `RowBuilder` run for every character. Avoid allocations there.
 - **Untrusted input.** Any program, or file shown with `cat`, can send any sequence. Limit sizes and counts, never
-  reveal the clipboard, never run anything, and never raise from a sequence.
+  reveal the clipboard, never run anything, and never raise from a sequence. No sequence can reach the remote control.
 - **Global lock.** SDL functions release Ruby's global lock, since SDL calls back into Ruby while it holds its own lock.
   Holding both freezes the program (see `test/integration/window_test.rb`). OpenGL and font calls keep it, as they are
   short.

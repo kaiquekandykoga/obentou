@@ -1,131 +1,7 @@
 # frozen_string_literal: true
 
-require "test_helper"
-require "stringio"
+require "app_helpers"
 require "tmpdir"
-
-# Runs the whole application in a hidden window.
-module AppHelpers
-  private
-
-  def run_app(*command, load_config: nil, **, &configure)
-    config = Obentou::Config.new
-    config.shell(*command)
-    config.window(columns: 40, rows: 10, padding: 0)
-    configure&.call(config)
-    config.every(20, &:quit) # Never hang.
-    @app = Obentou::App.new(config, hidden: true, **, &load_config)
-    @app.run
-  rescue Obentou::Native::MissingLibrary, Obentou::Error => e
-    raise if ENV["OBENTOU_REQUIRE_DISPLAY"] || !e.message.match?(/SDL|cannot load/)
-
-    omit(e.message)
-  end
-
-  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  def window = @app.instance_variable_get(:@window)
-
-  def select_first_cell
-    @app.selection = Obentou::Input::Selection.new(@app.terminal.screen, 0, 0)
-  end
-
-  # The window has the size of the block, in pixels, on the same display.
-  def fix_window(&)
-    scale = window.scale
-    window.define_singleton_method(:scale) { scale }
-    window.define_singleton_method(:pixel_size, &)
-  end
-
-  def record_resizes(resizes)
-    @app.instance_variable_get(:@session).define_singleton_method(:resize) do |cols, rows, pixels:|
-      resizes << [cols, rows, pixels]
-      super(cols, rows, pixels:)
-    end
-  end
-
-  # What SDL reports, byte for byte.
-  def key_event(character, modifiers: 0)
-    [Obentou::Window::KEY_DOWN, character.ord, modifiers].pack("L@20lS").ljust(Obentou::Window::EVENT_SIZE, "\0")
-  end
-
-  def text_event(text)
-    [Obentou::Window::TEXT_INPUT, text].pack("L@12a*").ljust(Obentou::Window::EVENT_SIZE, "\0")
-  end
-
-  # The window returns these events together, and those of the next call in
-  # another round. SDL_PushEvent is no way to do this: sdl2-compat, which
-  # Homebrew has instead of SDL2, crashes when it gets text.
-  def deliver(*events)
-    unless @batches
-      @batches = batches = []
-      window.define_singleton_method(:wait_events) { |timeout| batches.shift || super(timeout) }
-    end
-    @batches << events.filter_map { |event| window.send(:translate, event) }
-  end
-
-  # Looks again and again, but not forever. A reload drops the timer of run_app.
-  def quit_when(terminal, &done)
-    terminal.after(10, &:quit)
-    look = proc { done.call ? terminal.quit : terminal.after(0.05, &look) }
-    terminal.after(0, &look)
-  end
-
-  # Remembers for every frame if an update was going on, and the first line.
-  def record_frames(frames)
-    @app.instance_variable_get(:@renderer).define_singleton_method(:draw) do |terminal, view|
-      frames << [terminal.synchronized?, terminal.screen.lines.first.text.strip]
-      super(terminal, view)
-    end
-  end
-
-  # Runs one round of the main loop as if the program wrote +chunk+ at +time+.
-  # The clock of the application stands still in between.
-  def output_at(time, chunk)
-    control_time_and_output unless @output
-    @time = @start + time
-    @output << chunk.b
-    @app.send(:step)
-  end
-
-  def control_time_and_output
-    @start = now + 1
-    @output = output = []
-    time = -> { @time }
-    @app.define_singleton_method(:now) { time.call }
-    window.define_singleton_method(:wait_events) { |_| [] }
-    @app.instance_variable_get(:@session).define_singleton_method(:take) { output.shift }
-  end
-
-  # Some systems have a substitute for every font that does not exist.
-  def without_font(name)
-    collection = Obentou::Font::Collection
-    collection.define_singleton_method(:new) do |family: nil, **options|
-      raise Obentou::Font::NotFound, "font not found: #{name}" if family == name
-
-      super(family:, **options)
-    end
-    yield
-  ensure
-    collection.singleton_class.remove_method(:new)
-  end
-
-  def with_login_shell(path)
-    before = ENV.fetch("SHELL", nil)
-    ENV["SHELL"] = path
-    yield
-  ensure
-    ENV["SHELL"] = before
-  end
-
-  def capture_errors
-    original = $stderr
-    $stderr = StringIO.new
-    yield
-    $stderr.string
-  ensure
-    $stderr = original
-  end
-end
 
 class AppTest < Test::Unit::TestCase
   include AppHelpers
@@ -748,43 +624,7 @@ end
 # What lies over the terminal and takes the keyboard.
 class AppDialogsTest < Test::Unit::TestCase
   include AppHelpers
-
-  LEFT_CTRL = 0x40
-  ESCAPE = 27
-
-  # What SDL reports for typed text: a key and its text for each character.
-  def typed(text) = text.each_char.flat_map { |char| [key_event(char), text_event(char)] }
-
-  # Nothing of these tests touches the clipboard of the user.
-  def use_clipboard(text = "")
-    copied = []
-    window.define_singleton_method(:clipboard) { text }
-    window.define_singleton_method(:clipboard=) { |value| copied << value }
-    copied
-  end
-
-  def view = @app.send(:view)
-  def bar = view.bar&.first.to_s
-
-  # What the button of the window does.
-  def end_window
-    deliver
-    @batches << [[:quit]]
-  end
-
-  # Runs the parts one after the other, each when the program is ready for it.
-  def script(terminal, *parts)
-    terminal.after(10, &:quit)
-    look = proc do
-      ready, action = parts.first
-      if ready.nil? || ready.call
-        parts.shift
-        action.call
-      end
-      terminal.after(0.03, &look) if parts.any?
-    end
-    terminal.after(0.03, &look)
-  end
+  include DialogHelpers
 
   test "searches the history, and the program gets none of the keys" do
     seen = {}
@@ -951,6 +791,381 @@ class AppDialogsTest < Test::Unit::TestCase
       end
     end
     assert_equal [6 * cell[0], 9 * cell[1], *cell], area
+  end
+end
+
+# A list to pick from: of scripts, and the command palette.
+class AppListsTest < Test::Unit::TestCase
+  include AppHelpers
+  include DialogHelpers
+
+  # A shell that marks what it runs, one command after the other.
+  SHELL = "n=0; printf 'ready '; while read -r line; do " \
+          "printf '\\033]133;A\\007$ \\033]133;B\\007%s\\n\\033]133;C\\007' \"$line\"; echo out; " \
+          "printf '\\033]133;D;%s\\007ready ' $n; n=$((n + 1)); done"
+
+  test "a script gets the item that the user picks, and the program none of the keys" do
+    chosen = nil
+    seen = {}
+    run_app("/bin/sh", "-c", "printf 'ready '; exec cat") do |config|
+      config.on(:start) do |terminal|
+        script(terminal,
+               [-> { terminal.text.include?("ready") }, lambda {
+                 terminal.choose([:apple, :banana, 5], title: "Fruits") { |item| chosen = item }
+                 deliver(*typed("5"))
+               }],
+               [-> { view.list.size == 1 }, lambda {
+                 seen.update(list: view.list, bar: view.bar)
+                 deliver(key_event("\r"))
+                 deliver(*typed("x"))
+               }],
+               [-> { terminal.text.include?("ready x") }, lambda {
+                 seen.update(text: terminal.text.strip, after: [view.list, view.bar])
+                 terminal.quit
+               }])
+      end
+    end
+    assert_equal 5, chosen
+    assert_equal({ list: [["5", nil, :chosen]], bar: ["Fruits: 5   1 of 3", 9], text: "ready x", after: [[], nil] },
+                 seen)
+  end
+
+  test "a mistake in a choice does not stop the terminal" do
+    text = nil
+    errors = capture_errors do
+      run_app("/bin/cat") do |config|
+        config.on(:start) do |terminal|
+          terminal.choose([1]) { raise "oops" }
+          deliver(key_event("\r"))
+          deliver(*typed("fine"))
+          quit_when(terminal) { (text = terminal.text).include?("fine") }
+        end
+      end
+    end
+    assert_equal "fine", text.strip
+    assert_match(/error in a choice: .*oops/, errors)
+  end
+
+  test "the palette runs an action as its key does" do
+    question = nil
+    sizes = []
+    run_app("/bin/sh", "-i") do |config|
+      config.env("PS1" => "ready> ", "ENV" => nil)
+      config.bind("ctrl+p", :command_palette)
+      config.on(:start) do |terminal|
+        session = @app.instance_variable_get(:@session)
+        script(terminal,
+               [-> { terminal.text.include?("ready>") }, -> { terminal.send_text("sleep 20\n") }],
+               [-> { session.busy? }, lambda {
+                 sizes << terminal.font_size
+                 deliver(key_event("p", modifiers: LEFT_CTRL))
+                 deliver(*typed("increase font"))
+                 deliver(key_event("\r"))
+               }],
+               [-> { terminal.font_size == 15 }, lambda {
+                 terminal.command_palette
+                 deliver(*typed("quit"))
+                 deliver(key_event("\r"))
+               }],
+               [-> { bar.include?("still running") }, lambda {
+                 question = bar
+                 deliver(key_event("\r"))
+               }])
+      end
+    end
+    assert_equal [14], sizes
+    assert_equal "A program is still running.  return: quit   escape: cancel", question
+  end
+
+  test "the palette runs the commands of scripts, and reports their mistakes" do
+    ran = []
+    errors = capture_errors do
+      run_app("/bin/cat") do |config|
+        config.command("Open dashboard") do |terminal|
+          ran << terminal
+          raise "oops"
+        end
+        config.on(:start) do |terminal|
+          terminal.command_palette
+          deliver(*typed("dash"))
+          deliver(key_event("\r"))
+          quit_when(terminal) { ran.any? }
+        end
+      end
+    end
+    assert_equal [@app.api], ran
+    assert_match(/error in a command: .*oops/, errors)
+  end
+
+  test "the palette puts what was run before at the prompt, and does not run it" do
+    before = after = nil
+    run_app("/bin/sh", "-c", SHELL) do |config|
+      config.on(:start) do |terminal|
+        script(terminal,
+               [-> { terminal.text.include?("ready") }, -> { terminal.send_text("lunch time\n") }],
+               [-> { terminal.last_command&.exit_status }, lambda {
+                 terminal.command_palette
+                 deliver(*typed("lunch"))
+                 deliver(key_event("\r"))
+               }],
+               [-> { terminal.text.strip.end_with?("ready lunch time") }, lambda {
+                 before = terminal.commands.size
+                 terminal.send_text("\n")
+               }],
+               [-> { terminal.commands.size == 2 }, lambda {
+                 after = terminal.commands.map(&:text)
+                 terminal.quit
+               }])
+      end
+    end
+    assert_equal [1, ["lunch time"] * 2], [before, after]
+  end
+
+  test "hooks get the commands that start and end" do
+    seen = []
+    alerts = []
+    run_app("/bin/sh", "-c", SHELL) do |config|
+      config.on(:command_started) { |_, command| seen << [:started, command.running?, command.text] }
+      config.on(:command_finished) do |terminal, command|
+        seen << [:finished, command.exit_status, command.output.strip]
+        seen << (command == terminal.last_command)
+      end
+      config.on(:start) do |terminal|
+        @app.instance_variable_get(:@alerts).define_singleton_method(:command_finished) { |command| alerts << command }
+        script(terminal,
+               [-> { terminal.text.include?("ready") }, -> { terminal.send_text("lunch\nnap\n") }],
+               [-> { seen.size == 6 }, -> { terminal.quit }])
+      end
+    end
+    assert_equal [[:started, true, "lunch"], [:finished, 0, "out"], true, [:started, true, "nap"],
+                  [:finished, 1, "out"], true], seen
+    assert_equal [Obentou::Command] * 2, alerts.map(&:class)
+  end
+
+  test "the rows are not built again for the frames of an open list" do
+    built = nil
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        terminal.display("bento")
+        @app.send(:draw)
+        before = caches
+        terminal.command_palette
+        @app.send(:draw)
+        built = caches.zip(before).count { |cache, old| !cache.equal?(old) }
+        terminal.quit
+      end
+    end
+    assert_equal 0, built
+  end
+
+  private
+
+  def caches = @app.terminal.screen.lines.map(&:cache)
+end
+
+# The row below the terminal that a script fills.
+class AppStatusBarTest < Test::Unit::TestCase
+  include AppHelpers
+
+  def status = @app.send(:view).status
+  def grid = [@app.terminal.cols, @app.terminal.rows]
+
+  # Runs one round of the main loop at a time of the test. After this, the clock
+  # stands still: whoever calls it has to quit, whatever happens.
+  def round_at(time, output = "", events: [])
+    control_time_and_output unless @output
+    window.define_singleton_method(:wait_events) { |_| events }
+    @time = @start + time
+    @output << output.b unless output.empty?
+    @app.send(:step)
+  end
+
+  test "the program gets all its rows at the start, and one more or less after another configuration" do
+    grids = []
+    texts = []
+    reloads = [Obentou::Config.new, Obentou::Config.new.tap { |config| config.status_bar { "again" } }]
+    reloads.each { |config| config.window(padding: 0) }
+    run_app("/bin/cat", load_config: -> { reloads.shift }) do |config|
+      config.status_bar { "first" }
+      config.on(:start) do |terminal|
+        size = window.pixel_size
+        window.define_singleton_method(:pixel_size) { size }
+        3.times do |index|
+          grids << grid
+          @app.send(:step)
+          texts << status
+          terminal.reload_config if index < 2
+        end
+      ensure
+        terminal.quit
+      end
+    end
+    assert_equal [[40, 10], [40, 11], [40, 10]], grids
+    assert_equal ["first", nil, "again"], texts
+  end
+
+  test "a window with room for one row only keeps the terminal" do
+    size = nil
+    run_app("/bin/cat") do |config|
+      config.status_bar { "text" }
+      config.on(:start) do |terminal|
+        app = @app
+        fix_window { [app.terminal.cell_width * 20, app.terminal.cell_height] }
+        app.send(:fit_grid)
+        app.send(:step)
+        app.send(:draw)
+        size = grid
+      ensure
+        terminal.quit
+      end
+    end
+    assert_equal [20, 1], size
+  end
+
+  test "the text is one clean line of any value" do
+    values = ["a\e[1m\tb\nc", "caf\xE9", :symbol, nil, 5]
+    texts = []
+    run_app("/bin/cat") do |config|
+      config.status_bar { values.first }
+      config.on(:start) do |terminal|
+        5.times do |second|
+          round_at(second * 2)
+          texts << status
+          values.shift
+        end
+      ensure
+        terminal.quit
+      end
+    end
+    assert_equal ["a [1m b", "caf\uFFFD", "symbol", "", "5"], texts
+  end
+
+  test "runs once a second, and draws only another text" do
+    runs = 0
+    text = "same"
+    frames = []
+    run_app("/bin/cat") do |config|
+      config.cursor :block, blink: false
+      config.status_bar do
+        runs += 1
+        text
+      end
+      config.on(:start) do |terminal|
+        round_at(0)
+        runs = 0
+        record_frames(frames)
+        (1..30).each { |tenth| round_at(tenth / 10.0) }
+        frames.clear
+        (31..60).each { |tenth| round_at(tenth / 10.0) }
+        assert_empty frames
+        text = "other"
+        (61..75).each { |tenth| round_at(tenth / 10.0) }
+      ensure
+        terminal.quit
+      end
+    end
+    assert_include 6..8, runs
+    assert_equal 1, frames.size
+  end
+
+  test "runs soon after something has changed, but not for all output" do
+    runs = []
+    counts = {}
+    run_app("/bin/cat") do |config|
+      config.status_bar { |terminal| runs << terminal.title }
+      config.on(:start) do |terminal|
+        round_at(0)
+        time = 0
+        {
+          nothing: "", text: "x" * 100, title: "\e]2;lunch\a", cwd: "\e]7;file://h/tmp\a",
+          start: "\e]133;A\a$ \e]133;B\ax\r\n\e]133;C\a", finish: "\e]133;D;0\a", many: "\e]2;a\a\e]2;b\a\e]2;c\a",
+          focus: [[:focus, false]], size: -> { terminal.font_size += 20 }, theme: -> { terminal.theme = :gruvbox }
+        }.each do |name, change|
+          round_at(time += 1.5)
+          runs.clear
+          change.call if change.is_a?(Proc)
+          round_at(time + 0.2, change.is_a?(String) ? change : "", events: change.is_a?(Array) ? change : [])
+          counts[name] = runs.size
+        end
+      ensure
+        terminal.quit
+      end
+    end
+    assert_equal({ nothing: 0, text: 0, title: 1, cwd: 1, start: 1, finish: 1, many: 1, focus: 1, size: 1, theme: 1 },
+                 counts)
+  end
+
+  test "a program that changes its title all the time does not run the block for each" do
+    runs = 0
+    run_app("/bin/cat") do |config|
+      config.status_bar { runs += 1 }
+      config.on(:start) do |terminal|
+        100.times { |index| round_at(index / 100.0, "\e]2;#{index}\a") }
+      ensure
+        terminal.quit
+      end
+    end
+    assert_include 5..12, runs
+  end
+
+  test "a mistake is reported once, and the last text stays" do
+    texts = []
+    bad = false
+    errors = capture_errors do
+      run_app("/bin/cat") do |config|
+        config.status_bar { bad ? raise("oops #{bad}") : "fine" }
+        config.on(:start) do |terminal|
+          [false, 1, 1, false, 1, 2].each_with_index do |mistake, second|
+            bad = mistake
+            round_at(second * 2)
+            texts << status
+          end
+        ensure
+          terminal.quit
+        end
+      end
+    end
+    assert_equal ["fine"] * 6, texts
+    assert_equal [1, 1], [errors.scan("oops 1").size, errors.scan("oops 2").size]
+    assert_match(/error in a status bar: /, errors)
+  end
+
+  test "without one, nothing wakes the terminal up" do
+    timeouts = []
+    run_app("/bin/cat") do |config|
+      config.cursor :block, blink: false
+      config.on(:start) do |terminal|
+        @app.instance_variable_set(:@timers, [])
+        @app.instance_variable_set(:@dirty, false)
+        timeouts << @app.send(:timeout)
+        @app.config.status_bar { "text" }
+        @app.send(:apply_config)
+        @app.send(:step)
+        @app.instance_variable_set(:@dirty, false)
+        timeouts << @app.send(:timeout)
+      ensure
+        terminal.quit
+      end
+    end
+    assert_nil timeouts.first
+    assert_include 1..1000, timeouts.last
+  end
+
+  test "a click on it is one in the last row" do
+    selected = nil
+    run_app("/bin/cat") do |config|
+      config.status_bar { "text" }
+      config.on(:start) do |terminal|
+        terminal.display("#{"\r\n" * 9}bento")
+        window.define_singleton_method(:scale) { 1.0 }
+        y = @app.terminal.cell_height * 10.5
+        round_at(0, events: [[:mouse_down, :left, 1, y, 2], [:mouse_up, :left, 1, y, 2]])
+        selected = terminal.selection
+      ensure
+        terminal.quit
+      end
+    end
+    assert_equal "bento", selected
   end
 end
 

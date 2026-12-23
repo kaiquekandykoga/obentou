@@ -27,6 +27,8 @@ class ApiTest < Test::Unit::TestCase
     def after(seconds, &block) = @calls << [seconds, block]
     def search = @calls << :search
     def hints = @calls << :hints
+    def command_palette = @calls << :command_palette
+    def choose(items, title, &block) = @calls << [:choose, items, title, block]
     def notify(title, body) = @calls << [:notify, title, body]
     def show_theme(theme) = @terminal.palette.apply(config.color_theme(theme))
 
@@ -349,12 +351,6 @@ class ApiTest < Test::Unit::TestCase
     assert_equal [[:notify, "obentou", "done"], [:notify, "tests", "done"]], @app.calls
   end
 
-  test "opens the search and the hints" do
-    @api.search
-    @api.hints
-    assert_equal %i[search hints], @app.calls
-  end
-
   test "every named action exists" do
     Obentou::Api::ACTIONS.each { |name| assert_true @api.respond_to?(name), name.to_s }
   end
@@ -384,6 +380,46 @@ class ApiTest < Test::Unit::TestCase
     $stderr.string
   ensure
     $stderr = original
+  end
+end
+
+# What takes the keyboard for a script.
+class ApiDialogsTest < Test::Unit::TestCase
+  setup do
+    @app = ApiTest::FakeApp.new(Obentou::Terminal.new(cols: 20, rows: 3))
+    @api = Obentou::Api.new(@app)
+  end
+
+  test "opens the search, the hints and the palette" do
+    @api.search
+    @api.hints
+    @api.command_palette
+    assert_equal %i[search hints command_palette], @app.calls
+  end
+
+  data("an array" => [%w[a b], %w[a b]], "a range" => [1..3, [1, 2, 3]], "a hash" => [{ a: 1 }, [[:a, 1]]],
+       "an enumerator" => [%w[a b].each_with_index, [["a", 0], ["b", 1]]])
+  test "offers to choose from" do |(list, items)|
+    block = proc {}
+    @api.choose(list, title: "Letters", &block)
+    @api.choose(list, &block)
+    assert_equal [[:choose, items, "Letters", block], [:choose, items, "Choose", block]], @app.calls
+  end
+
+  test "opens nothing when there is nothing to choose" do
+    @api.choose([]) { flunk }
+    assert_empty @app.calls
+  end
+
+  data("no list" => ["text", /choose needs a list, not "text"/], "nothing" => [nil, /choose needs a list, not nil/])
+  test "explains that it cannot choose from" do |(items, message)|
+    error = assert_raise(ArgumentError) { @api.choose(items) { nil } }
+    assert_match message, error.message
+  end
+
+  test "explains that a choice needs a block" do
+    error = assert_raise(ArgumentError) { @api.choose(%w[a]) }
+    assert_match(/choose needs a block/, error.message)
   end
 end
 
@@ -440,6 +476,47 @@ class ApiCommandsTest < Test::Unit::TestCase
     @terminal.feed("\e[?1049l")
     %i[select_output copy_output].each { |name| @api.public_send(name) }
     assert_equal %w[OUTPUT OUTPUT], [@app.clipboard, @api.selection]
+  end
+
+  test "knows the commands that have begun, oldest first" do
+    assert_equal [[], nil], [@api.commands, @api.last_command]
+    @terminal.feed("\e]7;file://h/tmp\a")
+    before = Time.now
+    run_commands
+    assert_equal %w[a b], @api.commands.map(&:text)
+    first, last = @api.commands
+    assert_equal [0, false, false, "/tmp"], [first.exit_status, first.failed?, first.running?, first.cwd]
+    assert_equal [1, true, false], [last.exit_status, last.failed?, last.running?]
+    assert_equal "a1\na2\na3", first.output.chomp
+    assert_kind_of Numeric, last.duration
+    assert_true last.started_at.between?(before, Time.now)
+    assert_equal @api.commands.last, @api.last_command
+  end
+
+  test "a command that runs has a duration so far, and its output so far" do
+    @terminal.feed("\e]133;A\a$ \e]133;B\asleep\r\n\e]133;C\ax")
+    command = @api.last_command
+    first = command.duration
+    sleep 0.01
+    assert_operator command.duration, :>=, first + 0.01
+    assert_equal [true, false, nil, "x"], [command.running?, command.failed?, command.exit_status, command.output]
+    @terminal.feed("y\r\n\e]133;D;0\a")
+    assert_equal [false, "xy", command.duration], [command.running?, command.output.chomp, command.duration]
+  end
+
+  test "objects for the same command are equal, and others are not" do
+    run_commands
+    assert_equal @api.commands, @api.commands
+    assert_equal 2, (@api.commands + @api.commands).uniq.size
+    assert_not_equal(*@api.commands)
+    assert_not_equal @api.last_command, @terminal.commands.last
+  end
+
+  test "shows what it is without reading the screen" do
+    run_commands
+    @terminal.define_singleton_method(:text_of) { |_| raise "read" }
+    @terminal.define_singleton_method(:output_of) { |_| raise "read" }
+    assert_match(/\A#<Obentou::Api::Command exit_status=1 duration=\d+\.\d+ cwd=nil>\z/, @api.last_command.inspect)
   end
 
   test "copies what the history still has of a long output" do

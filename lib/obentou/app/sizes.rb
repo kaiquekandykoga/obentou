@@ -49,7 +49,9 @@ module Obentou
       def padding = (@config.padding * scale).round
       def grid_pixels = [@terminal.cols * @fonts.cell_width, @terminal.rows * @fonts.cell_height]
 
+      # The pixels of a window for so many cells, and for the status bar below them.
       def grid_size(cols, rows)
+        rows += @status_bar.rows
         [(cols * @fonts.cell_width) + (padding * 2), (rows * @fonts.cell_height) + (padding * 2)]
       end
 
@@ -61,7 +63,7 @@ module Obentou
         # The window can move to another display.
         use_fonts(open_fonts(@config, @font_size)) if (scale - @scale).abs > SCALE_ERROR
         cols = (width - (padding * 2)) / @fonts.cell_width
-        rows = (height - (padding * 2)) / @fonts.cell_height
+        rows = ((height - (padding * 2)) / @fonts.cell_height) - @status_bar.rows
         redraw
         before = [@terminal.cols, @terminal.rows]
         @terminal.resize(cols, rows)
@@ -69,14 +71,17 @@ module Obentou
         return if before == [@terminal.cols, @terminal.rows]
 
         @input.selection = nil
+        @status_bar.change
         run_hooks(:resize, @terminal.cols, @terminal.rows)
       end
 
       # A mistake in the configuration must not keep the user out: the login shell
       # runs instead.
       def open_session(command)
-        Session.new(command:, cols: @terminal.cols, rows: @terminal.rows, env: @config.environment,
-                    pixels: grid_pixels) { @window.wake_up }
+        env = { RemoteControl::VARIABLE => @remote.path }.merge(@config.environment)
+        Session.new(command:, cols: @terminal.cols, rows: @terminal.rows, env:, pixels: grid_pixels) do
+          @window.wake_up
+        end
       rescue Error => e
         raise if command.nil? || @command_required
 

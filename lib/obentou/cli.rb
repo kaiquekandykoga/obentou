@@ -19,12 +19,41 @@ module Obentou
     # The output is evaluated by the shell.
     FISH = "# fish 4 and newer mark their prompts themselves: there is nothing to do."
 
-    # Without +app+, the application is loaded when it is needed.
-    def initialize(arguments, output: $stdout, errors: $stderr, app: nil)
+    REMOTE_HELP = <<~'TEXT'
+      Usage: obentou @ COMMAND    control the terminal from a program inside it
+
+        send-text TEXT          type a text. In it, \n, \r, \t, \e and \\ stand for a
+                                line break, return, tab, escape and one backslash
+        get-text                print what the screen shows
+            --last-output       print the output of the last command that has ended
+            --selection         print the selected text
+        list-commands           print what has run in the shell, as one JSON object per line
+        set-theme NAME          change the colors
+        set-font-size SIZE      change the size of the font
+        notify TEXT             show a notification of the desktop
+            --title TITLE       with this title
+        clear                   remove everything but the current line
+        screenshot FILE         save what the window shows as a PNG file
+
+      The configuration has to allow it: config.remote_control true
+
+    TEXT
+    # What follows a command.
+    REMOTE_COMMANDS = {
+      "send-text" => "TEXT", "get-text" => nil, "list-commands" => nil, "set-theme" => "NAME",
+      "set-font-size" => "SIZE", "notify" => "TEXT", "clear" => nil, "screenshot" => "FILE"
+    }.freeze
+    ESCAPES = { '\n' => "\n", '\r' => "\r", '\t' => "\t", '\e' => "\e", "\\\\" => "\\" }.freeze
+
+    # Without +app+ and +remote+, the application and the client of a running
+    # one are loaded when they are needed.
+    def initialize(arguments, output: $stdout, errors: $stderr, environment: ENV, app: nil, remote: nil)
       @arguments = arguments.dup
       @output = output
       @errors = errors
+      @environment = environment
       @app = app
+      @remote = remote
     end
 
     # Returns the exit status.
@@ -32,6 +61,7 @@ module Obentou
       case @arguments.first
       when "icat" then show_images(@arguments.drop(1))
       when "shell-integration" then print_shell_integration(@arguments.drop(1))
+      when "@" then control_terminal(@arguments.drop(1))
       when "doctor" then run_doctor(@arguments.drop(1))
       else run_terminal
       end
@@ -111,6 +141,7 @@ module Obentou
         options.banner = "Usage: obentou [options] [--] [command]\n       " \
                          "obentou icat FILE...    show images in the terminal\n       " \
                          "obentou shell-integration SHELL    mark prompts and commands, for zsh and bash\n       " \
+                         "obentou @ COMMAND       control the terminal from a program inside it\n       " \
                          "obentou doctor          check the system libraries"
         options.separator ""
         options.on("-c", "--config FILE", "read this configuration file") { |path| choose_config(path) }
@@ -144,6 +175,85 @@ module Obentou
 
       @output.puts shell == "fish" ? FISH : File.read("#{__dir__}/shell_integration/obentou.#{shell}")
       0
+    end
+
+    # A mistake in the command line is found without the terminal.
+    def control_terminal(arguments)
+      name, *words = parse(help_parser(REMOTE_HELP), :order, arguments)
+      request = remote_request(name, words) unless @finished
+      return 0 if @finished
+
+      path = @environment.fetch(RemoteControl::VARIABLE, "")
+      raise Error, "@ only works inside obentou: #{RemoteControl::VARIABLE} is not set" if path.empty?
+
+      print_result((@remote || RemoteControl::Client).new(path).call(name, request))
+      0
+    end
+
+    # Returns the arguments of a command for the terminal.
+    def remote_request(name, words)
+      raise OptionParser::MissingArgument, "COMMAND" unless name
+
+      expected = REMOTE_COMMANDS.fetch(name) { reject(name, "known: #{REMOTE_COMMANDS.keys.join(", ")}") }
+      options = {}
+      word, *others = parse(remote_parser(name, options), :permute, words)
+      return if @finished
+      raise OptionParser::MissingArgument, expected if expected && !word
+
+      others.unshift(word) if word && !expected
+      raise OptionParser::NeedlessArgument, others.first if others.any?
+
+      { **remote_arguments(name, check_text(word)), **options }
+    end
+
+    def remote_parser(name, options)
+      help_parser(REMOTE_HELP).tap do |parser|
+        case name
+        when "get-text"
+          %w[last-output selection].each { |source| parser.on("--#{source}") { choose_source(options, source) } }
+        when "notify"
+          parser.on("--title TITLE") { |title| options[:title] = check_text(to_text(title)) }
+        end
+      end
+    end
+
+    def choose_source(options, source)
+      raise OptionParser::NeedlessArgument if options[:source]
+
+      options[:source] = source
+    end
+
+    def remote_arguments(name, word)
+      case name
+      when "send-text" then { text: word.gsub(/\\[nrte\\]/, ESCAPES) }
+      when "notify" then { text: word }
+      when "set-theme" then { name: word }
+      when "set-font-size" then { size: number(word) }
+      # The terminal is in another directory.
+      when "screenshot" then { path: check_text(File.absolute_path(word)) }
+      else {}
+      end
+    end
+
+    # JSON has only UTF-8.
+    def check_text(word) = word.nil? || word.valid_encoding? ? word : reject(word, "not UTF-8")
+
+    def number(word)
+      number = Integer(word, 10, exception: false) || Float(word, exception: false)
+      number&.finite? ? number : reject(word, "not a number")
+    end
+
+    def reject(word, reason) = raise(OptionParser::InvalidArgument.new(word, "(#{reason})"))
+
+    # Only some commands have a result.
+    def print_result(result)
+      case result
+      when Array then result.each { |line| @output.puts RemoteControl::Protocol.write(line) }
+      when String then @output.puts result
+      end
+      @output.flush
+    rescue Errno::EPIPE
+      nil # Nobody wants to read the rest.
     end
 
     def run_doctor(arguments)

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "shellwords"
+require_relative "api/command"
 
 module Obentou
   # What scripts can do with a running terminal. Key bindings, hooks and
@@ -10,7 +11,7 @@ module Obentou
     ACTIONS = %i[
       copy paste clear quit reload_config increase_font_size decrease_font_size reset_font_size scroll_page_up
       scroll_page_down scroll_to_top scroll_to_bottom toggle_fullscreen search hints previous_prompt next_prompt
-      select_output copy_output
+      select_output copy_output command_palette
     ].freeze
     FONT_SIZES = (4..200)
 
@@ -96,6 +97,12 @@ module Obentou
 
     # -- Commands: for shells that mark their prompts ----------------------
 
+    # Those that have begun and are still in the history, oldest first.
+    def commands = @app.terminal.commands.map { |command| Command.new(@app.terminal, command) }
+
+    # The newest one, or nil.
+    def last_command = commands.last
+
     def previous_prompt
       prompt = prompt_rows.reverse_each.find { |row| row < screen.viewport_top }
       scroll(screen.viewport_top - prompt) if prompt
@@ -124,6 +131,17 @@ module Obentou
 
     def search = @app.search
     def hints = @app.hints
+    def command_palette = @app.command_palette
+
+    # Shows a list to pick from, and runs the block with the item that the user
+    # chooses. Nothing happens when the list is empty or the user leaves it.
+    def choose(items, title: "Choose", &block)
+      raise ArgumentError, "choose needs a list, not #{items.inspect}" unless items.is_a?(Enumerable)
+      raise ArgumentError, "choose needs a block" unless block
+
+      items = items.to_a
+      @app.choose(items, title, &block) unless items.empty?
+    end
 
     # -- The clipboard -----------------------------------------------------
 

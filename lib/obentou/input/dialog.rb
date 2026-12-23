@@ -37,6 +37,7 @@ module Obentou
       # As in Gpu::View.
       def bar = nil
       def labels = []
+      def list = []
       def highlights(_version) = []
     end
   end

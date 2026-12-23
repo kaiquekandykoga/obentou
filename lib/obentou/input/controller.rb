@@ -123,12 +123,28 @@ module Obentou
       def ask(kind, question, &) = show(Question.new(kind, question, &))
       def asks?(kind) = dialog.is_a?(Question) && dialog.kind == kind
 
+      # Runs the block with the value of the ListDialog::Entry that the user picks.
+      def choose(entries, title:, action: nil, &) = show(ListDialog.new(terminal, entries, title:, action:, &))
+
+      # Offers all that can be done, or closes the palette that is open.
+      def command_palette
+        if dialog&.action == :command_palette
+          dialog.again
+          return @app.redraw
+        end
+
+        choose(CommandPalette.new(@app).entries, title: "Commands", action: :command_palette) do |run|
+          @pointer.follow_viewport(&run)
+        end
+      end
+
       # Called in every round of the main loop.
       def step
         @app.redraw if dialog&.step
       end
 
       def labels = dialog&.labels || []
+      def list = dialog&.list || []
       # +version+ changes whenever the screen does.
       def highlights(version) = dialog&.highlights(version) || []
 
@@ -157,8 +173,9 @@ module Obentou
         true
       end
 
+      # Escape is the way out of every dialog, whatever it does elsewhere.
       def use_in_dialog(press, repeated)
-        case @app.binding_for(press)
+        case (@app.binding_for(press) unless press.key == :escape && press.modifiers.zero?)
         when :quit then @app.run_binding(press) unless repeated
         when :paste then paste
         when *dialog.action then dialog.again unless repeated
