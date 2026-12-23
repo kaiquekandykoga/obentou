@@ -133,9 +133,9 @@ still errors.
 
 ```ruby
 Obentou.configure do |config|
-  config.font "JetBrains Mono", size: 14, ligatures: true
-  config.theme :gruvbox
-  config.colors background: "#101010"
+  config.font "JetBrains Mono", size: 20, ligatures: true
+  config.theme :light
+  config.colors background: "#faf8f3"
 
   config.bind "ctrl+shift+l", :clear
   config.bind("ctrl+shift+g") { |terminal| terminal.send_text("git status\n") }
