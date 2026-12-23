@@ -6,6 +6,7 @@ Obentou.configure do |config|
   # -- Looks ---------------------------------------------------------------
   config.font nil, size: 14, line_height: 1.1, ligatures: true # nil: the font of the system
   config.theme :light                                          # or :obentou (dark), :solarized_dark, :gruvbox
+  # config.theme light: :light, dark: :obentou                 # follows the system
   config.colors cursor: "#c45a10", bright_blue: "#3270c2"
   config.window columns: 110, rows: 32, padding: 10
   config.cursor :bar, blink: true
@@ -16,6 +17,10 @@ Obentou.configure do |config|
   config.option_as_alt true
   config.env "EDITOR" => "vim"
   config.performance max_fps: 120, vsync: false
+  config.notifications when: :unfocused, after: 10 # or :always, :never; seconds of a command, or nil
+  config.command_marks true                        # exit status and duration beside the prompts
+  config.confirm_paste true                        # before several lines go to a program that could run them
+  config.confirm_quit true                         # while a program runs in the shell
 
   # -- Keys ----------------------------------------------------------------
   config.bind "ctrl+shift+l", :clear
@@ -28,10 +33,12 @@ Obentou.configure do |config|
     terminal.screenshot(File.expand_path("~/obentou-#{Time.now.strftime("%Y%m%d-%H%M%S")}.png"))
   end
 
+  # More for the hints to find. Without a block, the text is copied.
+  config.hint(/BUG-\d+/) { |terminal, text| terminal.open_link("https://bugs.example.com/#{text}") }
+
   # -- Events and timers ---------------------------------------------------
   config.on(:cwd) { |terminal, path| terminal.theme = path.include?("production") ? :obentou : :light }
+  config.on(:notification) { |_, title, body| warn "#{title}: #{body}" }
 
-  config.every(60 * 50) do |terminal|
-    terminal.display("\r\n\e[1;33m🍱 Time for a break.\e[0m\r\n")
-  end
+  config.every(60 * 50) { |terminal| terminal.display("\r\n\e[1;33m🍱 Time for a break.\e[0m\r\n") }
 end

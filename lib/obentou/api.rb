@@ -9,7 +9,8 @@ module Obentou
     # Actions that a key can be bound to by name.
     ACTIONS = %i[
       copy paste clear quit reload_config increase_font_size decrease_font_size reset_font_size scroll_page_up
-      scroll_page_down scroll_to_top scroll_to_bottom toggle_fullscreen
+      scroll_page_down scroll_to_top scroll_to_bottom toggle_fullscreen search hints previous_prompt next_prompt
+      select_output copy_output
     ].freeze
     FONT_SIZES = (4..200)
 
@@ -32,16 +33,16 @@ module Obentou
       @app.send_bytes(to_utf8(text))
     end
 
-    def paste(text = @app.clipboard)
-      text = to_utf8(text).dup.force_encoding(Encoding::UTF_8)
-      text = text.b unless text.valid_encoding?
-      # Control characters could run commands; a real tab or line is fine.
-      text = text.gsub(/\r\n?|\n/, "\r").delete("\0-\b\v\f\x0E-\x1F\x7F")
-      text = text.delete("\u0080-\u009F") if text.encoding == Encoding::UTF_8
-      return if text.empty?
+    # Without a text, this is the user, who may not know what the clipboard has.
+    def paste(text = nil)
+      return send_paste(clean_paste(text)) if text
 
-      show_input
-      @app.send_bytes(@app.terminal.mode?(:bracketed_paste) ? "\e[200~#{text}\e[201~" : text)
+      text = clean_paste(@app.clipboard)
+      return send_paste(text) unless @app.config.confirms_paste && text.include?("\r") && !bracketed_paste?
+
+      lines = text.chomp.count("\r") + 1
+      question = lines == 1 ? "Paste 1 line? It may run at once." : "Paste #{lines} lines? They may run at once."
+      @app.ask(:paste, "#{question}  return: paste   escape: cancel") { send_paste(text) }
     end
 
     def paste_path(path) = paste("#{path.valid_encoding? ? Shellwords.escape(path) : quote_bytes(path.b)} ")
@@ -93,6 +94,37 @@ module Obentou
     def scroll_to_top = scroll(screen.history.size)
     def scroll_to_bottom = scroll(-screen.history.size)
 
+    # -- Commands: for shells that mark their prompts ----------------------
+
+    def previous_prompt
+      prompt = prompt_rows.reverse_each.find { |row| row < screen.viewport_top }
+      scroll(screen.viewport_top - prompt) if prompt
+    end
+
+    def next_prompt
+      prompt = prompt_rows.find { |row| row > screen.viewport_top }
+      prompt ? scroll(screen.viewport_top - prompt) : scroll_to_bottom
+    end
+
+    # Selects what the last command that has ended has written.
+    def select_output
+      from, to = last_output
+      return unless from
+
+      @app.selection = Input::Selection.between(screen, from, to)
+      @app.redraw
+    end
+
+    def copy_output
+      from, to = last_output
+      copy(screen.text_between(from, to)) if from
+    end
+
+    # -- What takes the keyboard -------------------------------------------
+
+    def search = @app.search
+    def hints = @app.hints
+
     # -- The clipboard -----------------------------------------------------
 
     def selection = @app.selection&.text
@@ -114,7 +146,7 @@ module Obentou
     def reset_font_size = self.font_size = @app.config.font_size
 
     def theme=(name)
-      @app.terminal.palette.apply(@app.config.color_theme(Theme.fetch(name)))
+      @app.show_theme(Theme.fetch(name))
       @app.redraw
     end
 
@@ -143,11 +175,42 @@ module Obentou
       Api.report "cannot open #{address}: #{e.message}"
     end
 
+    # Shows a notification of the desktop. When there are many, some are dropped.
+    def notify(body, title: "obentou") = @app.notify(to_utf8(title.to_s), to_utf8(body.to_s))
+
     def toggle_fullscreen = @app.toggle_fullscreen
     def reload_config = @app.reload_config
     def quit = @app.quit
 
     private
+
+    def bracketed_paste? = @app.terminal.mode?(:bracketed_paste)
+
+    # Control characters could run commands; a real tab or line is fine.
+    def clean_paste(text)
+      text = to_utf8(text).dup.force_encoding(Encoding::UTF_8)
+      text = text.b unless text.valid_encoding?
+      text = text.gsub(/\r\n?|\n/, "\r").delete("\0-\b\v\f\x0E-\x1F\x7F")
+      text.encoding == Encoding::UTF_8 ? text.delete("\u0080-\u009F") : text
+    end
+
+    def send_paste(text)
+      return if text.empty?
+
+      show_input
+      @app.send_bytes(bracketed_paste? ? "\e[200~#{text}\e[201~" : text)
+    end
+
+    def prompt_rows = screen.commands.map { |command| command.prompt[0] }
+
+    # Where the output of the last command that has ended begins and ends, or
+    # nil. The history can have lost its first lines.
+    def last_output
+      commands = [*screen.commands, @app.terminal.last_command].compact.uniq
+      command = commands.reverse_each.find { |known| known.output && known.finish } or return
+      from = [command.output, [screen.base - screen.history.size, 0]].max
+      [from, command.finish] if (from <=> command.finish).negative?
+    end
 
     # Programs and the screen expect UTF-8. Bytes that are no text stay as they are.
     def to_utf8(text)

@@ -5,7 +5,12 @@ module Obentou
     # A key with its modifiers. +key+ is a symbol for named keys and a string
     # with the unshifted character for the others. +right_alt+ says that the Alt
     # among the modifiers can be AltGr, which chooses another character.
-    KeyPress = Data.define(:key, :modifiers, :right_alt)
+    #
+    # The other members are only for programs that ask for every detail: whether
+    # the key is on the keypad, the +locks+ that are on, the character of the
+    # same place on a US keyboard, or nil, and the character of the layout, which
+    # +key+ is not when a shortcut takes the US one.
+    KeyPress = Data.define(:key, :modifiers, :right_alt, :keypad, :locks, :us_key, :layout_key)
 
     class KeyPress
       # The values are the ones that escape sequences use.
@@ -13,6 +18,8 @@ module Obentou
       ALT = 2
       CTRL = 4
       SUPER = 8
+      CAPS_LOCK = 64
+      NUM_LOCK = 128
 
       MODIFIERS = {
         "shift" => SHIFT, "alt" => ALT, "option" => ALT, "opt" => ALT, "ctrl" => CTRL, "control" => CTRL,
@@ -25,6 +32,17 @@ module Obentou
         "right" => :right, "space" => " ", "plus" => "+", "minus" => "-", **(1..24).to_h { |n| ["f#{n}", :"f#{n}"] }
       }.freeze
 
+      # Keys that change what other keys do.
+      MODIFIER_KEYS = %i[
+        left_shift left_control left_alt left_super right_shift right_control right_alt right_super alt_gr
+        caps_lock num_lock scroll_lock
+      ].freeze
+      # Keys that only programs with a use for every key want to know about.
+      SILENT_KEYS = [
+        *MODIFIER_KEYS, :begin, :print_screen, :pause, :menu, :media_play, :media_stop, :media_next, :media_previous,
+        :lower_volume, :raise_volume, :mute_volume
+      ].freeze
+
       SDL_SCANCODE = 1 << 30
       SDL_CHARACTERS = { 8 => :backspace, 9 => :tab, 13 => :return, 27 => :escape, 127 => :delete }.freeze
       SDL_SCANCODES = {
@@ -33,12 +51,20 @@ module Obentou
         **(13..24).to_h { |n| [91 + n, :"f#{n}"] },
         # The keypad.
         84 => "/", 85 => "*", 86 => "-", 87 => "+", **(1..9).to_h { |n| [88 + n, n.to_s] }, 98 => "0", 99 => ".",
-        103 => "="
+        103 => "=",
+        # The silent ones.
+        57 => :caps_lock, 70 => :print_screen, 71 => :scroll_lock, 72 => :pause, 83 => :num_lock, 101 => :menu,
+        118 => :menu, 127 => :mute_volume, 128 => :raise_volume, 129 => :lower_volume, 224 => :left_control,
+        225 => :left_shift, 226 => :left_alt, 227 => :left_super, 228 => :right_control, 229 => :right_shift,
+        230 => :right_alt, 231 => :right_super, 257 => :alt_gr, 258 => :media_next, 259 => :media_previous,
+        260 => :media_stop, 261 => :media_play
       }.freeze
+      SDL_KEYPAD = [*84..99, 103].freeze
       SDL_NUM_LOCK = 0x1000
+      SDL_CAPS_LOCK = 0x2000
       # What the keypad does without Num Lock. A Mac has no such key.
       SDL_KEYPAD_MOVES = {
-        89 => :end, 90 => :down, 91 => :page_down, 92 => :left, 93 => nil, 94 => :right, 95 => :home, 96 => :up,
+        89 => :end, 90 => :down, 91 => :page_down, 92 => :left, 93 => :begin, 94 => :right, 95 => :home, 96 => :up,
         97 => :page_up, 98 => :insert, 99 => :delete
       }.freeze
       # The characters of a US keyboard by their place.
@@ -67,18 +93,31 @@ module Obentou
           new(key:, modifiers: bits)
         end
 
-        # Returns nil for keys that do nothing on their own. +scancode+ is the
-        # place of the key: shortcuts need it on keyboards without Latin letters.
+        # Returns nil for unknown keys. +scancode+ is the place of the key:
+        # shortcuts need it on keyboards without Latin letters.
         def from_sdl(symbol, state, scancode = nil, platform: Platform.current)
           modifiers = modifiers_from_sdl(state)
-          key = if symbol.anybits?(SDL_SCANCODE)
-                  num_lock = state.anybits?(SDL_NUM_LOCK) ^ modifiers.anybits?(SHIFT) # Shift turns it around.
-                  named_key(symbol ^ SDL_SCANCODE, num_lock: platform == :macos || num_lock)
+          num_lock = platform != :macos && state.anybits?(SDL_NUM_LOCK) # A Mac has none, whatever SDL says.
+          named = symbol.anybits?(SDL_SCANCODE)
+          key = if named
+                  # Shift turns Num Lock around.
+                  digits = platform == :macos || (num_lock ^ modifiers.anybits?(SHIFT))
+                  named_key(symbol ^ SDL_SCANCODE, num_lock: digits)
                 else
                   SDL_CHARACTERS[symbol] || (symbol.chr(Encoding::UTF_8) if symbol.between?(32, 0x10FFFF))
                 end
-          key = US_CHARACTERS.fetch(scancode, key) if modifiers.anybits?(CTRL | SUPER) && key.to_s.match?(OTHER_SCRIPT)
-          new(key:, modifiers:, right_alt: platform != :macos && state.anybits?(SDL_RIGHT_ALT)) if key
+          return unless key
+
+          us_key = US_CHARACTERS[scancode]
+          shortcut = us_key && modifiers.anybits?(CTRL | SUPER) && key.to_s.match?(OTHER_SCRIPT)
+          new(key: shortcut ? us_key : key, modifiers:, right_alt: platform != :macos && state.anybits?(SDL_RIGHT_ALT),
+              keypad: named && SDL_KEYPAD.include?(symbol ^ SDL_SCANCODE), us_key:, layout_key: key,
+              locks: (state.anybits?(SDL_CAPS_LOCK) ? CAPS_LOCK : 0) | (num_lock ? NUM_LOCK : 0))
+        end
+
+        # The sign or the capital of a character.
+        def shifted(character)
+          SHIFTED[character] || character.upcase.then { |capital| capital.length == 1 ? capital : character }
         end
 
         def modifiers_from_sdl(state)
@@ -93,15 +132,22 @@ module Obentou
         end
       end
 
-      def initialize(key:, modifiers:, right_alt: false) = super
+      def initialize(key:, modifiers:, right_alt: false, keypad: false, locks: 0, us_key: nil, layout_key: key) = super
+
+      # Bindings are looked up with a press: only the chord counts.
+      def ==(other)
+        other.is_a?(KeyPress) && key == other.key && modifiers == other.modifiers && right_alt == other.right_alt
+      end
+      alias eql? ==
+
+      def hash = [key, modifiers, right_alt].hash
+
+      def modifier? = MODIFIER_KEYS.include?(key)
+      def silent? = SILENT_KEYS.include?(key)
 
       # What the key types on a US keyboard, if it is no named key. The capital
       # of "ß" would be two letters.
-      def character
-        return key unless shift? && key.is_a?(String)
-
-        SHIFTED[key] || key.upcase.then { |capital| capital.length == 1 ? capital : key }
-      end
+      def character = shift? && key.is_a?(String) ? self.class.shifted(key) : key
 
       def shift? = modifiers.anybits?(SHIFT)
       def alt? = modifiers.anybits?(ALT)

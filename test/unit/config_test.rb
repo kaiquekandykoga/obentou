@@ -146,6 +146,15 @@ class ConfigTest < Test::Unit::TestCase
     assert_equal :paste, config.binding_for(Obentou::Input::KeyPress.parse(pressed))
   end
 
+  test "the locks, the keypad and the place of a key change nothing about its binding" do
+    config = Obentou::Config.new
+    config.bind("ctrl+5", :copy)
+    config.bind("ctrl+?", :paste)
+    keypad = Obentou::Input::KeyPress.from_sdl((1 << 30) | 93, 0x3040, 93)
+    slash = Obentou::Input::KeyPress.from_sdl("/".ord, 0x2041, 56)
+    assert_equal %i[copy paste], [config.binding_for(keypad), config.binding_for(slash)]
+  end
+
   test "a sign needs shift, and the other modifiers of its chord" do
     config = Obentou::Config.new
     config.bind("ctrl+?", :copy)
@@ -352,5 +361,56 @@ class ConfigTest < Test::Unit::TestCase
       FileUtils.mkdir_p(File.dirname(path))
       File.write(path, "")
     end
+  end
+end
+
+# Settings for what is shown and asked while programs run.
+class ConfigBehaviourTest < Test::Unit::TestCase
+  test "a theme can follow the system" do
+    config = Obentou::Config.new
+    assert_nil config.theme_pair
+    config.theme(light: :light, dark: "gruvbox")
+    config.colors(cursor: "#123456")
+    assert_equal %i[light dark], config.theme_pair.keys
+    dark = config.color_theme(config.theme_pair[:dark])
+    assert_equal [Obentou::Theme.fetch(:gruvbox).background, 0x123456], [dark.background, dark.cursor]
+    config.theme(:solarized_dark)
+    assert_nil config.theme_pair
+    assert_equal Obentou::Theme.fetch(:solarized_dark).background, config.color_theme.background
+  end
+
+  test "chooses when to show notifications" do
+    config = Obentou::Config.new
+    assert_equal [:unfocused, 10], [config.notify_when, config.notify_after]
+    config.notifications(when: "always", after: nil)
+    assert_equal [:always, nil], [config.notify_when, config.notify_after]
+  end
+
+  test "asks and marks commands unless it is told not to" do
+    config = Obentou::Config.new
+    assert_equal [true] * 3, [config.confirms_paste, config.confirms_quit, config.marks_commands]
+    config.confirm_paste false
+    config.confirm_quit false
+    config.command_marks false
+    assert_equal [false] * 3, [config.confirms_paste, config.confirms_quit, config.marks_commands]
+  end
+
+  test "keeps patterns for hints" do
+    config = Obentou::Config.new
+    block = proc {}
+    config.hint(/BUG-\d+/, &block)
+    config.hint(/x/)
+    assert_equal({ /BUG-\d+/ => block, /x/ => nil }, config.hints)
+  end
+
+  data("half a theme" => ["theme(dark: :gruvbox)", /light and a dark/],
+       "no theme" => ["theme", /name of a theme/], "two kinds" => ["theme(:light, dark: :gruvbox)", /name of a theme/],
+       "an unknown theme" => ["theme(light: :light, dark: :nope)", /unknown theme: nope/],
+       "a time" => ["notifications(when: :sometimes)", /sometimes.*unfocused, always, never/],
+       "seconds" => ["notifications(after: -1)", /-1 is not a number/],
+       "a pattern" => ["hint(\"x\") { }", /regular expression, not "x"/])
+  test "explains a mistake in the new settings" do |(setting, message)|
+    error = assert_raise(ArgumentError) { Obentou::Config.new.instance_eval(setting) }
+    assert_match message, error.message
   end
 end

@@ -1,0 +1,331 @@
+# frozen_string_literal: true
+
+require "test_helper"
+require_relative "controller_fakes"
+
+# What takes the keyboard away from the program: the search, the hints and questions.
+class DialogsTest < Test::Unit::TestCase
+  KeyPress = Obentou::Input::KeyPress
+
+  setup do
+    @config = Obentou::Config.new
+    @config.option_as_alt(true)
+    @config.bind("ctrl+shift+f", :search)
+    @config.bind("ctrl+shift+q", :quit)
+    @config.bind("ctrl+shift+v", :paste)
+    @config.bind("ctrl+shift+k", :clear)
+    terminal("one bento\r\ntwo\r\nthree bento\r\nfour\r\nfive")
+  end
+
+  def terminal(text, cols: 60, rows: 3)
+    @terminal = Obentou::Terminal.new(cols:, rows:)
+    @terminal.set_cell_size(10, 20)
+    @terminal.feed(text)
+    @app = ControllerFakes::FakeApp.new(@terminal, @config)
+    @input = Obentou::Input::Controller.new(@app)
+  end
+
+  def press(chord, text = nil, action: :press)
+    @input.start_batch
+    @input.key(KeyPress.parse(chord), action)
+    @input.text(text) if text
+    @input.end_batch
+    finish
+  end
+
+  def type(text)
+    text.each_char { |char| press(char == " " ? "space" : char, char) }
+  end
+
+  def finish
+    1000.times { @input.dialog&.waiting? ? @input.step : break }
+  end
+
+  def search(text = "")
+    @input.search
+    type(text)
+    finish
+  end
+
+  def bar = @input.dialog&.bar
+
+  # -- Search
+
+  test "a search shows what is typed, and the program gets nothing" do
+    [0, 31].each do |flags|
+      @terminal.feed("\e[=#{flags}u")
+      search("bento")
+      press("up")
+      press("ctrl+c", "c")
+      press("f5")
+      assert_equal 11, bar[1]
+      assert_match(/\AFind: bento/, bar[0])
+      press("escape")
+      assert_nil @input.dialog
+      press("escape", action: :repeat)
+      press("escape", action: :release)
+      assert_empty @app.sent
+    end
+  end
+
+  test "goes to older and newer matches, and says when it went around" do
+    search("bento")
+    assert_equal [2, 6], @input.dialog.current
+    press("return")
+    assert_equal [0, 4], @input.dialog.current
+    assert_equal 0, @terminal.screen.viewport_top
+    assert_not_match(/went on/, bar[0])
+    press("up")
+    assert_equal [2, 6], @input.dialog.current
+    assert_match(/went on from the end/, bar[0])
+    press("down")
+    assert_equal [0, 4], @input.dialog.current
+    assert_match(/went on from the start/, bar[0])
+    press("shift+return")
+    assert_equal [2, 6], @input.dialog.current
+    press("ctrl+shift+f")
+    assert_equal [0, 4], @input.dialog.current
+  end
+
+  test "closing keeps the position, and the next search offers the last text" do
+    search("bento")
+    press("return")
+    press("escape")
+    assert_equal 0, @terminal.screen.viewport_top
+    search
+    assert_match(/\AFind: bento/, bar[0])
+    assert_not_nil @input.dialog.current
+    type("two")
+    assert_match(/\AFind: two\b/, bar[0])
+    press("escape")
+    search
+    press("backspace")
+    assert_equal ["Find: ", 6], bar
+  end
+
+  test "says that there is no match, and why" do
+    search("sushi")
+    assert_match(/\AFind: sushi +no match\z/, bar[0])
+    press("ctrl+r")
+    assert_match(/\AFind regexp: sushi +no match\z/, bar[0])
+    type("(")
+    assert_match(/\AFind regexp: sushi\( +end pattern/, bar[0])
+    press("backspace")
+    4.times { press("backspace") }
+    assert_match(/\AFind regexp: s\z/, bar[0].sub(/ +no match\z/, ""))
+    press("ctrl+u")
+    type("t.o")
+    assert_equal [1, 0], @input.dialog.current
+  end
+
+  test "removes whole characters" do
+    search("ae\u0301")
+    press("backspace")
+    assert_match(/\AFind: a\b/, bar[0])
+    type("弁")
+    assert_equal 9, bar[1]
+  end
+
+  test "pasted text is one short line" do
+    search
+    @app.clipboard = "ben\nto\e[1m\u0085x\r\n"
+    press("ctrl+shift+v")
+    assert_match(/\AFind: ben to \[1m x(?: +no match)?\z/, bar[0])
+    press("ctrl+u")
+    @app.clipboard = "y" * 10_000
+    press("ctrl+shift+v")
+    assert_equal 300, bar[0].count("y")
+    type("z")
+    assert_equal 0, bar[0].count("z")
+    @app.clipboard = "a\xFF"
+    press("ctrl+u")
+    press("ctrl+shift+v")
+    assert_true bar[0].valid_encoding?
+    assert_empty @app.sent
+  end
+
+  test "an input method writes into the search" do
+    terminal("弁当")
+    search
+    press("k")
+    @input.preedit = "べん"
+    press("return")
+    assert_not_nil @input.dialog
+    @input.preedit = ""
+    @input.text("弁当")
+    finish
+    assert_equal [0, 0], @input.dialog.current
+  end
+
+  test "other bindings wait, except the one that quits" do
+    search("a")
+    press("ctrl+shift+k")
+    assert_empty @app.bound
+    press("ctrl+shift+q")
+    press("ctrl+shift+q", action: :repeat)
+    assert_equal [:quit], @app.bound
+  end
+
+  test "highlights are computed again only when something has changed" do
+    search("bento")
+    first = @input.highlights(1)
+    assert_equal [[0, 6, 5, :current]], first
+    assert_same first, @input.highlights(1)
+    @terminal.feed("\r\nbento")
+    assert_equal [[2, 0, 5, :match]], @input.highlights(2)
+  end
+
+  test "a match is not left under the bar" do
+    terminal((["x"] * 20).insert(10, "bento").join("\r\n"), rows: 5)
+    @terminal.screen.scroll_viewport(20)
+    @terminal.screen.scroll_viewport(-6) # The match is in the last visible row.
+    search("bento")
+    row = @input.dialog.current[0] - @terminal.screen.viewport_top
+    assert_operator row, :<, 4
+  end
+
+  test "says when the bar covers the match, because nothing is below it" do
+    terminal("a\r\nb\r\nbento")
+    search("bento")
+    assert_match(/\AFind: bento +in the last line, under this bar\z/, bar[0])
+  end
+
+  test "the search goes on when a program changes the screen" do
+    search("bento")
+    @terminal.feed("\e[?1049h\e[Hbento")
+    @input.step
+    finish
+    assert_equal [[0, 0, 5, :current]], @input.highlights(1)
+  end
+
+  test "the mouse belongs to the terminal while a dialog is open" do
+    @terminal.feed("\e[?1000h\e[?1006h")
+    search("a")
+    @input.mouse_down(:left, 5, 5, 1, 0)
+    @input.mouse_up(:left, 5, 5, 0)
+    @input.mouse_down(:middle, 5, 5, 1, 0)
+    assert_empty @app.sent
+    assert_match(/afrom the clipboard/, bar[0])
+  end
+
+  # -- Hints
+
+  test "a label opens a link and copies the rest" do
+    terminal("https://e.com/a\r\nlib/a.rb:12")
+    @input.hints
+    assert_equal [[1, 0, "a", :hint], [0, 0, "s", :hint]], @input.labels
+    press("a", "a")
+    assert_equal [[:copy, "lib/a.rb:12"]], @app.api.calls
+    assert_nil @input.dialog
+    press("a", "a", action: :repeat)
+    @input.hints
+    press("s", "s")
+    assert_equal "https://e.com/a", @app.api.calls.last
+    assert_empty @app.sent
+  end
+
+  test "a pattern of the configuration runs its block, or is copied" do
+    seen = []
+    @config.hint(/BUG-\d+/) { |terminal, text| seen << [terminal, text] }
+    @config.hint(/x+/)
+    terminal("BUG-12\r\nxxx")
+    @input.hints
+    press("s")
+    assert_equal [[@app.api, "BUG-12"]], seen
+    @input.hints
+    press("a")
+    assert_equal [[:copy, "xxx"]], @app.api.calls
+  end
+
+  test "typed letters leave fewer labels, and backspace brings them back" do
+    terminal((1..12).map { |number| "a/#{number}x" }.join(" "), cols: 100)
+    @input.hints
+    all = @input.labels
+    long = all.map { |label| label[2] }.find { |label| label.length == 2 }
+    press(long[0], long[0])
+    assert_operator @input.labels.size, :<, all.size
+    press("backspace")
+    assert_equal all, @input.labels
+    press("ctrl+#{long[0]}")
+    assert_equal all, @input.labels
+    press("escape")
+    assert_empty @input.labels
+  end
+
+  test "nothing opens when there is nothing to choose" do
+    terminal("nothing here")
+    @input.hints
+    assert_nil @input.dialog
+    type("a")
+    assert_equal "a", @app.sent
+  end
+
+  data("scrolls" => proc { feed("\r\nmore") }, "is scrolled" => proc { screen.scroll_viewport(1) },
+       "has another size" => proc { resize(50, 3) }, "is another one" => proc { feed("\e[?1049h") })
+  test "the hints close when the screen" do |change|
+    terminal("1\r\n2\r\n3\r\n4\r\na/b")
+    @input.hints
+    assert_not_nil @input.dialog
+    @terminal.instance_eval(&change)
+    @input.step
+    assert_nil @input.dialog
+  end
+
+  test "labels are chosen by the place of a key without Latin letters" do
+    terminal("a/b")
+    @input.hints
+    @input.key(KeyPress.from_sdl("ф".ord, 0, 4))
+    assert_equal [[:copy, "a/b"]], @app.api.calls
+  end
+
+  # -- Questions
+
+  def ask(kind = :paste)
+    @answers = []
+    @input.ask(kind, "Sure?") { @answers << kind }
+  end
+
+  test "return says yes and escape says no" do
+    ask
+    assert_equal ["Sure?", nil], bar
+    type("yes")
+    press("return")
+    assert_equal [:paste], @answers
+    assert_nil @input.dialog
+    ask
+    press("escape")
+    assert_equal [[], nil], [@answers, @input.dialog]
+    assert_empty @app.sent
+  end
+
+  # The key that closes a question can still be held.
+  test "a held return is no answer, and does not go to the program after one" do
+    press("return")
+    @app.sent.clear
+    ask
+    press("return", action: :repeat)
+    assert_empty @answers
+    press("return")
+    press("return", action: :repeat)
+    assert_equal [[:paste], ""], [@answers, @app.sent]
+    press("return")
+    assert_equal "\r", @app.sent
+  end
+
+  test "knows what it asks" do
+    ask(:quit)
+    assert_equal [true, false], [@input.asks?(:quit), @input.asks?(:paste)]
+    press("escape")
+    assert_false @input.asks?(:quit)
+  end
+
+  test "the program learns that the keys are up when something else takes them" do
+    @terminal.feed("\e[=31u")
+    @input.key(KeyPress.parse("up"))
+    @app.sent.clear
+    ask
+    assert_equal "\e[1;1:3A", @app.sent
+    press("up", action: :release)
+    assert_equal "\e[1;1:3A", @app.sent
+  end
+end

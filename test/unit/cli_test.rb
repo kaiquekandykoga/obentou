@@ -202,6 +202,40 @@ class CliTest < Test::Unit::TestCase
     assert_match(/No such file.*--help/, @errors.string)
   end
 
+  data("zsh" => "precmd_functions", "bash" => "PROMPT_COMMAND")
+  test "prints the integration of a shell" do |content|
+    assert_equal 0, run_cli("shell-integration", data_label)
+    assert_include @output.string, content
+    assert_include @output.string, "obentou shell-integration #{data_label}"
+    assert_empty @errors.string
+  end
+
+  # The output is meant for the shell, which has to ignore this.
+  test "says that fish needs no integration" do
+    assert_equal 0, run_cli("shell-integration", "fish")
+    assert_match(/\A# fish 4 .*\n\z/, @output.string)
+  end
+
+  data("another shell" => %w[tcsh], "a path" => %w[../cli], "nothing" => [], "two" => %w[zsh bash])
+  test "reports a shell without an integration" do |shells|
+    assert_equal 1, run_cli("shell-integration", *shells)
+    assert_empty @output.string
+    assert_match(/\Aobentou: shell-integration needs one of zsh, bash, fish\b.*\n\z/, @errors.string)
+  end
+
+  test "shell-integration has help, and the help of the program names it" do
+    assert_equal 0, run_cli("shell-integration", "--help")
+    assert_match(/Usage: obentou shell-integration/, @output.string)
+    assert_equal 0, run_cli("--help")
+    assert_match(/obentou shell-integration/, @output.string)
+  end
+
+  test "the package has the scripts for the shells" do
+    root = File.expand_path("../..", __dir__)
+    files = Dir.chdir(root) { Gem::Specification.load("obentou.gemspec").files }
+    %w[zsh bash].each { |shell| assert_include files, "lib/obentou/shell_integration/obentou.#{shell}" }
+  end
+
   private
 
   def with_config_home

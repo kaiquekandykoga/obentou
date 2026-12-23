@@ -15,7 +15,12 @@ module Obentou
     # and there is something before it.
     IMAGE_LIMIT = (Parser::STRING_LIMIT - 1024) / 4 * 3
 
-    def initialize(arguments, output: $stdout, errors: $stderr, app: App)
+    SHELLS = %w[zsh bash fish].freeze
+    # The output is evaluated by the shell.
+    FISH = "# fish 4 and newer mark their prompts themselves: there is nothing to do."
+
+    # Without +app+, the application is loaded when it is needed.
+    def initialize(arguments, output: $stdout, errors: $stderr, app: nil)
       @arguments = arguments.dup
       @output = output
       @errors = errors
@@ -26,6 +31,7 @@ module Obentou
     def run
       case @arguments.first
       when "icat" then show_images(@arguments.drop(1))
+      when "shell-integration" then print_shell_integration(@arguments.drop(1))
       when "doctor" then Doctor.new(@output).run
       else run_terminal
       end
@@ -46,7 +52,7 @@ module Obentou
       parse_options
       return 0 if @finished
 
-      @app.new(load_config) { load_config }.run
+      (@app || App).new(load_config) { load_config }.run
     end
 
     def load_config
@@ -88,6 +94,7 @@ module Obentou
       OptionParser.new do |options|
         options.banner = "Usage: obentou [options] [--] [command]\n       " \
                          "obentou icat FILE...    show images in the terminal\n       " \
+                         "obentou shell-integration SHELL    mark prompts and commands, for zsh and bash\n       " \
                          "obentou doctor          check the system libraries"
         options.separator ""
         options.on("-c", "--config FILE", "read this configuration file") { |path| choose_config(path) }
@@ -112,18 +119,29 @@ module Obentou
       @finished = true
     end
 
+    def print_shell_integration(arguments)
+      parser = help_parser("Usage: obentou shell-integration zsh|bash    show what the shell has to run\n\n" \
+                           "At the end of ~/.zshrc or ~/.bashrc: eval \"$(obentou shell-integration zsh)\"")
+      shell, *others = parse(parser, :permute, arguments)
+      return 0 if @finished
+      raise Error, "shell-integration needs one of #{SHELLS.join(", ")}" if others.any? || !SHELLS.include?(shell)
+
+      @output.puts shell == "fish" ? FISH : File.read("#{__dir__}/shell_integration/obentou.#{shell}")
+      0
+    end
+
     # As with cat, a file that cannot be read does not hide the others.
     def show_images(arguments)
-      paths = parse(image_parser, :permute, arguments)
+      paths = parse(help_parser("Usage: obentou icat FILE...    show images in the terminal"), :permute, arguments)
       return 0 if @finished
       raise Error, "icat needs at least one file" if paths.empty?
 
       paths.map { |path| show_image(path) }.all? ? 0 : 1
     end
 
-    def image_parser
+    def help_parser(banner)
       OptionParser.new do |options|
-        options.banner = "Usage: obentou icat FILE...    show images in the terminal"
+        options.banner = banner
         options.on("-h", "--help", "show this help") { finish(options.to_s) }
       end
     end

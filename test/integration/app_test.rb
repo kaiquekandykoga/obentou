@@ -406,7 +406,7 @@ class AppInputTest < Test::Unit::TestCase
         press = Obentou::Input::KeyPress.new(key: "q", modifiers: Obentou::Input::KeyPress::ALT, right_alt: true)
         @app.config.option_as_alt(true)
         deliver(key_event("a"), text_event("a"))
-        @batches << [[:key, press], [:text, "@"]] << [[:key, press]]
+        @batches << [[:key, press, :press], [:text, "@"]] << [[:key, press, :press]]
         quit_when(terminal) { (text = terminal.text).include?("q") }
       end
     end
@@ -645,5 +645,338 @@ class AppChangesTest < Test::Unit::TestCase
     end
     assert_equal [[2, 1]], hooks
     assert_equal [1, true], [resizes.size, kept]
+  end
+end
+
+# What lies over the terminal and takes the keyboard.
+class AppDialogsTest < Test::Unit::TestCase
+  include AppHelpers
+
+  LEFT_CTRL = 0x40
+  ESCAPE = 27
+
+  # What SDL reports for typed text: a key and its text for each character.
+  def typed(text) = text.each_char.flat_map { |char| [key_event(char), text_event(char)] }
+
+  # Nothing of these tests touches the clipboard of the user.
+  def use_clipboard(text = "")
+    copied = []
+    window.define_singleton_method(:clipboard) { text }
+    window.define_singleton_method(:clipboard=) { |value| copied << value }
+    copied
+  end
+
+  def view = @app.send(:view)
+  def bar = view.bar&.first.to_s
+
+  # What the button of the window does.
+  def end_window
+    deliver
+    @batches << [[:quit]]
+  end
+
+  # Runs the parts one after the other, each when the program is ready for it.
+  def script(terminal, *parts)
+    terminal.after(10, &:quit)
+    look = proc do
+      ready, action = parts.first
+      if ready.nil? || ready.call
+        parts.shift
+        action.call
+      end
+      terminal.after(0.03, &look) if parts.any?
+    end
+    terminal.after(0.03, &look)
+  end
+
+  test "searches the history, and the program gets none of the keys" do
+    seen = {}
+    run_app("/bin/sh", "-c", "echo bento; seq 1 40; printf 'ready '; exec cat -v") do |config|
+      config.bind("ctrl+f", :search)
+      config.on(:start) do |terminal|
+        script(
+          terminal,
+          [-> { terminal.text.include?("ready") }, lambda {
+            deliver(key_event("f", modifiers: LEFT_CTRL))
+            deliver(*typed("bento"))
+          }],
+          [-> { view.highlights.any? }, lambda {
+            seen.update(bar:, highlights: view.highlights, text: terminal.text.lines.first.strip, cursor: view.cursor)
+            deliver(key_event(ESCAPE), text_event("\e"))
+            deliver(*typed("x"))
+          }],
+          [-> { terminal.text.include?("ready x") }, lambda {
+            seen.update(after: terminal.text.lines.last.strip, closed: view.bar.nil?)
+            terminal.quit
+          }]
+        )
+      end
+    end
+    assert_equal({ bar: "Find: bento", highlights: [[0, 0, 5, :current]], text: "bento", cursor: false,
+                   after: "ready x", closed: true }, seen)
+  end
+
+  test "a search through a long history keeps the program going" do
+    seen = nil
+    run_app("/bin/sh", "-c", "seq 1 60000; printf 'ready '; exec cat") do |config|
+      config.scrollback 100_000
+      config.on(:start) do |terminal|
+        script(terminal,
+               [-> { terminal.text.include?("ready") }, lambda {
+                 terminal.search
+                 deliver(*typed("bento"))
+                 terminal.after(0.05) { terminal.send_text("lunch\n") }
+               }],
+               [-> { terminal.text.scan("lunch").size == 2 && bar.include?("no match") }, lambda {
+                 seen = true
+                 terminal.quit
+               }])
+      end
+    end
+    assert_true seen
+  end
+
+  test "a label copies its text" do
+    copied = labels = left = nil
+    run_app("/bin/sh", "-c", "printf 'lib/a.rb:12 ready'; exec cat") do |config|
+      config.bind("ctrl+o", :hints)
+      config.on(:start) do |terminal|
+        copied = use_clipboard
+        script(terminal,
+               [-> { terminal.text.include?("ready") }, -> { deliver(key_event("o", modifiers: LEFT_CTRL)) }],
+               [-> { view.labels.any? }, lambda {
+                 labels = view.labels
+                 deliver(*typed("a"))
+               }],
+               [-> { copied.any? }, lambda {
+                 left = [view.labels, terminal.text.strip]
+                 terminal.quit
+               }])
+      end
+    end
+    assert_equal [[0, 0, "a", :hint]], labels
+    assert_equal ["lib/a.rb:12"], copied
+    assert_equal [[], "lib/a.rb:12 ready"], left
+  end
+
+  test "asks before it pastes lines" do
+    question = before = text = nil
+    run_app("/bin/cat") do |config|
+      config.bind("ctrl+v", :paste)
+      config.on(:start) do |terminal|
+        use_clipboard("one\ntwo\n")
+        script(terminal,
+               [nil, -> { deliver(key_event("v", modifiers: LEFT_CTRL)) }],
+               [-> { view.bar }, lambda {
+                 question = bar
+                 before = terminal.text.strip
+                 deliver(key_event("\r"))
+               }],
+               [-> { terminal.text.scan("two").size == 2 }, lambda {
+                 text = terminal.text
+                 terminal.quit
+               }])
+      end
+    end
+    assert_equal "Paste 2 lines? They may run at once.  return: paste   escape: cancel", question
+    assert_equal ["", "one\ntwo\none\ntwo"], [before, text.strip]
+  end
+
+  test "asks before it quits while a shell runs a program" do
+    questions = []
+    status = run_app("/bin/sh", "-i") do |config|
+      config.env("PS1" => "ready> ", "ENV" => nil)
+      config.bind("ctrl+q", :quit)
+      config.on(:start) do |terminal|
+        session = @app.instance_variable_get(:@session)
+        script(terminal,
+               [-> { terminal.text.include?("ready>") }, -> { terminal.send_text("sleep 20\n") }],
+               [-> { session.busy? }, -> { end_window }],
+               [-> { view.bar }, lambda {
+                 questions << bar
+                 deliver(key_event(ESCAPE))
+               }],
+               # As on a Mac, where the menu reports the key too.
+               [-> { view.bar.nil? }, lambda {
+                 deliver(key_event("q", modifiers: LEFT_CTRL))
+                 @batches.last << [:quit]
+               }],
+               [-> { view.bar }, lambda {
+                 questions << bar
+                 end_window
+               }])
+      end
+    end
+    assert_equal ["A program is still running.  return: quit   escape: cancel"] * 2, questions
+    assert_equal 0, status
+  end
+
+  test "ends when the program ends while it asks" do
+    asked = nil
+    run_app("/bin/sh", "-c", "sleep 0.3") do |config|
+      config.on(:start) { @app.ask(:quit, "Sure?") { flunk } }
+      config.on(:exit) { asked = view.bar }
+    end
+    assert_equal ["Sure?", nil], asked
+  end
+
+  test "goes to the prompts that a program marks, and shows how commands ended" do
+    seen = {}
+    commands = "for i in 1 2 3; do " \
+               "printf '\\033]133;A\\007$ \\033]133;B\\007run %s\\n\\033]133;C\\007' $i; seq 1 12; " \
+               "printf '\\033]133;D;%s\\007' $((i - 1)); done; printf 'ready '; exec cat"
+    run_app("/bin/sh", "-c", commands) do |config|
+      config.bind("ctrl+p", :previous_prompt)
+      config.on(:start) do |terminal|
+        script(terminal,
+               [-> { terminal.text.include?("ready") }, -> { deliver(*[key_event("p", modifiers: LEFT_CTRL)] * 2) }],
+               [-> { terminal.text.start_with?("$ run 2") }, lambda {
+                 seen.update(marks: view.marks, labels: view.labels)
+                 @app.config.command_marks false
+                 seen.update(without: [view.marks, view.labels])
+                 terminal.quit
+               }])
+      end
+    end
+    assert_equal({ marks: [[0, :failed]], labels: [[0, 34, "exit 1", :note]], without: [[], []] }, seen)
+  end
+
+  test "the input method is where the user writes in the bar" do
+    area = cell = nil
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        window.define_singleton_method(:scale) { 1.0 }
+        window.define_singleton_method(:text_area=) { |value| area = value }
+        terminal.search
+        @app.send(:draw)
+        cell = [@app.terminal.cell_width, @app.terminal.cell_height]
+        terminal.quit
+      end
+    end
+    assert_equal [6 * cell[0], 9 * cell[1], *cell], area
+  end
+end
+
+# What programs can ask for besides text.
+class AppProtocolsTest < Test::Unit::TestCase
+  include AppHelpers
+
+  KEY_UP = Obentou::Window::KEY_UP
+
+  def key_up(character) = key_event(character).tap { |event| event[0, 4] = [KEY_UP].pack("L") }
+
+  test "a program that asks for all keys gets each of them once" do
+    text = nil
+    run_app("/bin/sh", "-c", "stty raw -echo; printf '\\033[>31uready '; exec cat -v") do |config|
+      config.on(:start) do |terminal|
+        terminal.after(0.3) do
+          deliver(key_event("a"), text_event("a"))
+          deliver(key_up("a"), key_event("\r"), key_up("\r"))
+          deliver(text_event("é"))
+        end
+        quit_when(terminal) { (text = terminal.text.delete("\n")).include?("233u") }
+      end
+    end
+    assert_equal "ready ^[[97;;97u^[[97;1:3u^[[13u^[[13;1:3u^[[0;;233u", text.strip
+  end
+
+  test "a key that is held when the focus goes away is released" do
+    sent = []
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        @app.terminal.feed("\e[=11u")
+        @app.define_singleton_method(:send_bytes) { |bytes| sent << bytes }
+        deliver(key_event("\r"))
+        @batches << [[:focus, false]]
+        deliver(key_up("\r"))
+        terminal.after(0.2, &:quit)
+      end
+    end
+    assert_equal ["\e[13u", "\e[13;1:3u"], sent
+  end
+
+  test "reports the size after a change to a program that wants to know" do
+    sent = []
+    cell = nil
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        app = @app
+        app.instance_variable_get(:@session).define_singleton_method(:write) { |bytes| sent << bytes }
+        app.terminal.feed("\e[?2048h")
+        fix_window { app.send(:grid_size, 30, 8) }
+        sent.clear
+        2.times { app.send(:fit_grid) }
+        cell = [8 * app.terminal.cell_height, 30 * app.terminal.cell_width]
+        terminal.quit
+      end
+    end
+    assert_equal ["\e[48;8;30;#{cell.join(";")}t"], sent
+  end
+
+  test "a progress that nobody goes on with disappears" do
+    shown = []
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        [[0, "\e]9;4;3\a"], [14, "x"], [16, "y"], [17, "\e]9;4;1;40\a"], [18, "\e]9;4;0\a"]].each do |time, output|
+          output_at(time, output)
+          shown << @app.send(:view).progress
+        end
+        terminal.quit
+      end
+    end
+    assert_equal [[:indeterminate, nil], [:indeterminate, nil], nil, [:normal, 40], nil], shown
+  end
+
+  test "programs and scripts show notifications" do
+    shown = []
+    hooks = []
+    run_app("/bin/sh", "-c", "sleep 0.2; printf '\\033]777;notify;lunch;is ready\\007'; sleep 0.2") do |config|
+      config.notifications when: :always
+      config.on(:notification) { |_, *arguments| hooks << arguments }
+      config.on(:start) do |terminal|
+        notifier = Object.new
+        notifier.define_singleton_method(:notify) { |*arguments| shown << arguments }
+        @app.instance_variable_set(:@alerts, Obentou::Alerts.new(@app, notifier:))
+        terminal.notify("hello")
+      end
+    end
+    assert_equal [%w[obentou hello], ["lunch", "is ready"]], shown
+    assert_equal [["lunch", "is ready"]], hooks
+  end
+
+  test "the theme follows the system while it runs" do
+    colors = []
+    with_appearance do |changes|
+      run_app("/bin/cat") do |config|
+        config.theme(light: :light, dark: :gruvbox)
+        config.on(:start) do |terminal|
+          colors << @app.terminal.palette.background
+          changes << :light
+          @app.send(:step)
+          colors << @app.terminal.palette.background
+          terminal.quit
+        end
+      end
+    end
+    assert_equal(%i[gruvbox light].map { |name| Obentou::Theme.fetch(name).background }, colors)
+  end
+
+  private
+
+  # The system is dark at first, and then what is written into the list.
+  def with_appearance
+    schemes = [:dark]
+    source = Struct.new(:schemes) do
+      def look = nil
+      def scheme = schemes.last
+      def interval = 0
+      def close = nil
+    end
+    appearance = Obentou::Appearance
+    original = appearance.method(:system_source)
+    appearance.define_singleton_method(:system_source) { source.new(schemes) }
+    yield schemes
+  ensure
+    appearance.define_singleton_method(:system_source, original)
   end
 end

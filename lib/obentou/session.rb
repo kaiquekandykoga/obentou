@@ -53,6 +53,14 @@ module Obentou
         nil # Lines can still be edited, byte by byte.
       end
 
+      # The function that tells which process group is in the foreground, or nil.
+      def foreground_function
+        @foreground_function ||=
+          Fiddle::Function.new(Fiddle.dlopen(nil)["tcgetpgrp"], [Fiddle::TYPE_INT], Fiddle::TYPE_INT)
+      rescue Fiddle::DLError
+        nil
+      end
+
       private
 
       # The system looks for a name without a directory.
@@ -85,6 +93,17 @@ module Obentou
 
     # True when the program has ended. There can still be output to take.
     def closed? = @closed
+
+    # Whether the program, such as a shell, has started another one that uses
+    # the terminal now. False when the system does not tell.
+    def busy?
+      return false if @closed || @reading.closed?
+
+      group = self.class.foreground_function&.call(@reading.fileno)
+      !group.nil? && group.positive? && group != @pid
+    rescue IOError
+      false # The program has just ended.
+    end
 
     # Returns nil when the program still runs, and 128 more than the signal when
     # one ended it, as shells do. The end of its output is noticed a little

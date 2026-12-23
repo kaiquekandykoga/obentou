@@ -14,8 +14,12 @@ Ruby talks directly to SDL2, OpenGL and FreeType.
   always connects.
 - **Inline graphics and media.** The kitty, iTerm2 and sixel protocols, PNG, and animated GIF.
 - **Ruby all the way.** Settings, key bindings, hooks and timers are Ruby code that you can reload while it runs.
-- **The rest.** Scrollback that rewraps, mouse support, hyperlinks, bracketed paste, input methods and synchronized
-  updates.
+- **Find and act with the keyboard.** Search the scrollback, also with regular expressions. Hints put a label on every
+  link, path, git hash and IP address: type it to open or copy.
+- **Knows your commands.** Jump from prompt to prompt, copy the output of a command, see its exit status and duration,
+  click to move the cursor, and get a notification when a long one ends.
+- **The rest.** Scrollback that rewraps, mouse support, hyperlinks, input methods, synchronized updates, the kitty
+  keyboard protocol, progress bars, a theme that follows the system, and questions before a risky paste or quit.
 
 ## Installation
 
@@ -62,8 +66,28 @@ obentou icat picture.png     # show an image, inside the terminal
 | Reload the configuration | `cmd+shift+r`          | `ctrl+shift+r`                    |
 | Full screen              | `ctrl+cmd+f`           | `f11`                             |
 | Quit                     | `cmd+q`                | `ctrl+shift+q`                    |
+| Search                   | `cmd+f`                | `ctrl+shift+f`                    |
+| Hints                    | `cmd+shift+o`          | `ctrl+shift+o`                    |
+| Previous, next prompt    | `cmd+up`, `cmd+down`   | `ctrl+shift+up`, `ctrl+shift+down` |
+| Select the last output   | `cmd+shift+a`          | `ctrl+shift+a`                    |
+| Copy the last output     | `cmd+shift+c`          | bind `copy_output`                |
 | Open a link              | `cmd+click`            | `ctrl+click`                      |
 | Scroll                   | `shift+pageup`, `shift+pagedown`, `shift+home`, `shift+end` | the same     |
+
+While you search, `return` and `up` go to older matches, `shift+return` and `down` to newer ones, and `ctrl+r` turns
+regular expressions on and off. `escape` closes the search, the hints and every question.
+
+### Shell integration
+
+Prompts, exit statuses and notifications about commands need a shell that marks them. fish 4 does so by itself. For the
+others, add a line at the end of the file; it does nothing in other terminals.
+
+```sh
+eval "$(obentou shell-integration zsh)"     # in ~/.zshrc
+eval "$(obentou shell-integration bash)"    # in ~/.bashrc
+```
+
+Exit status, duration and output need bash 4.4 or newer: the bash of macOS only marks its prompts.
 
 ## Configuration and scripting
 
@@ -84,23 +108,32 @@ Obentou.configure do |config|
 end
 ```
 
-The default theme is `:light`. The others are `:obentou` (dark), `:solarized_dark` and `:gruvbox`.
+The default theme is `:light`. The others are `:obentou` (dark), `:solarized_dark` and `:gruvbox`. With
+`config.theme light: :light, dark: :obentou`, the theme follows the system.
+
+```ruby
+config.hint(/BUG-\d+/) { |terminal, text| terminal.open_link("https://bugs.example.com/#{text}") }
+config.notifications when: :unfocused, after: 10 # or :always, :never; seconds of a command, or nil
+config.command_marks true                        # exit status and duration beside the prompts
+config.confirm_paste true                        # before several lines go to a program that could run them
+config.confirm_quit true                         # while a program runs in the shell
+```
 
 See [`examples/config.rb`](examples/config.rb) for all settings.
 
-- **Events** for `config.on`: `start`, `exit`, `title`, `bell`, `cwd`, `resize`, `focus`, `blur` and `output`,
-  as symbols or strings.
+- **Events** for `config.on`: `start`, `exit`, `title`, `bell`, `cwd`, `resize`, `focus`, `blur`, `output` and
+  `notification` (with its title and body), as symbols or strings.
 - **Actions** for `config.bind`: `copy`, `paste`, `clear`, `quit`, `reload_config`, `increase_font_size`,
-  `decrease_font_size`, `reset_font_size`, `scroll_page_up`, `scroll_page_down`, `scroll_to_top`, `scroll_to_bottom`
-  and `toggle_fullscreen`.
+  `decrease_font_size`, `reset_font_size`, `scroll_page_up`, `scroll_page_down`, `scroll_to_top`, `scroll_to_bottom`,
+  `toggle_fullscreen`, `search`, `hints`, `previous_prompt`, `next_prompt`, `select_output` and `copy_output`.
 - **The terminal object** also has `send_text`, `display`, `show_image`, `screenshot`, `text`, `selection`, `cursor`,
-  `cwd`, `theme=`, `font_size=`, `after` and [more](lib/obentou/api.rb).
+  `cwd`, `theme=`, `font_size=`, `after`, `notify`, `open_link` and [more](lib/obentou/api.rb).
 
 ## Limits
 
-There are no tabs or splits: use tmux or your window manager. Right-to-left text is not reordered. The kitty keyboard
-protocol is not supported, and neither are animation commands, Unicode placeholders, relative placements and shared
-memory transfers of the kitty graphics protocol.
+There are no tabs or splits: use tmux or your window manager. Right-to-left text is not reordered. Animation commands,
+Unicode placeholders, relative placements and shared memory transfers of the kitty graphics protocol are not supported.
+Notifications need `notify-send` on Linux and BSD.
 
 ## Development
 
