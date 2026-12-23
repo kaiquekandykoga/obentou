@@ -24,38 +24,46 @@ class WindowEventTest < Test::Unit::TestCase
     assert_equal [:wheel, expected], wheel(steps, precise, FLIPPED)
   end
 
-  # Runs the block with other functions in the place of those of a module.
-  def with_functions(library, functions)
-    own = library.singleton_methods(false)
-    originals = functions.keys.to_h { |name| [name, (library.method(name) if own.include?(name))] }
-    functions.each { |name, function| library.define_singleton_method(name) { |*values| function.call(*values) } }
+  # Runs the block with other functions in the place of those of SDL.
+  def with_sdl(functions)
+    sdl = Obentou::Native::Sdl
+    originals = functions.keys.to_h { |name| [name, (sdl.method(name) if sdl.singleton_methods(false).include?(name))] }
+    functions.each { |name, function| sdl.define_singleton_method(name) { |*arguments| function.call(*arguments) } }
     yield
   ensure
     originals.each do |name, original|
-      original ? library.define_singleton_method(name, original) : library.singleton_class.remove_method(name)
+      original ? sdl.define_singleton_method(name, original) : sdl.singleton_class.remove_method(name)
     end
   end
 
-  def with_sdl(functions, &) = with_functions(Obentou::Native::Sdl, functions, &)
+  # What SDL answers to a new window. A window without a context is an error.
+  def answers(context)
+    { load: nil, set_hint: 1, init: 0, gl_set_attribute: 0, load_opengl: nil, gl_unload_library: nil,
+      create_window: Fiddle::Pointer.new(1), gl_create_context: context, get_error: +"no context",
+      gl_delete_context: nil, destroy_window: nil, quit: nil, gl_set_swap_interval: 0, start_text_input: nil,
+      create_system_cursor: Fiddle::NULL, set_cursor: nil, add_event_watch: nil, del_event_watch: nil,
+      has_event: 0, event_state: 1 }
+  end
 
-  # Tries to open a window that gets no context, and returns the error and the
-  # names of the functions that were called. No library is loaded.
-  def fail_to_open(macos:)
-    calls = []
-    note = ->(name, result) { ->(*) { (calls << name) && result } }
-    foundation = Obentou::Native::Foundation
-    settings = { load: foundation, turn_off: nil }
-    functions = { load: nil, set_hint: 1, init: 0, gl_set_attribute: 0, load_opengl: nil, gl_unload_library: nil,
-                  create_window: Fiddle::Pointer.new(1), gl_create_context: Fiddle::NULL, get_error: +"no context",
-                  gl_delete_context: nil, destroy_window: nil, quit: nil }
-    error = with_functions(Obentou::Platform, macos?: -> { macos }) do
-      with_functions(foundation, settings.to_h { |name, result| [name, note.call(:"foundation_#{name}", result)] }) do
-        with_sdl(functions.to_h { |name, result| [name, note.call(name, result)] }) do
-          assert_raise(Obentou::Error) { Obentou::Window.new(width: 9, height: 9, title: "test") }
-        end
-      end
+  # Runs the block with an SDL that only notes in @calls what it is asked. No
+  # library is loaded.
+  def with_fake_sdl(context: Fiddle::Pointer.new(1), **functions, &)
+    @calls = []
+    fakes = answers(context).to_h do |name, result|
+      [name, ->(*arguments) { (@calls << [name, *arguments]) && result }]
     end
-    [error, calls]
+    with_sdl(fakes.merge(functions), &)
+  end
+
+  def called = @calls.map(&:first)
+
+  def with_platform(name)
+    platform = Obentou::Platform
+    original = platform.current
+    platform.instance_variable_set(:@current, name)
+    yield
+  ensure
+    platform.instance_variable_set(:@current, original)
   end
 
   # Before 2.0.18, SDL left what is now the precise distance as it was in memory.
@@ -64,25 +72,80 @@ class WindowEventTest < Test::Unit::TestCase
     with_sdl(version: -> { version }) { assert_equal [:wheel, expected], wheel(3, 0.5, NORMAL) }
   end
 
-  test "closes the window when it cannot have a context" do
-    error, calls = fail_to_open(macos: false)
-    assert_equal "SDL: no context", error.message
-    assert_equal %i[destroy_window gl_unload_library quit], calls.last(3)
-    assert_not_include calls, :gl_delete_context
+  data("macOS" => :macos, "other systems" => :linux)
+  test "closes the window when it cannot have a context" do |platform|
+    with_platform(platform) do
+      with_fake_sdl(context: Fiddle::NULL) do
+        error = assert_raise(Obentou::Error) { Obentou::Window.new(width: 9, height: 9, title: "test") }
+        assert_equal "SDL: no context", error.message
+      end
+    end
+    assert_equal %i[destroy_window gl_unload_library quit], called.last(3)
+    assert_not_include called, :gl_delete_context
+    assert_not_include called, :del_event_watch
   end
 
-  data("macOS" => [true, %i[foundation_load foundation_turn_off init]], "other systems" => [false, %i[init]])
-  test "changes the settings of macOS before SDL starts, and nothing elsewhere" do |(macos, expected)|
-    _, calls = fail_to_open(macos:)
-    assert_equal expected, calls & %i[foundation_load foundation_turn_off init]
+  # Opens a window whose events are those of the block, all in one batch. As in
+  # SDL, the watch of the window sees each of them before it is in the queue.
+  def events_of(platform, *events)
+    queue = []
+    take = ->(event, *) { queue.empty? ? 0 : event.replace(queue.shift) && 1 }
+    with_platform(platform) do
+      with_fake_sdl(wait_event_timeout: take, poll_event: take) do
+        window = Obentou::Window.new(width: 9, height: 9, title: "test")
+        yield window if block_given?
+        watches = @calls.filter_map { |name, watch| watch if name == :add_event_watch }
+        events.each do |event|
+          watches.each { |watch| watch.call(nil, Fiddle::Pointer[event]) }
+          queue << event
+        end
+        result = window.wait_events(0)
+        window.close
+        assert_equal(watches, @calls.filter_map { |name, watch| watch if name == :del_event_watch })
+        result.map { |name, value, action| name == :key ? [name, value.key, action] : [name, value].compact }
+      end
+    end
+  end
+
+  def held_letter
+    [key_event("a".ord, 0, 4), text_event("a"), *[key_event("a".ord, 0, 4, repeat: 1)] * 2,
+     key_event("a".ord, 0, 4, type: Obentou::Window::KEY_UP)]
+  end
+
+  def text_event(text)
+    [Obentou::Window::TEXT_INPUT, 0, 1, text].pack("L3a32").ljust(Obentou::Window::EVENT_SIZE, "\0")
+  end
+
+  test "types a held letter again on macOS, after each repeated key" do
+    assert_equal [[:key, "a", :press], [:text, "a"], [:key, "a", :repeat], [:text, "a"], [:key, "a", :repeat],
+                  [:text, "a"], [:key, "a", :release]], events_of(:macos, *held_letter)
+    assert_equal([0, 1], @calls.filter_map { |name, _, state| state if name == :event_state })
+  end
+
+  test "leaves held keys to the other systems" do
+    assert_equal [[:key, "a", :press], [:text, "a"], [:key, "a", :repeat], [:key, "a", :repeat], [:key, "a", :release]],
+                 events_of(:linux, *held_letter)
+    assert_not_include called, :event_state
+  end
+
+  data("macOS" => :macos, "other systems" => :linux)
+  test "tells of a new size while SDL handles the event" do |platform|
+    resized = 0
+    size, focus = [6, 12].map do |event|
+      [Obentou::Window::WINDOW, 0, 1, event].pack("L3C").ljust(Obentou::Window::EVENT_SIZE, "\0")
+    end
+    assert_equal([[:resize], [:focus, true]],
+                 events_of(platform, size, focus) { |window| window.on_resize { resized += 1 } })
+    assert_equal 1, resized
   end
 
   # An SDL_KeyboardEvent.
-  def key(symbol, modifiers, scancode, type: Obentou::Window::KEY_DOWN, repeat: 0)
+  def key_event(symbol, modifiers, scancode, type: Obentou::Window::KEY_DOWN, repeat: 0)
     state = type == Obentou::Window::KEY_DOWN ? 1 : 0
-    event = [type, 0, 1, state, repeat, scancode, symbol, modifiers].pack("L3CCx2llS")
-    Translator.new.translate(event.ljust(Obentou::Window::EVENT_SIZE, "\0"))
+    [type, 0, 1, state, repeat, scancode, symbol, modifiers].pack("L3CCx2llS").ljust(Obentou::Window::EVENT_SIZE, "\0")
   end
+
+  def key(...) = Translator.new.translate(key_event(...))
 
   test "shortcuts work on a keyboard without Latin letters" do
     left_ctrl = 0x40

@@ -46,6 +46,7 @@ module Obentou
         SDL_StartTextInput: [[], VOID], SDL_SetTextInputRect: [[POINTER], VOID],
         SDL_GetClipboardText: [[], POINTER], SDL_SetClipboardText: [[POINTER], INT], SDL_free: [[POINTER], VOID],
         SDL_PollEvent: [[POINTER], INT], SDL_PushEvent: [[POINTER], INT], SDL_GetModState: [[], INT],
+        SDL_HasEvent: [[UINT], INT], SDL_EventState: [[UINT, INT], UCHAR],
         SDL_AddEventWatch: [[POINTER, POINTER], VOID], SDL_DelEventWatch: [[POINTER, POINTER], VOID],
         SDL_CreateSystemCursor: [[INT], POINTER], SDL_SetCursor: [[POINTER], VOID],
         SDL_WaitEventTimeout: [[POINTER, INT], INT], SDL_GL_SwapWindow: [[POINTER], VOID]

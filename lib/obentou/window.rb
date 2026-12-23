@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "window/held_key"
+
 module Obentou
   # A window with an OpenGL context. Turns SDL events into plain arrays such as
   # [:key, KeyPress, :press] or [:resize].
@@ -41,9 +43,10 @@ module Obentou
       Sdl.load
       HINTS.each { |name, value| Sdl.set_hint(name, value) }
       Sdl.set_hint("SDL_MAC_BACKGROUND_APP", "1") if hidden
-      repeat_held_keys if Platform.macos?
       open_window(width, height, title, hidden)
       self.vsync = vsync
+      @held_key = HeldKey.new if Platform.macos?
+      watch_events
       Sdl.start_text_input
       Sdl.set_cursor(Sdl.create_system_cursor(IBEAM_CURSOR))
       @event = "\0".b * EVENT_SIZE
@@ -100,12 +103,7 @@ module Obentou
     # Calls the block as soon as the size changes, even while the system keeps
     # wait_events from returning because the user is dragging an edge.
     def on_resize(&block)
-      main = Thread.current
-      @watch = Fiddle::Closure::BlockCaller.new(Fiddle::TYPE_INT, [Fiddle::TYPE_VOIDP] * 2) do |_, event|
-        block.call if resize_event?(event) && Thread.current == main
-        1
-      end
-      Sdl.add_event_watch(@watch, nil)
+      @resized = block
     end
 
     # Interrupts wait_events. Safe to call from any thread.
@@ -116,17 +114,12 @@ module Obentou
     def wait_events(timeout)
       return [] if Sdl.wait_event_timeout(@event, [timeout, LONGEST_WAIT].compact.min).zero?
 
-      events = [translate(@event)]
-      events << translate(@event) while Sdl.poll_event(@event) == 1
+      events = [translate(@event), repeated_text(@event)]
+      events.push(translate(@event), repeated_text(@event)) while Sdl.poll_event(@event) == 1
       events.compact
     end
 
     private
-
-    # While macOS offers accents for a held letter, it sends the letter only
-    # once. SDL turns that off too, but only as a default, which any value in the
-    # preferences of the user overrides. AppKit may read it as soon as SDL starts.
-    def repeat_held_keys = Native::Foundation.load.turn_off("ApplePressAndHoldEnabled")
 
     # Nothing stays open when a part of it fails.
     def open_window(width, height, title, hidden)
@@ -150,6 +143,22 @@ module Obentou
         Sdl::GL_DOUBLEBUFFER => 1, Sdl::GL_DEPTH_SIZE => 0 }.each do |attribute, value|
         Sdl.gl_set_attribute(attribute, value)
       end
+    end
+
+    # SDL calls the watch while it handles an event, and on the thread that sends
+    # it: wake_up can be called from any.
+    def watch_events
+      main = Thread.current
+      @watch = Fiddle::Closure::BlockCaller.new(Fiddle::TYPE_INT, [Fiddle::TYPE_VOIDP] * 2) do |_, event|
+        watch(event) if Thread.current == main
+        1
+      end
+      Sdl.add_event_watch(@watch, nil)
+    end
+
+    def watch(event)
+      @held_key&.watch(event)
+      @resized&.call if resize_event?(event)
     end
 
     def resize_event?(event)
@@ -179,6 +188,14 @@ module Obentou
       when DROP_FILE then [:drop, dropped_string(event)]
       when DROP_TEXT then dropped_string(event) && nil # It has no use, but is ours to free.
       end
+    end
+
+    # What a repeated key types when the input method was not asked.
+    def repeated_text(event)
+      return if @held_key.nil? || event.unpack1("L") != KEY_DOWN || event.getbyte(13).zero?
+
+      text = @held_key.next_text
+      [:text, text] if text
     end
 
     # SDL takes UTF-8 up to the first zero. Scripts can have text in any encoding.

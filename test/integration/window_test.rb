@@ -146,55 +146,83 @@ class WindowTest < Test::Unit::TestCase
     assert_equal %w[obentou obentou], output.split
   end
 
-  # Whether macOS shows its menu of accents for a held key, before and after
-  # there is a window, and what another argument of the program is then.
+  # Holds "a" with real events of AppKit, which stay in this process. The input
+  # method is replaced by one that types "a" and counts how often it is asked:
+  # the real one offers accents as soon as it hears of a repeated key. Prints
+  # that count and what the window reports, for each of the events.
   HELD_KEY = <<~'RUBY'
     require "obentou"
-    require "fiddle"
-    pointer = Fiddle::TYPE_VOIDP
-    runtime = Fiddle.dlopen("/usr/lib/libobjc.A.dylib")
-    Fiddle.dlopen("/System/Library/Frameworks/Foundation.framework/Foundation")
-    find_class, selector = %w[objc_getClass sel_registerName].map do |name|
-      Fiddle::Function.new(runtime[name], [pointer], pointer)
-    end
-    message = lambda do |receiver, name, *arguments, result: pointer|
-      function = Fiddle::Function.new(runtime["objc_msgSend"], [pointer] * (2 + arguments.size), result)
-      function.call(receiver, selector.call(name), *arguments)
-    end
-    string = ->(text) { message.call(find_class.call("NSString"), "stringWithUTF8String:", text) }
-    settings = message.call(find_class.call("NSUserDefaults"), "standardUserDefaults")
-    menu = lambda do
-      value = message.call(settings, "boolForKey:", string.call("ApplePressAndHoldEnabled"), result: Fiddle::TYPE_CHAR)
-      value.allbits?(1)
-    end
-    before = menu.call
     begin
       window = Obentou::Window.new(width: 100, height: 100, title: "test", hidden: true)
     rescue Obentou::Error => e
       puts "no display: #{e.message}"
       exit
     end
-    other = message.call(settings, "stringForKey:", string.call("ObentouTest"))
-    puts before, menu.call, other.null? ? "lost" : message.call(other, "UTF8String").to_s
+    pointer = Fiddle::TYPE_VOIDP
+    void = Fiddle::TYPE_VOID
+    long = Fiddle::TYPE_LONG
+    double = Fiddle::TYPE_DOUBLE
+    runtime = Fiddle.dlopen("/usr/lib/libobjc.A.dylib")
+    find_class, selector = %w[objc_getClass sel_registerName].map do |name|
+      Fiddle::Function.new(runtime[name], [pointer], pointer)
+    end
+    message = lambda do |receiver, name, types = [], *arguments, result: pointer|
+      function = Fiddle::Function.new(runtime["objc_msgSend"], [pointer, pointer, *types], result)
+      function.call(receiver, selector.call(name), *arguments)
+    end
+    view = find_class.call("SDLTranslatorResponder")
+    if view.null?
+      puts "no SDL 2"
+      exit
+    end
+    letter = message.call(find_class.call("NSString"), "stringWithUTF8String:", [pointer], "a")
+    message.call(letter, "retain")
+    asked = 0
+    input_method = Fiddle::Closure::BlockCaller.new(void, [pointer] * 3) do |receiver, *|
+      asked += 1
+      nowhere = [(2**63) - 1, 0]
+      message.call(receiver, "insertText:replacementRange:", [pointer, long, long], letter, *nowhere, result: void)
+    end
+    Fiddle::Function.new(runtime["class_replaceMethod"], [pointer] * 4, pointer)
+                    .call(view, selector.call("interpretKeyEvents:"), input_method, "v@:@")
+
+    application = message.call(find_class.call("NSApplication"), "sharedApplication")
+    create = "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:" \
+             "charactersIgnoringModifiers:isARepeat:keyCode:"
+    types = [long, double, double, long, double, long, pointer, pointer, pointer, Fiddle::TYPE_CHAR, Fiddle::TYPE_SHORT]
+    window.wait_events(0) # What the new window has sent.
+    down = 10
+    up = 11
+    [[down, 0], [down, 1], [down, 1], [up, 0], [down, 0], [up, 0]].each do |type, repeat|
+      event = message.call(find_class.call("NSEvent"), create, types, type, 0.0, 0.0, 0, 0.0, 0, nil, letter, letter,
+                           repeat, 0)
+      message.call(application, "postEvent:atStart:", [pointer, Fiddle::TYPE_CHAR], event, 0, result: void)
+      events = []
+      20.times do
+        events.concat(window.wait_events(50).select { |name, *| %i[key text].include?(name) })
+        break if events.any?
+      end
+      puts [asked, *events.map { |name, value, action| name == :key ? "#{action} #{value.key}" : value }].join(" ")
+    end
     window.close
   RUBY
 
-  # The arguments of a program count more than any setting on the disk, so the
-  # result does not depend on those of this computer.
-  test "macOS repeats a held key instead of offering accents" do
+  test "macOS types a held letter again without asking the input method, which would offer accents" do
     omit("only macOS has this menu") unless Obentou::Platform.macos?
-    output, status = run_child(HELD_KEY, "-ApplePressAndHoldEnabled", "YES", "-ObentouTest", "kept")
+    output, status = run_child(HELD_KEY)
     omit(output) if output.start_with?("no display") && !ENV["OBENTOU_REQUIRE_DISPLAY"]
+    omit("sdl2-compat is in the place of SDL 2, and SDL 3 handles keys differently") if output.start_with?("no SDL 2")
     assert_not_nil status, "the window froze"
-    assert_equal %w[true false kept], output.split
+    assert_equal ["1 press a a", "1 repeat a a", "1 repeat a a", "1 release a", "2 press a a", "2 release a"],
+                 output.lines(chomp: true)
   end
 
   private
 
   # Returns the output and the status, which is nil when the child had to be killed.
-  def run_child(source, *arguments)
+  def run_child(source)
     library = File.expand_path("../../lib", __dir__)
-    Open3.popen2e(RbConfig.ruby, "-I", library, "-e", source, "--", *arguments) do |input, output, process|
+    Open3.popen2e(RbConfig.ruby, "-I", library, "-e", source) do |input, output, process|
       input.close
       finished = process.join(LIMIT)
       Process.kill(:KILL, process.pid) unless finished
