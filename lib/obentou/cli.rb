@@ -52,18 +52,32 @@ module Obentou
       parse_options
       return 0 if @finished
 
-      (@app || App).new(load_config) { load_config }.run
+      config, problem = first_config
+      (@app || App).new(config, problem:, command_required: !@command.nil?) { load_config }.run
+    end
+
+    # Without its usual configuration, the terminal still opens and tells why.
+    # A file that was asked for has to work.
+    def first_config
+      [load_config, nil]
+    rescue Config::Invalid => e
+      raise if @chosen
+
+      [apply_options(Config.new), e.message]
     end
 
     def load_config
       # Without an option, the file can also be written later.
-      Config.load(@chosen ? @config_path : Config.default_path).tap do |config|
-        if @font_size
-          config.font(config.font_family, size: @font_size, line_height: config.line_height,
-                                          ligatures: config.ligatures)
-        end
-        config.shell(*@command) if @command&.any?
+      apply_options(Config.load(@chosen ? @config_path : Config.default_path))
+    end
+
+    def apply_options(config)
+      if @font_size
+        config.font(config.font_family, size: @font_size, line_height: config.line_height,
+                                        ligatures: config.ligatures)
       end
+      config.shell(*@command) if @command
+      config
     end
 
     # The first word that is not an option starts the command, which has

@@ -248,6 +248,14 @@ class ConfigTest < Test::Unit::TestCase
     end
   end
 
+  test "forgets a font that does not exist, but not its size" do
+    config = Obentou::Config.new
+    config.font "A", size: 20, line_height: 1.5, ligatures: false
+    config.forget_font
+    assert_equal [nil, nil], [config.font_family, config.font_place]
+    assert_equal [20, 1.5, false], [config.font_size, config.line_height, config.ligatures]
+  end
+
   test "a mistake in another file of the configuration has the line of that file" do
     with_parts do |path, part|
       File.write(part, "\nraise 'oops'\n")

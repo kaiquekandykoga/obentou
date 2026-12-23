@@ -48,10 +48,12 @@ class CliTest < Test::Unit::TestCase
     class << self
       attr_accessor :last
     end
-    attr_reader :config, :load_config
+    attr_reader :config, :problem, :command_required, :load_config
 
-    def initialize(config, &load_config)
+    def initialize(config, problem: nil, command_required: false, &load_config)
       @config = config
+      @problem = problem
+      @command_required = command_required
       @load_config = load_config
       self.class.last = self
     end
@@ -183,6 +185,56 @@ class CliTest < Test::Unit::TestCase
     end
   end
 
+  data(
+    "a syntax error" => "Obentou.configure do |config|\n  config.scrollback 7 7\nend",
+    "an unknown setting" => "Obentou.configure do |config|\n  config.nope\nend",
+    "a missing gem" => "Obentou.configure { |config| config.scrollback 7 }\nrequire 'no_such_gem'"
+  )
+  test "starts with the defaults when the usual configuration has a mistake" do |mistake|
+    with_config_home do |directory|
+      path = write_config(directory, mistake)
+      FakeApp.last = nil
+      errors = StringIO.new
+      assert_equal 0, Obentou::Cli.new(["--font-size", "20", "top", "-x"], errors:, app: FakeApp).run
+      config = FakeApp.last.config
+      assert_equal [10_000, 20, ["top", "-x"]], [config.history_limit, config.font_size, config.command]
+      assert_match(/\A#{Regexp.escape(path)}:.*2/, FakeApp.last.problem)
+      assert_raise(Obentou::Config::Invalid) { FakeApp.last.load_config.call }
+      write_config(directory, "Obentou.configure { |config| config.scrollback 8 }")
+      config = FakeApp.last.load_config.call
+      assert_equal [8, 20, ["top", "-x"]], [config.history_limit, config.font_size, config.command]
+    end
+  end
+
+  test "a configuration without a mistake is no problem" do
+    with_config_home do |directory|
+      write_config(directory, "Obentou.configure { |config| config.scrollback 7 }")
+      Obentou::Cli.new([], app: FakeApp).run
+      assert_equal [7, nil], [FakeApp.last.config.history_limit, FakeApp.last.problem]
+    end
+  end
+
+  test "does not start when the chosen configuration has a mistake" do
+    with_config_home do |directory|
+      path = write_config(directory, "\nnope")
+      FakeApp.last = nil
+      errors = StringIO.new
+      assert_equal 1, Obentou::Cli.new(["--config", path], errors:, app: FakeApp).run
+      assert_nil FakeApp.last
+      assert_match(/\Aobentou: #{Regexp.escape(path)}:2: /, errors.string)
+    end
+  end
+
+  test "only a command of the command line is required" do
+    with_config_home do |directory|
+      write_config(directory, "Obentou.configure { |config| config.shell 'fish' }")
+      Obentou::Cli.new([], app: FakeApp).run
+      assert_equal [["fish"], false], [FakeApp.last.config.command, FakeApp.last.command_required]
+      Obentou::Cli.new(["-e", "top"], app: FakeApp).run
+      assert_equal [["top"], true], [FakeApp.last.config.command, FakeApp.last.command_required]
+    end
+  end
+
   # A script can follow the program to its directory.
   test "finds the configuration again after the directory has changed" do
     Dir.mktmpdir do |directory|
@@ -263,6 +315,11 @@ class CliTest < Test::Unit::TestCase
   end
 
   private
+
+  def write_config(directory, text)
+    FileUtils.mkdir_p(File.join(directory, "obentou"))
+    File.join(directory, "obentou", "config.rb").tap { |path| File.write(path, text) }
+  end
 
   def with_config_home
     before = ENV.fetch("XDG_CONFIG_HOME", nil)

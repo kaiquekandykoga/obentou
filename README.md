@@ -126,6 +126,11 @@ Exit status, duration and output need bash 4.4 or newer: the bash of macOS only 
 The file is `~/.config/obentou/config.rb`. A mistake in it is reported with its line number. It can require other files
 next to it, which are read again too when you reload it.
 
+The terminal opens in spite of a mistake, and shows the message: with the default settings when the file cannot be
+read, with the font of the system when yours is not installed, and with your login shell when the program of
+`config.shell` cannot run. On the command line, a `--config` file that cannot be read and a command that cannot run are
+still errors.
+
 ```ruby
 Obentou.configure do |config|
   config.font "JetBrains Mono", size: 14, ligatures: true

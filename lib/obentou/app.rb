@@ -22,11 +22,15 @@ module Obentou
     attr_reader :config, :terminal, :api, :font_size
 
     # The block returns the configuration again when it is reloaded. Without
-    # it, +config_path+ is read.
-    def initialize(config, config_path: nil, hidden: false, &load_config)
+    # it, +config_path+ is read. A +problem+ is a message to show at the start.
+    # With +command_required+, the login shell does not stand in for a command
+    # that cannot run.
+    def initialize(config, config_path: nil, hidden: false, problem: nil, command_required: false, &load_config)
       @config = config
       @load_config = load_config || -> { Config.load(config_path) }
       @hidden = hidden
+      @problems = [*problem]
+      @command_required = command_required
       @api = Api.new(self)
       @timers = []
       @font_size = config.font_size
@@ -42,6 +46,7 @@ module Obentou
     def run
       open_window
       start_session
+      @problems.each { |message| show_error(message) }
       start_timers
       run_hooks(:start)
       step until @done
@@ -147,7 +152,7 @@ module Obentou
       @themes = ThemeSwitch.new(@terminal) { redraw }
       Graphics::Decoder.fallback = Native::SdlImage.method(:decode) if Native::SdlImage.load
       apply_config
-      use_fonts(open_fonts(@config, @font_size))
+      use_fonts(open_first_fonts)
       width, height = grid_size(@config.columns, @config.rows).map { |pixels| (pixels / scale).ceil }
       @window.resize(width, height)
       fit_grid
@@ -163,8 +168,7 @@ module Obentou
     end
 
     def start_session
-      @session = Session.new(command: @config.command, cols: @terminal.cols, rows: @terminal.rows,
-                             env: @config.environment, pixels: grid_pixels) { @window.wake_up }
+      @session = open_session(@config.command)
       @terminal.on_reply { |bytes| @session.write(bytes) }
       @terminal.on_event { |name, *arguments| terminal_event(name, *arguments) }
     end

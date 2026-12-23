@@ -155,6 +155,11 @@ module Obentou
       @ligatures = ligatures
     end
 
+    # Goes back to the font of the system, in the same size.
+    def forget_font
+      @font_family = @font_place = nil
+    end
+
     # One theme by its name, or two that follow the system.
     def theme(name = nil, light: nil, dark: nil)
       raise ArgumentError, "theme needs the name of a theme, or light: and dark:" unless

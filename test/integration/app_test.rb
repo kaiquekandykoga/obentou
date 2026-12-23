@@ -8,13 +8,13 @@ require "tmpdir"
 module AppHelpers
   private
 
-  def run_app(*command, load_config: nil, &configure)
+  def run_app(*command, load_config: nil, **, &configure)
     config = Obentou::Config.new
     config.shell(*command)
     config.window(columns: 40, rows: 10, padding: 0)
     configure&.call(config)
     config.every(20, &:quit) # Never hang.
-    @app = Obentou::App.new(config, hidden: true, &load_config)
+    @app = Obentou::App.new(config, hidden: true, **, &load_config)
     @app.run
   rescue Obentou::Native::MissingLibrary, Obentou::Error => e
     raise if ENV["OBENTOU_REQUIRE_DISPLAY"] || !e.message.match?(/SDL|cannot load/)
@@ -107,6 +107,14 @@ module AppHelpers
     yield
   ensure
     collection.singleton_class.remove_method(:new)
+  end
+
+  def with_login_shell(path)
+    before = ENV.fetch("SHELL", nil)
+    ENV["SHELL"] = path
+    yield
+  ensure
+    ENV["SHELL"] = before
   end
 
   def capture_errors
@@ -543,6 +551,95 @@ class AppChangesTest < Test::Unit::TestCase
       end
     end
     assert_match(/font not found: No Such Font \(.*app_test\.rb:#{line}\)/, text.delete("\n"))
+  end
+
+  test "starts with the font of the system when that of the configuration does not exist" do
+    text = line = nil
+    sizes = []
+    without_font("No Such Font") do
+      run_app("/bin/cat") do |config|
+        config.font "No Such Font", size: 20, line_height: 1.5, ligatures: false
+        line = __LINE__ - 1
+        config.bind("ctrl+g", :clear)
+        config.on(:start) do |terminal|
+          text = terminal.text
+          sizes << terminal.font_size
+          terminal.font_size = 30
+          sizes << terminal.font_size
+          terminal.quit
+        end
+      end
+    end
+    assert_match(/\A\s*obentou: font not found: No Such Font \(.*app_test\.rb:#{line}\)\s*\z/, text.delete("\n"))
+    assert_equal [20, 30], sizes
+    config = @app.config
+    assert_equal [nil, nil, 20, 1.5, false],
+                 [config.font_family, config.font_place, config.font_size, config.line_height, config.ligatures]
+    assert_equal :clear, config.binding_for(Obentou::Input::KeyPress.parse("ctrl+g"))
+  end
+
+  test "does not start without any font" do
+    collection = Obentou::Font::Collection
+    collection.define_singleton_method(:new) { |**| raise Obentou::Font::NotFound, "font not found: any" }
+    error = assert_raise(Obentou::Font::NotFound) { run_app("/bin/cat") }
+    assert_equal "font not found: any", error.message
+    assert_raise(Obentou::Font::NotFound) { run_app("/bin/cat") { |config| config.font "No Such Font" } }
+  ensure
+    collection.singleton_class.remove_method(:new)
+  end
+
+  test "starts the login shell when the program of the configuration cannot run" do
+    at_start = nil
+    answered = false
+    with_login_shell("/bin/sh") do
+      run_app("/nope/shell") do |config|
+        config.on(:start) do |terminal|
+          at_start = terminal.text
+          terminal.send_text("echo \"$0 $((40 + 2))\"\n")
+          quit_when(terminal) { answered = terminal.text.include?("-sh 42") }
+        end
+      end
+    end
+    assert_match(%r{\A\s*obentou: cannot run /nope/shell: No such file}, at_start.delete("\n"))
+    assert_true answered
+  end
+
+  test "does not start when a program that is required cannot run" do
+    error = assert_raise(Obentou::Error) { run_app("/nope/shell", command_required: true) }
+    assert_match(%r{\Acannot run /nope/shell: }, error.message)
+  end
+
+  test "does not start when the login shell cannot run either" do
+    session = Obentou::Session
+    login_shell = session.method(:login_shell)
+    session.define_singleton_method(:login_shell) { [["/nope/login", "-login"]] }
+    error = assert_raise(Obentou::Error) { run_app("/nope/shell") }
+    assert_match(%r{\Acannot run /nope/login: }, error.message)
+  ensure
+    session.define_singleton_method(:login_shell, login_shell)
+  end
+
+  test "shows every problem of the start before the output of the program" do
+    at_start = text = nil
+    without_font("No Such Font") do
+      with_login_shell("/bin/sh") do
+        run_app("/nope/shell", problem: "config.rb:3: a mistake") do |config|
+          config.window(columns: 200, rows: 20)
+          config.font "No Such Font"
+          config.on(:start) do |terminal|
+            at_start = terminal.text
+            terminal.send_text("echo $((40 + 2))\n")
+            quit_when(terminal) { (text = terminal.text).match?(/^42$/) }
+          end
+        end
+      end
+    end
+    problems = at_start.lines.map(&:strip).reject(&:empty?)
+    assert_equal 3, problems.size
+    assert_equal "obentou: config.rb:3: a mistake", problems[0]
+    assert_match(/\Aobentou: font not found: No Such Font \(.*\)\z/, problems[1])
+    assert_match(%r{\Aobentou: cannot run /nope/shell: }, problems[2])
+    assert_true text.start_with?(at_start.rstrip)
   end
 
   # A window that is minimized can have no size, and then no scale either.

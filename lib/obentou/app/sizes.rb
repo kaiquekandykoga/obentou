@@ -26,6 +26,18 @@ module Obentou
         raise
       end
 
+      # A font that is missing must not keep the user out: the one of the system
+      # is used from now on.
+      def open_first_fonts
+        open_fonts(@config, @font_size)
+      rescue Font::NotFound => e
+        raise unless @config.font_family
+
+        @problems << e.message
+        @config.forget_font
+        open_fonts(@config, @font_size)
+      end
+
       def use_fonts(fonts)
         @fonts&.close
         @fonts = @renderer.fonts = fonts
@@ -58,6 +70,18 @@ module Obentou
 
         @input.selection = nil
         run_hooks(:resize, @terminal.cols, @terminal.rows)
+      end
+
+      # A mistake in the configuration must not keep the user out: the login shell
+      # runs instead.
+      def open_session(command)
+        Session.new(command:, cols: @terminal.cols, rows: @terminal.rows, env: @config.environment,
+                    pixels: grid_pixels) { @window.wake_up }
+      rescue Error => e
+        raise if command.nil? || @command_required
+
+        @problems << e.message
+        open_session(nil)
       end
 
       # Programs that draw images need the size in pixels too, which can change
