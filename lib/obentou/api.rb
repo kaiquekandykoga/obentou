@@ -29,11 +29,11 @@ module Obentou
     # Sends text as if it was typed.
     def send_text(text)
       show_input
-      @app.send_bytes(text)
+      @app.send_bytes(to_utf8(text))
     end
 
     def paste(text = @app.clipboard)
-      text = text.dup.force_encoding(Encoding::UTF_8)
+      text = to_utf8(text).dup.force_encoding(Encoding::UTF_8)
       text = text.b unless text.valid_encoding?
       # Control characters could run commands; a real tab or line is fine.
       text = text.gsub(/\r\n?|\n/, "\r").delete("\0-\b\v\f\x0E-\x1F\x7F")
@@ -50,12 +50,17 @@ module Obentou
 
     # Shows text, with any escape sequences, without sending it to the program.
     def display(text)
-      @app.terminal.display(text)
+      @app.terminal.display(to_utf8(text))
       @app.redraw
     end
 
+    # An image that is wider than the screen becomes smaller.
     def show_image(path)
-      @app.terminal.place_image(Graphics::Decoder.decode(File.binread(path)))
+      terminal = @app.terminal
+      image = Graphics::Decoder.decode(File.binread(path))
+      width = [image.width, cols * terminal.cell_width].min
+      height = [image.height * width.fdiv(image.width), 1].max
+      terminal.place_image(image, width:, height:, erasable: true)
       @app.redraw
     end
 
@@ -66,8 +71,11 @@ module Obentou
     def title = @app.terminal.title
     def cwd = @app.terminal.cwd
 
-    # Removes everything but the line of the cursor.
+    # Removes everything but the line of the cursor. A program that uses the
+    # full screen would not draw it again.
     def clear
+      return if @app.terminal.alternate?
+
       screen.clear_above_cursor
       @app.selection = nil
       @app.redraw
@@ -106,7 +114,7 @@ module Obentou
     def reset_font_size = self.font_size = @app.config.font_size
 
     def theme=(name)
-      @app.terminal.palette.apply(Theme.fetch(name))
+      @app.terminal.palette.apply(@app.config.color_theme(Theme.fetch(name)))
       @app.redraw
     end
 
@@ -120,14 +128,17 @@ module Obentou
 
     # Runs a block once, after some seconds.
     def after(seconds, &block)
-      raise ArgumentError, "after needs a number of seconds, not #{seconds}" unless seconds.finite?
+      raise ArgumentError, "after needs a number of seconds, not #{seconds.inspect}" unless
+        seconds.is_a?(Numeric) && seconds.finite?
       raise ArgumentError, "after needs a block" unless block
 
       @app.after(seconds, &block)
     end
 
     def open_link(address)
-      Process.detach(Process.spawn(Platform.opener, address, in: File::NULL, out: File::NULL, err: File::NULL))
+      start = -> { Process.spawn(Platform.opener, address, in: File::NULL, out: File::NULL, err: File::NULL) }
+      # Bundler's settings are for this program, not for the ones it runs.
+      Process.detach(defined?(Bundler) ? Bundler.with_unbundled_env(&start) : start.call)
     rescue SystemCallError, ArgumentError => e # A program can put a NUL byte into it.
       Api.report "cannot open #{address}: #{e.message}"
     end
@@ -137,6 +148,13 @@ module Obentou
     def quit = @app.quit
 
     private
+
+    # Programs and the screen expect UTF-8. Bytes that are no text stay as they are.
+    def to_utf8(text)
+      return text if text.encoding == Encoding::BINARY || !text.valid_encoding?
+
+      text.encode(Encoding::UTF_8, undef: :replace)
+    end
 
     # Shellwords only knows valid text, but the name of a file can be any bytes.
     def quote_bytes(bytes) = "'#{bytes.gsub("'", "'\\\\''")}'"

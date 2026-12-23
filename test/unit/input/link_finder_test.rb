@@ -53,6 +53,13 @@ class LinkFinderTest < Test::Unit::TestCase
     assert_equal address, link_at(text, 12)
   end
 
+  data("before a French quote" => ["«\u00A0https://e.com/a\u00A0»", "https://e.com/a"],
+       "a narrow one" => ["see https://e.com/a\u202F!", "https://e.com/a"],
+       "a thin one" => ["see https://e.com/a\u2009b", "https://e.com/a"])
+  test "every kind of space ends an address" do |(text, address)|
+    assert_equal address, link_at(text, 12)
+  end
+
   test "an address needs more than its beginning" do
     assert_nil link_at("see http://... or", 6)
     assert_nil link_at("(http://)", 3)

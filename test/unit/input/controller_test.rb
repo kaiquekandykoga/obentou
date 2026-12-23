@@ -351,6 +351,14 @@ class ControllerTest < Test::Unit::TestCase
     assert_equal 0, @terminal.screen.scroll_offset
   end
 
+  test "a button without a use does not hold up a selection" do
+    @terminal.feed("hello")
+    @input.mouse_down(:left, 5, 5, 1, 0)
+    @input.mouse_down(:right, 5, 5, 1, 0)
+    @input.mouse_move(25, 5, 0)
+    assert_equal "hel", @input.selection.text
+  end
+
   test "never reports a cell outside of a screen that became smaller" do
     @terminal.feed("\e[?1000h\e[?1006h")
     @input.mouse_down(:left, 195, 75, 1, 0)
@@ -358,5 +366,66 @@ class ControllerTest < Test::Unit::TestCase
     @terminal.resize(10, 2)
     @input.wheel(1, 0)
     assert_equal "\e[<64;10;2M", @app.sent
+  end
+end
+
+# Keys whose text depends on the keyboard or on an input method.
+class ControllerTextTest < Test::Unit::TestCase
+  KeyPress = Obentou::Input::KeyPress
+
+  setup do
+    @config = Obentou::Config.new
+    @config.option_as_alt(true)
+    @app = ControllerTest::FakeApp.new(Obentou::Terminal.new(cols: 20, rows: 4), @config)
+    @input = Obentou::Input::Controller.new(@app)
+  end
+
+  # The other half of a key depends on the keyboard, and SDL reports it as text.
+  data(
+    "a German slash" => ["7", 0x101, "/", "\e/"], "a French digit" => ["&", 0x101, "1", "\e1"],
+    "a letter" => ["b", 0x101, "B", "\eB"], "no text" => ["7", 0x101, nil, "\e&"],
+    "without Shift" => ["7", 0x100, "7", "\e7"]
+  )
+  test "alt with shift sends the sign of the keyboard" do |(key, state, text, sent)|
+    on_platform(:linux) do
+      @input.start_batch
+      @input.key(KeyPress.from_sdl(key.ord, state))
+      @input.text(text) if text
+      @input.end_batch
+      assert_equal sent, @app.sent
+    end
+  end
+
+  # There, Option chooses a character.
+  test "alt with shift ignores the text on a Mac" do
+    on_platform(:macos) do
+      @input.key(KeyPress.from_sdl("7".ord, 0x101))
+      @input.text("‡")
+      assert_equal "\e&", @app.sent
+    end
+  end
+
+  # Some input methods report that there is no text to finish after every key.
+  test "an input method without text does not double a key" do
+    @config.bind("ctrl+x", :copy)
+    { "alt+b" => "b", "ctrl+x" => "x", "c" => "c" }.each do |chord, text|
+      @input.start_batch
+      @input.key(KeyPress.parse(chord))
+      @input.preedit = ""
+      @input.text(text)
+      @input.end_batch
+    end
+    assert_equal "\ebc", @app.sent
+  end
+
+  private
+
+  def on_platform(name)
+    platform = Obentou::Platform
+    current = platform.current
+    platform.instance_variable_set(:@current, name)
+    yield
+  ensure
+    platform.instance_variable_set(:@current, current)
   end
 end

@@ -64,6 +64,15 @@ class KeyPressTest < Test::Unit::TestCase
     assert_equal "+", KeyPress.from_sdl((1 << 30) | 87, 0, platform: :linux).key
   end
 
+  # As in X11 and Wayland, which report no text for the first and a digit for
+  # the second.
+  test "shift turns Num Lock around on the keypad, but not on a Mac" do
+    seven = (1 << 30) | 95
+    assert_equal KeyPress.parse("shift+home"), KeyPress.from_sdl(seven, NUM_LOCK | 1, platform: :linux)
+    assert_equal KeyPress.parse("shift+7"), KeyPress.from_sdl(seven, 1, platform: :bsd)
+    assert_equal KeyPress.parse("shift+7"), KeyPress.from_sdl(seven, 1, platform: :macos)
+  end
+
   data(
     "Cyrillic" => ["с", 0x40, 6, "ctrl+c"], "Greek with Cmd" => ["ψ", 0x400, 6, "cmd+c"],
     "a digit" => ["१", 0x40, 30, "ctrl+1"], "zero" => ["०", 0x40, 39, "ctrl+0"], "a sign" => ["х", 0x40, 47, "ctrl+["],

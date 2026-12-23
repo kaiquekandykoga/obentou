@@ -5,7 +5,7 @@ module Obentou
   class Doctor
     LIBRARIES = [
       ["SDL2", true, "window and input"], ["FreeType", true, "text"],
-      ["HarfBuzz", false, "ligatures and joined emoji"], ["SDL2_image", false, "JPEG, WebP and other images"]
+      ["HarfBuzz", false, "ligatures and joined emoji"], ["SDL2_image", false, "JPEG, WebP, large PNG and other images"]
     ].freeze
 
     def initialize(output)

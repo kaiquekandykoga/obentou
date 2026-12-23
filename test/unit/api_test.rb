@@ -3,6 +3,7 @@
 require "test_helper"
 require "stringio"
 require "tempfile"
+require "tmpdir"
 
 class ApiTest < Test::Unit::TestCase
   # Stands in for the application, which needs a display.
@@ -222,6 +223,74 @@ class ApiTest < Test::Unit::TestCase
     assert_equal 1, @terminal.screen.placements.size
   end
 
+  # Cells are 8 pixels wide and 16 high.
+  test "an image that is wider than the screen becomes smaller, as with icat" do
+    show_image(320, 32)
+    placement = @terminal.screen.placements.first
+    assert_equal [20, 1, 20.0, 1.0], [placement.cols, placement.rows, placement.width, placement.height]
+    show_image(80, 32)
+    placement = @terminal.screen.placements.last
+    assert_equal [10, 2], [placement.cols, placement.rows]
+  end
+
+  test "text replaces the parts of an image that it is written over" do
+    show_image(80, 16)
+    @terminal.feed("\rabc")
+    pieces = @terminal.screen.placements.map { |placement| [placement.col, placement.cols] }
+    assert_equal [[3, 7]], pieces
+  end
+
+  test "clearing leaves the screen of a full screen program alone" do
+    @terminal.feed("1\r\n2\r\n3\r\n4\e[?1049h\e[Hone\r\ntwo\r\nthree")
+    @api.clear
+    assert_equal "one\ntwo\nthree", @api.text
+    @terminal.feed("\e[?1049l")
+    assert_equal ["2\n3\n4", 1], [@api.text, @terminal.screen.history.size]
+  end
+
+  test "another theme keeps the colors that the configuration changes" do
+    config = Obentou::Config.new.tap { |changed| changed.colors cursor: "#123456", red: "#654321" }
+    @app.define_singleton_method(:config) { config }
+    @api.theme = :gruvbox
+    palette = @terminal.palette
+    assert_equal [0x123456, 0x654321], [palette.cursor, palette[1]]
+    assert_equal Obentou::Theme.fetch(:gruvbox).background, palette.background
+  end
+
+  data("Latin" => "ISO-8859-1", "two bytes" => "UTF-16LE", "UTF-8" => "UTF-8")
+  test "text can have any encoding" do |encoding|
+    text = "café".encode(encoding).freeze
+    @api.send_text(text)
+    @api.paste(text)
+    @api.display(text)
+    assert_equal "cafécafé", @app.sent
+    assert_equal "café", @api.text.strip
+  end
+
+  # Other programs would load the gems of this one.
+  test "the settings of Bundler do not reach the program that opens links" do
+    omit("this runs without Bundler") unless defined?(Bundler) && ENV.key?("BUNDLE_GEMFILE")
+    Dir.mktmpdir do |directory|
+      output = File.join(directory, "output")
+      program = File.join(directory, "open")
+      File.write(program, <<~SH, perm: 0o700)
+        #!/bin/sh
+        echo "$1 <$BUNDLE_GEMFILE>" > '#{output}.new'
+        mv '#{output}.new' '#{output}'
+      SH
+      with_opener(program) { @api.open_link("https://a.b/") }
+      200.times { File.exist?(output) ? break : sleep(0.05) }
+      assert_equal "https://a.b/ <>\n", File.read(output)
+    end
+  end
+
+  test "a time that is no number is explained" do
+    ["5", nil].each do |seconds|
+      error = assert_raise(ArgumentError) { @api.after(seconds) { nil } }
+      assert_equal "after needs a number of seconds, not #{seconds.inspect}", error.message
+    end
+  end
+
   test "exposes the state of the terminal" do
     @terminal.feed("\e]2;title\a\e]7;file://h/tmp\ax")
     assert_equal [20, 3, "title", "/tmp", [1, 0]], [@api.cols, @api.rows, @api.title, @api.cwd, @api.cursor]
@@ -232,6 +301,22 @@ class ApiTest < Test::Unit::TestCase
   end
 
   private
+
+  def show_image(width, height)
+    Tempfile.create(["picture", ".png"]) do |file|
+      File.binwrite(file.path, Obentou::Graphics::Png.encode(width, height, "\0" * (width * height * 4)))
+      @api.show_image(file.path)
+    end
+  end
+
+  def with_opener(program)
+    platform = Obentou::Platform
+    original = platform.method(:opener)
+    platform.define_singleton_method(:opener) { program }
+    yield
+  ensure
+    platform.define_singleton_method(:opener, original)
+  end
 
   def capture_errors
     original = $stderr

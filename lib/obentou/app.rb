@@ -41,6 +41,7 @@ module Obentou
       start_timers
       run_hooks(:start)
       step until @done
+      run_hooks(:exit)
       @session.exit_status || 0
     rescue Interrupt
       130
@@ -114,7 +115,7 @@ module Obentou
       Graphics::Decoder.fallback = Native::SdlImage.method(:decode) if Native::SdlImage.load
       apply_config
       use_fonts(open_fonts(@config, @font_size))
-      width, height = grid_size(@config.columns, @config.rows).map { |pixels| (pixels / @window.scale).ceil }
+      width, height = grid_size(@config.columns, @config.rows).map { |pixels| (pixels / scale).ceil }
       @window.resize(width, height)
       fit_grid
       @window.on_resize { resize_while_dragging }
@@ -148,20 +149,31 @@ module Obentou
 
     # -- Sizes -------------------------------------------------------------
 
+    # Pixels per point. A window without a size, such as a minimized one, has
+    # none: it will get the last one back.
+    def scale
+      scale = @window.scale
+      scale.finite? && scale.positive? ? scale : @scale || 1.0
+    end
+
     def open_fonts(config, size)
-      Font::Collection.new(size: (size * @window.scale).round, family: config.font_family,
+      Font::Collection.new(size: (size * scale).round, family: config.font_family,
                            line_height: config.line_height, ligatures: config.ligatures)
+    rescue Font::NotFound => e
+      raise e.class, "#{e.message} (#{config.font_place})" if config.font_place
+
+      raise
     end
 
     def use_fonts(fonts)
       @fonts&.close
       @fonts = @renderer.fonts = fonts
-      @scale = @window.scale
+      @scale = scale
       @terminal.set_cell_size(fonts.cell_width, fonts.cell_height)
       redraw
     end
 
-    def padding = (@config.padding * @window.scale).round
+    def padding = (@config.padding * scale).round
     def grid_pixels = [@terminal.cols * @fonts.cell_width, @terminal.rows * @fonts.cell_height]
 
     def grid_size(cols, rows)
@@ -170,9 +182,11 @@ module Obentou
 
     # Gives the terminal as many cells as fit in the window.
     def fit_grid
-      # The window can move to another display.
-      use_fonts(open_fonts(@config, @font_size)) if (@window.scale - @scale).abs > SCALE_ERROR
       width, height = @window.pixel_size
+      return unless width.positive? && height.positive?
+
+      # The window can move to another display.
+      use_fonts(open_fonts(@config, @font_size)) if (scale - @scale).abs > SCALE_ERROR
       cols = (width - (padding * 2)) / @fonts.cell_width
       rows = (height - (padding * 2)) / @fonts.cell_height
       redraw
@@ -213,7 +227,7 @@ module Obentou
       update_blink
       limit_synchronized_update
       draw if @dirty && now >= frame_time
-      finish if @session.closed? && !@session.output?
+      quit if @session.closed? && !@session.output?
     end
 
     # Milliseconds until something has to happen, or nil.
@@ -244,7 +258,7 @@ module Obentou
     end
 
     def to_grid(x, y)
-      scale = @window.scale
+      scale = self.scale
       [(x * scale) - padding, (y * scale) - padding]
     end
 
@@ -287,11 +301,6 @@ module Obentou
       run_hooks(name, *arguments)
     end
 
-    def finish
-      run_hooks(:exit)
-      quit
-    end
-
     # -- Drawing -----------------------------------------------------------
 
     def limit_synchronized_update
@@ -320,7 +329,7 @@ module Obentou
     end
 
     def place_input_method
-      scale = @window.scale
+      scale = self.scale
       x = padding + (@terminal.screen.x * @fonts.cell_width)
       y = padding + (@terminal.screen.y * @fonts.cell_height)
       area = [x, y, @fonts.cell_width, @fonts.cell_height].map { |pixels| (pixels / scale).round }
@@ -378,8 +387,17 @@ module Obentou
     # A mistake in a script must not take the terminal down.
     def guard(what)
       yield
-    rescue StandardError, ScriptError, SystemStackError => e
-      Api.report "error in a #{what}: #{e.full_message(highlight: false)}"
+    rescue SystemExit, SignalException
+      raise
+    rescue Exception => e # rubocop:disable Lint/RescueException
+      Api.report "error in a #{what}: #{describe(e)}"
+    end
+
+    # The message of an exception is code of the script too.
+    def describe(error)
+      error.full_message(highlight: false)
+    rescue StandardError
+      "#{error.class} at #{error.backtrace&.first}"
     end
 
     def show_error(message)

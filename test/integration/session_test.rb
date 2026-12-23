@@ -158,6 +158,52 @@ class SessionTest < Test::Unit::TestCase
     assert_match(/<ab>/, read_until(/<.*>/m))
   end
 
+  # On Linux, "sleep 60 &" keeps the terminal open after the shell has ended.
+  # BSD and macOS take it away, so here this process keeps it open.
+  test "ends with its program when another one still has the terminal" do
+    held = Class.new(Obentou::Session) do
+      attr_reader :terminal
+
+      private
+
+      def spawn(command, *)
+        @reading, @terminal = PTY.open
+        @writing_end = @reading.dup
+        @pid = Process.spawn(*command, in: @terminal, out: @terminal, err: @terminal)
+        @waiter = Process.detach(@pid)
+      end
+    end
+    @woken = Queue.new
+    command = ["/bin/sh", "-c", "sleep 0.2; echo lunch; exit 3"]
+    @session = held.new(command:, cols: 40, rows: 10) { @woken << true }
+    assert_equal "lunch\r\n", read_until(/never/)
+    assert_equal 3, @session.exit_status
+  ensure
+    @session&.terminal&.close
+  end
+
+  test "leaves no thread or file open" do
+    open = -> { Thread.list + ObjectSpace.each_object(IO).reject(&:closed?) }
+    before = open.call
+    start("/bin/sh", "-c", "read line")
+    assert_not_empty open.call - before
+    @session.close
+    200.times { (open.call - before).empty? ? break : sleep(0.01) }
+    assert_empty open.call - before
+    assert_nothing_raised { @session.close }
+  end
+
+  data("missing" => "/no/such/shell", "no program" => __FILE__, "a directory" => "/")
+  test "without a shell that works, the login shell is another one" do |shell|
+    before = ENV.fetch("SHELL", nil)
+    ENV["SHELL"] = shell
+    program = Obentou::Session.login_shell.first.first
+    assert_not_equal shell, program
+    assert_true File.executable?(program)
+  ensure
+    ENV["SHELL"] = before
+  end
+
   data(
     "a variable with an equals sign" => [["/bin/cat"], { "A=B" => "x" }],
     "a NUL byte in a variable" => [["/bin/cat"], { "A" => "x\0" }],

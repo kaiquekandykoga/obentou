@@ -28,7 +28,7 @@ module Obentou
 
       # Called after them: a key that still waits for its text has none.
       def end_batch
-        bytes = take_waiting
+        _, bytes = take_waiting
         send_input(bytes) if bytes
       end
 
@@ -41,15 +41,14 @@ module Obentou
 
         bytes = encoder.encode(press, terminal_modes)
         return @ignore_text = false unless bytes || press.super?
-        return @waiting = bytes if bytes && chooses_character?(press)
+        return @waiting = [press, bytes] if bytes && waits_for_text?(press)
 
         send_input(bytes) if bytes
       end
 
       def text(text)
-        bytes = take_waiting
-        # Another text than the one of the key: this was AltGr and not Alt.
-        return send_input(bytes.casecmp?("\e#{text}") ? bytes : text) if bytes
+        press, bytes = take_waiting
+        return send_input(with_text(press, bytes, text)) if press
 
         ignored = @ignore_text && @preedit.nil?
         @preedit = nil
@@ -57,8 +56,9 @@ module Obentou
       end
 
       def preedit=(text)
-        # The finished text can arrive after the input method cleared this.
-        @ignore_text = false
+        # The finished text can arrive after the input method cleared this. But
+        # some clear it after every key, also when there was nothing.
+        @ignore_text = false if @preedit || !text.empty?
         @waiting = nil unless text.empty?
         @preedit = text.empty? ? nil : text
         show_cursor if @preedit
@@ -69,7 +69,8 @@ module Obentou
       def mouse_down(button, x, y, clicks, modifiers)
         @presses.delete(button) # Its release can get lost.
         @last_cell = cell_at(x, y)
-        @presses[button] = press(button, @last_cell, clicks, modifiers)
+        use = press(button, @last_cell, clicks, modifiers)
+        @presses[button] = use if use
       end
 
       def mouse_move(x, y, modifiers)
@@ -121,8 +122,21 @@ module Obentou
 
       def take_waiting = @waiting.tap { @waiting = nil }
 
-      # Ctrl makes a control character of the key in any case.
-      def chooses_character?(press) = press.right_alt && !press.ctrl? && press.key.is_a?(String)
+      # The right Alt can be AltGr, and which sign Shift gives depends on the
+      # keyboard. On a Mac, Option chooses another character in any case, and so
+      # does Ctrl a control character.
+      def waits_for_text?(press)
+        return false if press.ctrl? || !press.key.is_a?(String)
+
+        press.right_alt || (press.alt? && press.shift? && !Platform.macos?)
+      end
+
+      def with_text(press, bytes, text)
+        return "\e#{text}" unless press.right_alt
+
+        # Another text than the one of the key: this was AltGr and not Alt.
+        bytes.casecmp?("\e#{text}") ? bytes : text
+      end
 
       def show_cursor = terminal.screen.scroll_viewport(-terminal.screen.scroll_offset)
 

@@ -208,6 +208,35 @@ class AppTest < Test::Unit::TestCase
     $stderr = original
   end
 
+  data(
+    "another kind" => proc { raise Exception, "oops" }, # rubocop:disable Lint/RaiseException
+    "a message that fails" => proc { raise Class.new(StandardError) { def message = raise("oops") } }
+  )
+  test "an exception of any kind does not stop the terminal" do |mistake|
+    text = nil
+    errors = capture_errors do
+      run_app("/bin/sh", "-c", "sleep 0.1; echo fine") do |config|
+        config.on(:start, &mistake)
+        config.on(:exit) { |terminal| text = terminal.text }
+      end
+    end
+    assert_equal "fine", text&.strip
+    assert_match(/error in a start hook: .*app_test\.rb/m, errors)
+  end
+
+  test "the exit hooks run once, also when the user quits" do
+    calls = []
+    run_app("/bin/cat") do |config|
+      config.on(:exit) { |terminal| calls << terminal.text.strip }
+      config.on(:start) do |terminal|
+        terminal.display("bento")
+        window.define_singleton_method(:wait_events) { |_| [[:quit]] }
+      end
+    end
+    run_app("/bin/sh", "-c", "true") { |config| config.on(:exit) { calls << :ended } }
+    assert_equal ["bento", :ended], calls
+  end
+
   test "a script can end the program" do
     assert_raise(SystemExit) { run_app("/bin/cat") { |config| config.on(:start) { exit } } }
   end
@@ -498,6 +527,44 @@ class AppChangesTest < Test::Unit::TestCase
     end
     assert_empty errors
     assert_equal "obentou: caf\uFFFD 弁当", text.strip
+  end
+
+  test "a font that does not exist is reported with its line" do
+    text = nil
+    load_config = -> { Obentou::Config.new.tap { |config| config.font "No Such Font" } }
+    line = __LINE__ - 1
+    without_font("No Such Font") do
+      run_app("/bin/cat", load_config:) do |config|
+        config.on(:start) do |terminal|
+          terminal.reload_config
+          text = terminal.text
+          terminal.quit
+        end
+      end
+    end
+    assert_match(/font not found: No Such Font \(.*app_test\.rb:#{line}\)/, text.delete("\n"))
+  end
+
+  # A window that is minimized can have no size, and then no scale either.
+  data("nothing" => [[0, 0], [0, 0]], "no points" => [nil, [0, 0]], "no pixels" => [[0, 0], [800, 400]])
+  test "a window without a size changes nothing" do |(pixels, points)|
+    resizes = []
+    size = nil
+    run_app("/bin/cat") do |config|
+      config.on(:resize) { |_, *cells| resizes << cells }
+      config.on(:start) do |terminal|
+        resizes.clear
+        window.define_singleton_method(:pixel_size) { pixels || super() }
+        window.define_singleton_method(:size) { points }
+        @batches = [[[:resize], [:redraw], [:mouse_move, 5, 5]]]
+        deliver
+        terminal.after(0.1) do
+          size = [terminal.cols, terminal.rows]
+          terminal.quit
+        end
+      end
+    end
+    assert_equal [[], [40, 10]], [resizes, size]
   end
 
   # With a scale of 1.25, 801 points are 1001 pixels.

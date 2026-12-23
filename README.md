@@ -31,8 +31,9 @@ Ruby 3.3 or newer, and the system libraries:
 | NetBSD           | `sudo pkgin install SDL2 freetype2 harfbuzz SDL2_image`                           |
 | DragonFly BSD    | `sudo pkg install sdl2 freetype2 harfbuzz`                                        |
 
-HarfBuzz (ligatures, joined emoji) and SDL2_image (JPEG, WebP and others) are optional; DragonFly BSD has no
-package of SDL2_image. On Linux and BSD, fontconfig finds the fonts.
+HarfBuzz (ligatures, joined emoji) and SDL2_image (JPEG, WebP and others, and large PNG files) are optional; DragonFly
+BSD has no package of SDL2_image. Without it, PNG files that are larger than a 4K picture are refused. On Linux and BSD,
+fontconfig finds the fonts.
 
 ```sh
 git clone https://github.com/kaiquekandykoga/obentou.git
@@ -66,7 +67,8 @@ obentou icat picture.png     # show an image, inside the terminal
 
 ## Configuration and scripting
 
-The file is `~/.config/obentou/config.rb`. A mistake in it is reported with its line number.
+The file is `~/.config/obentou/config.rb`. A mistake in it is reported with its line number. It can require other files
+next to it, which are read again too when you reload it.
 
 ```ruby
 Obentou.configure do |config|
@@ -97,7 +99,8 @@ See [`examples/config.rb`](examples/config.rb) for all settings.
 ## Limits
 
 There are no tabs or splits: use tmux or your window manager. Right-to-left text is not reordered. The kitty keyboard
-protocol, kitty animation commands, Unicode placeholders and shared memory transfers are not supported.
+protocol is not supported, and neither are animation commands, Unicode placeholders, relative placements and shared
+memory transfers of the kitty graphics protocol.
 
 ## Development
 

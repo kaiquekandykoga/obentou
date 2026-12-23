@@ -15,6 +15,11 @@ module Obentou
     # Bytes that can wait for a program that does not read its input. Output
     # can ask for answers without an end.
     INPUT_LIMIT = 64 * 1024 * 1024
+    # A program in the background can keep the terminal after ours has ended,
+    # and go on writing. The system holds back less output than this many reads
+    # give, and passes the last of it on within these seconds.
+    LAST_READS = 64
+    LAST_OUTPUT = 0.05
     # Programs would take us for another terminal or multiplexer, or prefer the
     # size of another terminal to ours.
     FOREIGN_VARIABLES = %w[
@@ -32,8 +37,7 @@ module Obentou
     class << self
       # Shells know by the dash in front of their name that this is a login.
       def login_shell
-        shell = ENV["SHELL"] || Etc.getpwuid&.shell
-        shell = "/bin/sh" if shell.nil? || shell.empty?
+        shell = [ENV.fetch("SHELL", nil), Etc.getpwuid&.shell].find { |path| path && program?(path) } || "/bin/sh"
         [[shell, "-#{File.basename(shell)}"]]
       end
 
@@ -48,6 +52,11 @@ module Obentou
       rescue Fiddle::DLError
         nil # Lines can still be edited, byte by byte.
       end
+
+      private
+
+      # The system looks for a name without a directory.
+      def program?(path) = path.include?("/") ? File.file?(path) && File.executable?(path) : !path.empty?
     end
 
     # The block is called, from another thread, when there is something new.
@@ -61,8 +70,9 @@ module Obentou
       @notified = false
       @closed = false
       spawn(command || self.class.login_shell, environment.merge(env), directory) { resize(cols, rows, pixels:) }
-      @reader = Thread.new { read_output }
-      @writer = Thread.new { write_input }
+      @last_reads = LAST_READS
+      @end, @end_signal = IO.pipe
+      @threads = [Thread.new { read_output }, Thread.new { write_input }, Thread.new { wait_for_end }]
     end
 
     # Returns the next output, or nil when there is none.
@@ -109,12 +119,12 @@ module Obentou
     end
 
     def close
-      Process.kill(:HUP, @pid) unless @closed
+      Process.kill(:HUP, @pid) if @waiter.alive?
     rescue SystemCallError
       nil # It ended in the meantime.
     ensure
-      [@reader, @writer].each(&:kill)
-      [@reading, @writing_end].each { |io| io.close unless io.closed? }
+      @threads.each(&:kill)
+      [@reading, @writing_end, @end, @end_signal].each { |io| io.close unless io.closed? }
     end
 
     private
@@ -164,13 +174,33 @@ module Obentou
     end
 
     def read_output
-      loop do
+      while output_comes?
         @output << read_available
         notify_once
       end
+      finish
     rescue SystemCallError, IOError
-      @closed = true # Linux reports the end as an I/O error.
+      finish # Linux reports the end as an I/O error.
+    end
+
+    def finish
+      @closed = true
       @notify&.call
+    end
+
+    # Closing one end of a pipe wakes up the thread that waits for output.
+    def wait_for_end
+      @waiter.join
+      @end_signal.close
+    end
+
+    # Waits for the next output. The end of the terminal counts too.
+    def output_comes?
+      ready, = IO.select([@reading, @end])
+      return true unless ready.include?(@end)
+
+      @last_reads -= 1
+      @last_reads >= 0 && !@reading.wait_readable(LAST_OUTPUT).nil?
     end
 
     # Some systems give a little at a time: collect what is already there.

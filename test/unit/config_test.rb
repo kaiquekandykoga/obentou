@@ -87,6 +87,8 @@ class ConfigTest < Test::Unit::TestCase
     config.env EDITOR: "vim", "N" => 1
     config.env "EDITOR" => :vi, PAGER: nil
     assert_equal({ "EDITOR" => "vi", "N" => "1", "PAGER" => nil }, config.environment)
+    config.env "N" => false
+    assert_equal "false", config.environment["N"]
     config.shell Pathname("/bin/zsh"), :"-c", 5
     assert_equal ["/bin/zsh", "-c", "5"], config.command
     config.shell [Pathname("/bin/zsh"), "-zsh"], "-i"
@@ -186,6 +188,90 @@ class ConfigTest < Test::Unit::TestCase
     assert_match(/config.*\.rb:2/, error.message)
   end
 
+  data(
+    "a list as the program" => ["config.shell %w[htop -d 10]", "the program is text, or an array of it and its name"],
+    "a list among the arguments" => ['config.shell "htop", ["-d"]', "an argument of the program is text, not"],
+    "a NUL byte in the command" => ['config.shell "htop\0"', "no NUL byte"],
+    "a variable with an equals sign" => ['config.env "A=B" => 1', 'a variable cannot have the name "A=B"'],
+    "a variable without a name" => ['config.env "" => 1', 'a variable cannot have the name ""'],
+    "a NUL byte in a variable" => ['config.env "A" => "\0"', "no NUL byte"]
+  )
+  test "explains what no program can be started with" do |(line, message)|
+    error = assert_raise(Obentou::Config::Invalid) { load_config("Obentou.configure do |config|\n  #{line}\nend\n") }
+    assert_match(/config.*\.rb:2: .*#{Regexp.escape(message)}/, error.message)
+  end
+
+  data("text" => '"5"', "nothing" => "nil")
+  test "a time that is no number is explained" do |seconds|
+    error = assert_raise(Obentou::Config::Invalid) { load_config("Obentou.configure { |c| c.every(#{seconds}) { } }") }
+    assert_match(/rb:1: a timer needs a positive number of seconds, not #{seconds}\z/, error.message)
+  end
+
+  test "a chord can be a symbol" do
+    config = Obentou::Config.new
+    config.bind(:f5, :copy)
+    assert_equal :copy, config.binding_for(Obentou::Input::KeyPress.parse("f5"))
+    config.unbind(:f5)
+    assert_nil config.binding_for(Obentou::Input::KeyPress.parse("f5"))
+  end
+
+  test "reports exceptions of every kind, but a script can end the program" do
+    error = assert_raise(Obentou::Config::Invalid) { load_config("\nraise Exception, 'oops'") }
+    assert_match(/config.*\.rb:2: oops/, error.message)
+    assert_raise(SystemExit) { load_config("exit") }
+    assert_raise(Interrupt) { load_config("raise Interrupt") }
+  end
+
+  test "remembers where the font was chosen, as only the window can look for it" do
+    config = load_config("Obentou.configure do |config|\n  config.font 'A'\nend\n")
+    assert_match(/config.*\.rb:2\z/, config.font_place)
+    config.font "A", size: 20
+    assert_match(/config.*\.rb:2\z/, config.font_place)
+    assert_nil Obentou::Config.new.font_place
+  end
+
+  test "reads the other files of a configuration again" do
+    with_parts do |path, part|
+      File.write(part, "Obentou.configure { |config| config.scrollback 7 }")
+      assert_equal 7, Obentou::Config.load(path).history_limit
+      File.write(part, "Obentou.configure { |config| config.scrollback 8 }")
+      assert_equal 8, Obentou::Config.load(path).history_limit
+    end
+  end
+
+  test "a mistake in another file of the configuration has the line of that file" do
+    with_parts do |path, part|
+      File.write(part, "\nraise 'oops'\n")
+      error = assert_raise(Obentou::Config::Invalid) { Obentou::Config.load(path) }
+      assert_equal "#{File.realpath(part)}:2: oops", error.message
+    end
+  end
+
+  # Everything is below the home directory when the configuration is there.
+  test "a library next to the configuration is no part of it" do
+    with_parts do |path, part|
+      File.write(path, "$LOAD_PATH << '#{File.dirname(part)}'\nrequire 'keys'\nBentoLibrary.new.eat\n")
+      File.write(part, "class BentoLibrary\n  COUNT = [0]\n  COUNT[0] += 1\n  def eat = raise(COUNT.first.to_s)\nend\n")
+      2.times do
+        error = assert_raise(Obentou::Config::Invalid) { Obentou::Config.load(path) }
+        assert_equal "#{path}:3: 1", error.message
+      end
+    ensure
+      $LOAD_PATH.delete(File.dirname(part))
+    end
+  end
+
+  # The names of files have the encoding of the locale.
+  test "a name of a file can have any encoding" do
+    Dir.mktmpdir do |directory|
+      ["弁当.rb".b, (+"弁当.rb").force_encoding(Encoding::US_ASCII)].each do |name|
+        path = "#{directory}/#{name}".b.force_encoding(name.encoding)
+        error = assert_raise(Obentou::Config::Invalid) { Obentou::Config.load(path) }
+        assert_match(%r{/弁当\.rb: .*弁当}, error.message)
+      end
+    end
+  end
+
   test "reports syntax errors" do
     assert_raise(Obentou::Config::Invalid) { load_config("Obentou.configure do |") }
   end
@@ -240,6 +326,16 @@ class ConfigTest < Test::Unit::TestCase
   end
 
   private
+
+  # A configuration that requires another file.
+  def with_parts
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "config.rb")
+      File.write(path, "\n\n\nrequire_relative 'parts/keys'")
+      Dir.mkdir(File.join(directory, "parts"))
+      yield path, File.join(directory, "parts", "keys.rb")
+    end
+  end
 
   def with_home
     before = ENV.to_h.slice("HOME", "XDG_CONFIG_HOME")

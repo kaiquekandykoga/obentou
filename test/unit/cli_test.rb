@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "fileutils"
 require "stringio"
 require "tmpdir"
 
@@ -122,11 +123,94 @@ class CliTest < Test::Unit::TestCase
     end
   end
 
+  data("text" => "hello", "nothing" => "")
+  test "icat reports a file that is no picture" do |content|
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "notes.txt")
+      File.write(path, content)
+      assert_equal 1, run_cli("icat", path)
+      assert_empty @output.string
+      assert_equal "obentou: #{path} is not a picture\n", @errors.string
+    end
+  end
+
+  # Another computer can show formats that this one cannot read.
+  data("JPEG" => "\xFF\xD8\xFF\xE0", "WebP" => "RIFF\n\0\0\0WEBPVP8 ", "BMP" => "BM", "GIF" => "GIF89a")
+  test "icat knows other pictures by their first bytes" do |content|
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "picture")
+      File.binwrite(path, content)
+      assert_equal 0, run_cli("icat", path)
+      assert_include @output.string, [content].pack("m0")
+    end
+  end
+
+  # The terminal ignores longer sequences.
+  test "icat reports a picture that is too large to send" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "large.png")
+      File.binwrite(path, "\x89PNG\r\n\x1A\n".b)
+      File.truncate(path, Obentou::Parser::STRING_LIMIT / 4 * 3)
+      assert_equal 1, run_cli("icat", path)
+      assert_empty @output.string
+      assert_match(/large\.png is too large/, @errors.string)
+    end
+  end
+
+  test "names of files can have any bytes" do
+    name = "caf\xE9 弁当"
+    assert_equal 1, run_cli("icat", "/nope/#{name}")
+    assert_match(/No such file/, @errors.string.scrub)
+    assert_equal 2, run_cli("--#{name}")
+    assert_match(/invalid option/, @errors.string.scrub)
+    [["ls", name], [name], ["-e", name]].each do |arguments|
+      command = Obentou::Cli.new(["--no-config", *arguments]).config.command
+      assert_equal [name, Encoding::UTF_8], [command.last, command.last.encoding]
+    end
+    assert_equal 1, run_cli("--config", "/nope/#{name}.rb")
+    assert_match(/cannot load/, @errors.string.scrub)
+  end
+
+  test "a configuration that is written later is found when it is read again" do
+    with_config_home do |directory|
+      Obentou::Cli.new([], app: FakeApp).run
+      assert_equal 10_000, FakeApp.last.config.history_limit
+      FileUtils.mkdir_p(File.join(directory, "obentou"))
+      File.write(File.join(directory, "obentou", "config.rb"), "Obentou.configure { |config| config.scrollback 7 }")
+      assert_equal 7, FakeApp.last.load_config.call.history_limit
+      Obentou::Cli.new(["--no-config"], app: FakeApp).run
+      assert_equal 10_000, FakeApp.last.load_config.call.history_limit
+    end
+  end
+
+  # A script can follow the program to its directory.
+  test "finds the configuration again after the directory has changed" do
+    Dir.mktmpdir do |directory|
+      Dir.chdir(directory) do
+        File.write("mine.rb", "Obentou.configure { |config| config.scrollback 7 }")
+        Obentou::Cli.new(["--config", "mine.rb"], app: FakeApp).run
+        Dir.chdir("/") { assert_equal 7, FakeApp.last.load_config.call.history_limit }
+      end
+    end
+  end
+
   test "icat has help, and files with the name of an option" do
     assert_equal 0, run_cli("icat", "--help")
     assert_match(/Usage: obentou icat FILE/, @output.string)
     assert_equal 2, run_cli("icat", "--nope")
     assert_equal 1, run_cli("icat", "--", "--help")
     assert_match(/No such file.*--help/, @errors.string)
+  end
+
+  private
+
+  def with_config_home
+    before = ENV.fetch("XDG_CONFIG_HOME", nil)
+    Dir.mktmpdir do |directory|
+      ENV["XDG_CONFIG_HOME"] = directory
+      yield directory
+    end
+  ensure
+    ENV["XDG_CONFIG_HOME"] = before
   end
 end

@@ -57,7 +57,7 @@ module Obentou
       class << self
         # Reads a chord such as "ctrl+shift+c".
         def parse(chord)
-          *modifiers, name = chord.downcase.split("+")
+          *modifiers, name = chord.to_s.downcase.split("+")
           key = NAMES[name] || (name if name&.length == 1)
           raise ArgumentError, "unknown key: #{chord.inspect}" unless key
 
@@ -72,7 +72,8 @@ module Obentou
         def from_sdl(symbol, state, scancode = nil, platform: Platform.current)
           modifiers = modifiers_from_sdl(state)
           key = if symbol.anybits?(SDL_SCANCODE)
-                  named_key(symbol ^ SDL_SCANCODE, num_lock: platform == :macos || state.anybits?(SDL_NUM_LOCK))
+                  num_lock = state.anybits?(SDL_NUM_LOCK) ^ modifiers.anybits?(SHIFT) # Shift turns it around.
+                  named_key(symbol ^ SDL_SCANCODE, num_lock: platform == :macos || num_lock)
                 else
                   SDL_CHARACTERS[symbol] || (symbol.chr(Encoding::UTF_8) if symbol.between?(32, 0x10FFFF))
                 end

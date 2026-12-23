@@ -39,12 +39,12 @@ module Obentou
       # Reads a file. +path+ can be nil, for the defaults.
       def load(path)
         @current = new
-        # Ruby looks for a relative name among its own files first.
-        Kernel.load(File.expand_path(path)) if path
+        load_file(File.expand_path(path)) if path # Ruby looks for a relative name among its own files first.
         @current
-      rescue StandardError, ScriptError, SystemStackError => e
-        message = e.message.dup.force_encoding(Encoding::UTF_8).scrub
-        raise Invalid, "#{location(e, path)}: #{message}"
+      rescue SystemExit, SignalException
+        raise
+      rescue Exception => e # rubocop:disable Lint/RescueException
+        raise Invalid, "#{to_text(location(e, path))}: #{to_text(message_of(e))}"
       ensure
         @current = nil
       end
@@ -57,20 +57,61 @@ module Obentou
         path if File.file?(path)
       end
 
+      # Messages and the names of files can have the encoding of the locale.
+      def to_text(string) = string.to_s.dup.force_encoding(Encoding::UTF_8).scrub
+
       private
+
+      # The files that a configuration requires belong to it: Ruby has to read
+      # them again too.
+      def load_file(file)
+        $LOADED_FEATURES.reject! { |feature| @parts.include?(feature) } if @parts
+        before = $LOADED_FEATURES.dup
+        Kernel.load(file)
+      ensure
+        @parts = parts_of(file, $LOADED_FEATURES - before)
+      end
 
       def location(error, path)
         file = File.realpath(File.expand_path(path))
-        line = error.backtrace_locations&.find { |frame| frame.absolute_path == file }
-        line ? "#{path}:#{line.lineno}" : path
+        frames = error.backtrace_locations.to_a
+        parts = parts_of(file, frames.filter_map(&:absolute_path).uniq)
+        line = frames.find { |frame| parts.include?(frame.absolute_path) } or return path
+        "#{line.absolute_path == file ? path : line.absolute_path}:#{line.lineno}"
       rescue SystemCallError, ArgumentError # There is no such file.
         path
       end
+
+      # The +files+ that are the configuration +file+ or below its directory.
+      # Libraries, and this program, can be there too.
+      def parts_of(file, files)
+        directory = File.join(File.dirname(File.realpath(file)), "")
+        libraries = [File.dirname(__dir__), *$LOAD_PATH].map { |path| File.join(real_path(path.to_s), "") }
+        files.select do |other|
+          other == file || (other.start_with?(directory) && !real_path(other).start_with?(*libraries))
+        end
+      rescue SystemCallError # There is no such file.
+        []
+      end
+
+      def real_path(path)
+        File.realpath(path)
+      rescue SystemCallError
+        path
+      end
+
+      # Scripts can define this method, and the one of LoadError needs valid text.
+      def message_of(error)
+        error.message
+      rescue StandardError
+        Exception.instance_method(:to_s).bind_call(error)
+      end
     end
 
-    attr_reader :font_family, :font_size, :line_height, :ligatures, :columns, :rows, :padding, :cursor_shape,
-                :cursor_blink, :history_limit, :command, :environment, :max_fps, :vsync, :alt_sends_escape,
-                :copies_on_select, :bindings, :hooks, :timers
+    # +font_place+ is the line that chose the font: only the window can look for it.
+    attr_reader :font_place, :font_family, :font_size, :line_height, :ligatures, :columns, :rows, :padding,
+                :cursor_shape, :cursor_blink, :history_limit, :command, :environment, :max_fps, :vsync,
+                :alt_sends_escape, :copies_on_select, :bindings, :hooks, :timers
 
     def initialize
       font(nil)
@@ -96,6 +137,8 @@ module Obentou
       raise ArgumentError, "the name of a font is text, not #{family.inspect}" unless
         [NilClass, String, Symbol].include?(family.class)
 
+      place = caller_locations(1, 1).first
+      @font_place = "#{Config.to_text(place.path)}:#{place.lineno}" if @font_family != family&.to_s
       @font_family = family&.to_s
       @font_size = number(size, Api::FONT_SIZES)
       @line_height = number(line_height, 0.5..3.0)
@@ -113,11 +156,11 @@ module Obentou
       end
     end
 
-    # The theme with the changed colors.
-    def color_theme
+    # A theme with the changed colors.
+    def color_theme(theme = @theme)
       special, ansi = @color_changes.partition { |name, _| Palette::SPECIAL.include?(name) }.map(&:to_h)
-      colors = @theme.ansi.each_with_index.map { |color, index| ansi.fetch(COLOR_NAMES[index], color) }
-      @theme.with(**special, ansi: colors.freeze)
+      colors = theme.ansi.each_with_index.map { |color, index| ansi.fetch(COLOR_NAMES[index], color) }
+      theme.with(**special, ansi: colors.freeze)
     end
 
     def window(columns: 100, rows: 30, padding: 8)
@@ -139,13 +182,23 @@ module Obentou
     # array of the program and the name that it is told. Without a program, the
     # login shell runs.
     def shell(*command)
-      words = command.map { |word| word.is_a?(Array) ? word.map(&:to_s) : word.to_s }
+      program, *arguments = command
+      raise ArgumentError, "the program is text, or an array of it and its name, not #{program.inspect}" if
+        program.is_a?(Array) && program.size != 2
+      raise ArgumentError, "an argument of the program is text, not #{arguments.grep(Array).first.inspect}" if
+        arguments.any?(Array)
+
+      words = command.map { |word| word.is_a?(Array) ? word.map { |part| without_nul(part) } : without_nul(word) }
       @command = (words if command.any?)
     end
 
     # A variable that is nil is removed.
     def env(variables)
-      @environment = @environment.merge(variables.to_h { |name, value| [name.to_s, value&.to_s] })
+      changes = variables.to_h { |name, value| [without_nul(name), value&.then { without_nul(value) }] }
+      wrong = changes.keys.find { |name| name.empty? || name.include?("=") }
+      raise ArgumentError, "a variable cannot have the name #{wrong.inspect}" if wrong
+
+      @environment = @environment.merge(changes)
     end
 
     # Without +vsync+, a frame is shown as soon as it is ready.
@@ -193,8 +246,8 @@ module Obentou
 
     # Runs a block again and again, with a pause in seconds.
     def every(seconds, &block)
-      raise ArgumentError, "a timer needs a positive number of seconds" unless
-        seconds.positive? && seconds.finite?
+      raise ArgumentError, "a timer needs a positive number of seconds, not #{seconds.inspect}" unless
+        seconds.is_a?(Numeric) && seconds.positive? && seconds.finite?
       raise ArgumentError, "every needs a block" unless block
 
       @timers << [seconds, block]
@@ -209,6 +262,13 @@ module Obentou
     def known(kind, name, names)
       names.find { |known| known.to_s == name.to_s } or
         raise ArgumentError, "unknown #{kind}: #{name} (known: #{names.join(", ")})"
+    end
+
+    # The system takes the first NUL byte for the end.
+    def without_nul(value)
+      value.to_s.tap do |text|
+        raise ArgumentError, "#{text.inspect} can have no NUL byte" if text.include?("\0")
+      end
     end
 
     def number(value, range)
