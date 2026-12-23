@@ -16,7 +16,8 @@ module Obentou
         "h" => :enable_modes, "l" => :disable_modes, "n" => :status_report, "r" => :scroll_region,
         "s" => :save_cursor_sequence,
         "t" => :window_operation, "u" => :restore_cursor_sequence, "?h" => :enable_private_modes,
-        "?l" => :disable_private_modes, "?n" => :private_status_report, "?J" => :erase_display,
+        "?l" => :disable_private_modes, "?s" => :save_private_modes,
+        "?r" => :restore_private_modes, "?n" => :private_status_report, "?J" => :erase_display,
         "?K" => :erase_line, "?S" => :graphics_attributes, "?$p" => :report_private_mode,
         "$p" => :report_mode, ">c" => :secondary_attributes, ">q" => :report_version, " q" => :select_cursor,
         "!p" => :soft_reset, "?u" => :report_keyboard_flags, ">u" => :push_keyboard_flags,
@@ -160,9 +161,12 @@ module Obentou
       def toggle_mode(name, enabled)
         return unless name
 
-        [Modes::MOUSE_TRACKING, Modes::MOUSE_ENCODING].each { |names| @modes.subtract(names) if names.include?(name) }
+        # As in xterm, switching any tracking off ends all of it, but only the active encoding can be switched off.
+        @modes.subtract(Modes::MOUSE_TRACKING) if Modes::MOUSE_TRACKING.include?(name)
+        @modes.subtract(Modes::MOUSE_ENCODING) if enabled && Modes::MOUSE_ENCODING.include?(name)
         enabled ? @modes.add(name) : @modes.delete(name)
         case name
+        when :reverse_video then @palette.reversed = enabled
         when :origin then move_cursor(0, 0)
         when :autowrap then [@primary, @alternate].each { |screen| screen.autowrap = enabled }
         when :cursor_blink then @blink_chosen = true
@@ -172,6 +176,38 @@ module Obentou
           enabled ? @modes.merge(Modes::ALTERNATE_SCREEN) : @modes.subtract(Modes::ALTERNATE_SCREEN)
           switch_screen(name, enabled)
         end
+      end
+
+      # XTSAVE. The value of mode 1048 is the cursor.
+      def save_private_modes(params)
+        params.each do |code|
+          name = saved_name(code) or next
+          name == :saved_cursor ? save_cursor : @saved_modes[name] = mode?(name)
+        end
+      end
+
+      # XTRESTORE. What was never saved stays: xterm takes it for "off", which
+      # would hide the cursor and end automatic wrapping.
+      def restore_private_modes(params)
+        params.each do |code|
+          name = saved_name(code)
+          if name == :saved_cursor then restore_cursor if @saved_cursors.key?(@screen)
+          elsif @saved_modes.key?(name) then restore_mode(name, @saved_modes[name])
+          end
+        end
+      end
+
+      # Switching off a tracking that is not active would end the active one.
+      def restore_mode(name, enabled)
+        toggle_mode(name, enabled) if enabled || mode?(name) || !Modes::MOUSE_TRACKING.include?(name)
+      end
+
+      # As in xterm, the modes of the alternate screen share one value. Restoring
+      # it only switches the screen, like mode 47: nothing is cleared, and the
+      # cursor stays.
+      def saved_name(code)
+        name = Modes::PRIVATE[code]
+        Modes::ALTERNATE_SCREEN.include?(name) ? :alternate : name
       end
 
       # Like in xterm, mode 1049 also does the rest when the screen is already shown.

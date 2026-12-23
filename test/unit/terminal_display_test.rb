@@ -133,6 +133,16 @@ class TerminalDisplayTest < Test::Unit::TestCase
     assert_nil style_at(@terminal, 2, 0).fg
   end
 
+  test "the text does not change the modes that the program has saved" do
+    feed("\e[?1h\e[?1s")
+    @terminal.display("\e[?1l\e[?1;2004s")
+    feed("\e[?1r\e[?2004h\e[?2004r")
+    assert_equal([true, true], %i[app_cursor bracketed_paste].map { |name| @terminal.mode?(name) })
+    @terminal.display("\ec")
+    feed("\e[?1r")
+    assert_false @terminal.mode?(:app_cursor)
+  end
+
   test "an image in the text is not a part of the one that the program sends" do
     feed("\e_Ga=T,s=1,v=2,i=7,m=1;AAAA\e\\")
     @terminal.display("\e_Ga=T,s=1,v=1,q=2;AAAAAA==\e\\")

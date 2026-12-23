@@ -297,10 +297,12 @@ module Obentou
     end
 
     # The line is marked last, since scrolling separates it from what follows.
+    # On the last row below a scroll region nothing moves, and the text goes on
+    # in the same line.
     def wrap(style, gap: false)
       line = @lines[@y]
       linefeed(style.erased)
-      line.wrap(gap:)
+      line.wrap(gap:) unless line.equal?(@lines[@y])
       @x = 0
     end
 

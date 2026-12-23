@@ -24,7 +24,9 @@ class TerminalFuzzTest < Test::Unit::TestCase
     "\e[L", "\e[M", "\e[S", "\e[T", "\n\n\n", "\e[>5u", "\e[<u", "\e[=3;2u", "\e[?u", "\e[?1016h", "\e[?2027l",
     "\e[?2031h", "\e[?2048h", "\e[?996n", "\eP$qm\e\\", "\eP$q q\e\\", "\eP$q", "\eP+q544E;zz\e\\", "\eP+q",
     "\e]9;hi\a", "\e]9;4;1;50\a", "\e]9;4;0\a", "\e]9;4;2\a", "\e]777;notify;a;b\a", "\e]99;i=1:d=0;a\a",
-    "\e]99;i=1:e=1:p=body;/w==\a", "\e]99;p=?;\a"
+    "\e]99;i=1:e=1:p=body;/w==\a", "\e]99;p=?;\a",
+    "\e[?5h", "\e[?5l", "\e[?5;6;7;47;1000;1006;1048s", "\e[?5;6;7;47;1000;1006;1048r", "\e[?1049r", "\e[?s", "\e[1;1r",
+    "\e]11;gray50\a", "\e]110\a"
   ].freeze
 
   test "random input keeps the grid consistent" do
@@ -49,6 +51,7 @@ class TerminalFuzzTest < Test::Unit::TestCase
       else terminal.feed(TOKENS.sample(random:))
       end
       assert_true consistent?(terminal.screen), "seed #{seed}"
+      assert_equal terminal.mode?(:reverse_video), terminal.palette.reversed, "seed #{seed}"
       assert_true consistent_placements?(terminal.screen), "seed #{seed}"
       assert_true consistent_commands?(terminal), "seed #{seed}"
     end
@@ -58,7 +61,7 @@ class TerminalFuzzTest < Test::Unit::TestCase
     screen.history.size <= screen.history_limit && (!screen.pending_wrap || screen.x == screen.cols - 1) &&
       screen.lines.size == screen.rows && screen.visible_lines.size == screen.rows &&
       screen.x.between?(0, screen.cols - 1) && screen.y.between?(0, screen.rows - 1) &&
-      screen.lines.all? { |line| consistent_line?(line, screen.cols) }
+      !screen.lines.last.wrapped && screen.lines.all? { |line| consistent_line?(line, screen.cols) }
   end
 
   def consistent_placements?(screen)

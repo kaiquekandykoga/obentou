@@ -43,6 +43,7 @@ class TerminalRowsTest < Test::Unit::TestCase
     "when a region scrolls" => "\e[1;2r\e[2;1Haaaaabb",
     "when a region below the top scrolls" => "\e[2;3r\e[3;1Haaaaabb",
     "after its start is erased" => "aaaaabb\e[2;1H\e[1K\e[1;1H",
+    "below a scroll region" => "\e[1;2r\e[3;1Haaaaabb",
     "when it scrolls away later" => "aaaaabb\r\n1\r\n2\r\n3\r\n4"
   )
   test "a row stays wrapped" do |input|
@@ -60,6 +61,16 @@ class TerminalRowsTest < Test::Unit::TestCase
   test "a row that is erased from its start does not continue itself" do
     feed("aaaaabbbbbcc\e[2;1H\e[K")
     assert_equal [true, false], @terminal.screen.lines.first(2).map(&:wrapped)
+  end
+
+  # Nothing scrolls there, so the text goes on in the same row.
+  data("text" => %w[abcdefg fgcde], "a wide character that does not fit" => ["abcd弁", "弁cd "],
+       "a repeated character" => ["abcde\e[2b", "eecde"], "text of many rows" => %w[abcdefghijklm klmij])
+  test "the last row does not continue in itself below a scroll region after" do |(text, expected)|
+    feed("\e[1;2r\e[4;1H#{text}")
+    row = @terminal.screen.lines.last
+    assert_equal expected, row.text
+    assert_equal [false, false], [row.wrapped, row.gap?]
   end
 
   test "text that wraps while a region scrolls is one line" do

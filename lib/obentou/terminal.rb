@@ -73,13 +73,13 @@ module Obentou
     # Shows text that does not come from the program, whose output can have
     # ended inside a sequence, a character or a cluster. Callbacks can use it.
     # The program does not know about it, so its style and charsets come back, and
-    # its modes do not garble the text. The same is true for the cursor that it
-    # has saved, and for an image that it has only sent in part.
+    # its modes do not garble the text. The same is true for the cursor and the
+    # modes that it has saved, and for an image that it has only sent in part.
     def display(text)
       interrupted = @active_parser
       screen = @primary
       state = [@style, @charsets, @charset, @single_shift, @last_char, @kitty_command, @iterm_file]
-      saved = [@saved_cursors.dup, @primary.saved_position, @alternate.saved_position]
+      saved = [@saved_modes.dup, @saved_cursors.dup, @primary.saved_position, @alternate.saved_position]
       insert = @modes.delete?(:insert)
       cut = !mode?(:autowrap)
       toggle_mode(:autowrap, true) if cut
@@ -92,7 +92,7 @@ module Obentou
       @tail = @kitty_command = @iterm_file = nil
       if @primary.equal?(screen) # Only a full reset replaces it, and also resets the program.
         @style, @charsets, @charset, @single_shift, @last_char, @kitty_command, @iterm_file = state
-        @saved_cursors, @primary.saved_position, @alternate.saved_position = saved
+        @saved_modes, @saved_cursors, @primary.saved_position, @alternate.saved_position = saved
         @modes.add(:insert) if insert
         toggle_mode(:autowrap, false) if cut
       end
@@ -269,9 +269,10 @@ module Obentou
       @screen.carriage_return
     end
 
-    # As in xterm, the colors stay.
+    # As in xterm, the colors stay, and origin mode ends with the scroll region.
     def alignment_test
       change_style(NO_ATTRIBUTES)
+      @modes.delete(:origin)
       @screen.fill("E".ord)
     end
 
@@ -319,6 +320,8 @@ module Obentou
 
     def reset_state
       @modes = Modes.defaults
+      @saved_modes = {}
+      @palette.reversed = false
       reset_text_state
       @last_char = nil
       @saved_cursors = {}.compare_by_identity

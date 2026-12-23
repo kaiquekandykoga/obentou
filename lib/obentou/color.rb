@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "color/names"
+
 module Obentou
   # Colors are integers: 0xRRGGBB. In a Style, a color is nil (the default),
   # 0..255 (a palette index) or a direct color, which carries the DIRECT bit.
@@ -8,18 +10,7 @@ module Obentou
 
     HEX = /\A#((?:\h{3}){1,4})\z/
     X11 = %r{\Argb:(\h{1,4})/(\h{1,4})/(\h{1,4})\z}i
-    # The common names of X11, which programs use in place of a number.
-    NAMES = {
-      "white" => 0xFFFFFF, "black" => 0x000000, "red" => 0xFF0000, "green" => 0x00FF00, "blue" => 0x0000FF,
-      "yellow" => 0xFFFF00, "cyan" => 0x00FFFF, "magenta" => 0xFF00FF, "gray" => 0xBEBEBE, "grey" => 0xBEBEBE,
-      "darkgray" => 0xA9A9A9, "darkgrey" => 0xA9A9A9, "lightgray" => 0xD3D3D3, "lightgrey" => 0xD3D3D3,
-      "darkred" => 0x8B0000, "darkgreen" => 0x006400, "darkblue" => 0x00008B, "darkcyan" => 0x008B8B,
-      "darkmagenta" => 0x8B008B, "lightgreen" => 0x90EE90, "lightblue" => 0xADD8E6, "lightcyan" => 0xE0FFFF,
-      "lightyellow" => 0xFFFFE0, "orange" => 0xFFA500, "purple" => 0xA020F0, "violet" => 0xEE82EE,
-      "brown" => 0xA52A2A, "pink" => 0xFFC0CB, "gold" => 0xFFD700, "navy" => 0x000080, "maroon" => 0xB03060,
-      "turquoise" => 0x40E0D0, "salmon" => 0xFA8072, "skyblue" => 0x87CEEB, "beige" => 0xF5F5DC
-    }.freeze
-    private_constant :HEX, :X11, :NAMES
+    private_constant :HEX, :X11
 
     module_function
 

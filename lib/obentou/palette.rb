@@ -9,17 +9,28 @@ module Obentou
     GRAYS = Array.new(24) { |index| Color.rgb(*([8 + (index * 10)] * 3)) }.freeze
     SPECIAL = %i[foreground background cursor selection].freeze
 
-    attr_reader :version, :theme, *SPECIAL
+    attr_reader :version, :theme, :reversed, *SPECIAL
 
     def initialize(theme = Theme.default)
       @version = 0
+      @reversed = false
       apply(theme)
     end
 
     def apply(theme)
       @theme = theme
       @colors = theme.ansi + CUBE + GRAYS
-      SPECIAL.each { |name| instance_variable_set(:"@#{name}", theme.public_send(name)) }
+      SPECIAL.each { |name| instance_variable_set(:"@#{name}", default(name)) }
+      touch
+    end
+
+    # Reverse video. As in xterm, the default colors trade places, and programs
+    # that ask for them or set them get the one that is shown.
+    def reversed=(reversed)
+      return if reversed == @reversed
+
+      @reversed = reversed
+      @foreground, @background = @background, @foreground
       touch
     end
 
@@ -40,7 +51,7 @@ module Obentou
     # Restores a palette index or one of the SPECIAL colors.
     def reset(key)
       if key.is_a?(Symbol)
-        public_send(:"#{key}=", @theme.public_send(key))
+        public_send(:"#{key}=", default(key))
       else
         self[key] = (@theme.ansi + CUBE + GRAYS)[key]
       end
@@ -58,6 +69,12 @@ module Obentou
     end
 
     private
+
+    # The color of the theme that is shown under +name+.
+    def default(name)
+      name = { foreground: :background, background: :foreground }.fetch(name, name) if @reversed
+      @theme.public_send(name)
+    end
 
     def touch = @version += 1
   end
