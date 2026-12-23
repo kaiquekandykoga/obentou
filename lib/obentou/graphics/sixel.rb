@@ -72,16 +72,25 @@ module Obentou
         raise DecodeError, "the sixel image is too large" if width * height > PIXEL_LIMIT
       end
 
-      # Pixels that were not drawn have the color of register 0.
+      # Pixels that were not drawn have the color of register 0. A few bytes can
+      # declare millions of them, so blank and repeated rows are packed once.
       def pixels(width, height)
         background = @transparent ? 0 : @colors[0]
+        blank = [background].pack("N") * (width * @pixel_width * @pixel_height)
+        last_row = packed = nil
         Array.new(height) do |y|
-          row = @rows[y] || []
-          row.concat([nil] * (width - row.size)) if row.size < width
-          row = row.map { |color| color || background }
-          row = row.flat_map { |color| [color] * @pixel_width } if @pixel_width > 1
-          row.pack("N*") * @pixel_height
+          row = @rows[y] or next blank
+          next packed if row == last_row
+
+          last_row = row
+          packed = pack_row(row, width, background)
         end.join
+      end
+
+      def pack_row(row, width, background)
+        row = row.map { |color| color || background } unless row.all?
+        row = row.flat_map { |color| [color] * @pixel_width } if @pixel_width > 1
+        row.pack("N*").ljust(width * @pixel_width * 4, [background].pack("N")) * @pixel_height
       end
 
       def read_command

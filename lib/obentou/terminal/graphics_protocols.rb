@@ -320,16 +320,20 @@ module Obentou
         when "n" then named?(placement, @images.find_by_number(command.number)&.id, command)
         when "r" then placement.image.id&.between?(*id_range(command))
         when "c" then covers_cell?(placement, @screen.x, @screen.y)
-        when "p" then covers_cell?(placement, command.integer("x").to_i - 1, command.integer("y").to_i - 1)
+        when "p" then covers_cell?(placement, coordinate(command, "x"), coordinate(command, "y"))
         when "q"
           placement.z == command.integer("z").to_i && kitty_target?(placement, "p", command)
-        when "x" then covers_column?(placement, command.integer("x").to_i - 1)
-        when "y" then covers_row?(placement, command.integer("y").to_i - 1)
+        when "x" then covers_column?(placement, coordinate(command, "x"))
+        when "y" then covers_row?(placement, coordinate(command, "y"))
         when "z" then placement.z == command.integer("z").to_i
         end
       end
 
       def id_range(command) = [command.integer("x").to_i, command.integer("y").to_i]
+
+      # Counted from 0, or nil when it names no cell: the row before the first one
+      # is in the history.
+      def coordinate(command, key) = command.positive(key)&.pred
 
       def named?(placement, image_id, command)
         placement_id = command.positive("p")
@@ -337,8 +341,8 @@ module Obentou
       end
 
       def covers_cell?(placement, x, y) = covers_column?(placement, x) && covers_row?(placement, y)
-      def covers_column?(placement, x) = x.between?(placement.col, placement.col + placement.cols - 1)
-      def covers_row?(placement, y) = (@screen.base + y).between?(placement.row, placement.last_row)
+      def covers_column?(placement, x) = x&.between?(placement.col, placement.col + placement.cols - 1)
+      def covers_row?(placement, y) = y && (@screen.base + y).between?(placement.row, placement.last_row)
     end
   end
 end

@@ -131,4 +131,53 @@ class SixelTest < Test::Unit::TestCase
     assert_operator decode("!99999999~").width, :<=, Obentou::Graphics::MAX_SIDE
     assert_nil decode("")
   end
+
+  PALETTE = { 0 => ".", 0xFF0000FF => "r", 0x0000FFFF => "b", 0xFFFFFFFF => "w", 0x000000FF => "k" }.freeze
+  COLORS = "#0;2;100;100;100#1;2;100;0;0#2;2;0;0;100"
+
+  # One letter for each pixel.
+  def drawing(image)
+    image.pixels.unpack("N*").map { |color| PALETTE.fetch(color) }.each_slice(image.width).map(&:join)
+  end
+
+  data("transparent" => ["0;1", "."], "opaque" => ["0;0", "w"])
+  test "fills blank rows, short rows and gaps with the background" do |(params, blank)|
+    image = decode("\"1;1;5;8#{COLORS}#1@?@$#2?A$#1!4C-?@", params)
+    expected = %w[r.r.. .b... rrrr. ..... ..... ..... .r... .....]
+    assert_equal expected.map { |row| row.tr(".", blank) }, drawing(image)
+  end
+
+  data("before drawing" => "#0;2;0;0;100#1@#0?@", "after drawing" => "#0;2;0;0;100#1@#0?@#0;2;100;100;100")
+  test "the background is the last value of color register 0" do |data|
+    blank = data.end_with?("#0?@") ? "b" : "w"
+    image = decode("\"1;1;4;2#1;2;100;0;0#{data}", "0;0")
+    assert_equal ["r#{blank}b#{blank}", blank * 4], drawing(image)
+  end
+
+  data("wide" => ["1;2", ["rr..bb..", "........", "..rr....", "........"]],
+       "high" => ["2;1", ["r.b.", "r.b.", "....", "....", ".r..", ".r..", "....", "...."]],
+       "both" => ["2;3", ["rrr...bbb...", "rrr...bbb...", "............", "............",
+                          "...rrr......", "...rrr......", "............", "............"]])
+  test "repeats drawn and blank pixels to get their shape" do |(shape, expected)|
+    assert_equal expected, drawing(decode("\"#{shape};4;4#{COLORS}#1@C#2@"))
+  end
+
+  test "the raster attributes cut the last band and do not limit its width" do
+    assert_equal %w[rrr rrr], drawing(decode("\"1;1;1;2#{COLORS}#1~~~"))
+    assert_equal ["r."] + (["r."] * 5) + ["bb"], drawing(decode("\"1;1;1;7#{COLORS}#1~-#2~~"))
+  end
+
+  test "equal rows next to each other can have other neighbors" do
+    assert_equal %w[rr rr bb rr .. rr], drawing(decode("#{COLORS}#1!2B$!2G$!2_$#2!2C"))
+  end
+
+  # Twenty bytes can declare millions of pixels, and a file can have many of them.
+  data("blank rows" => "\"1;1;4000;4000?", "rows that end early" => "\"1;1;16384;1000~",
+       "wide pixels" => "\"1;10;1600;1000@", "high pixels" => "\"10;1;16000;100@")
+  test "declared pixels that are not drawn cost nothing" do |data|
+    decode("~") # Loads what is only allocated once.
+    before = GC.stat(:total_allocated_objects)
+    decode(data)
+    assert_operator GC.stat(:total_allocated_objects) - before, :<, 300
+  end
 end
