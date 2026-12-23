@@ -174,7 +174,8 @@ module Obentou
       # drawn again, and then selecting more of it needs no glyphs.
       def contents(frame, view)
         selection = view.selection if frame.selected_text.any?
-        [frame.rows.map(&:object_id), view.preedit, view.highlights, view.labels, view.bar, selection]
+        [frame.rows.map(&:object_id), view.preedit, view.highlights, view.labels, view.bar, view.list, view.status,
+         selection]
       end
 
       def build_rows(terminal)

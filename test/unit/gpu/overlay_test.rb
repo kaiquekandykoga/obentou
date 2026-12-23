@@ -168,3 +168,182 @@ class OverlayTest < Test::Unit::TestCase
     assert_empty @fonts.requests
   end
 end
+
+# The rows across the window: the list, the bar and the status.
+class OverlayRowsTest < Test::Unit::TestCase
+  Quad = OverlayTest::Quad
+  Glyph = Data.define(:row, :column, :char, :color)
+
+  COLS = 10
+  ROWS = 4
+  WIDTH = OverlayTest::WIDTH
+  HEIGHT = OverlayTest::HEIGHT
+  PADDING = 3
+  WINDOW = (COLS * WIDTH) + (PADDING * 2) + 5
+  MEGABYTE = 1024 * 1024
+
+  setup do
+    @palette = Obentou::Palette.new
+    @fonts = OverlayTest::FakeFonts.new
+    @builder = Obentou::Gpu::RowBuilder.new(@fonts, @palette)
+    @overlay = Obentou::Gpu::Overlay.new(@fonts, @palette, @builder)
+  end
+
+  THEMES = Obentou::Theme.names.to_h { |name| [name.to_s, name] }
+  def use_theme(name) = @palette.apply(Obentou::Theme.fetch(name))
+
+  def build(cols: COLS, rows: ROWS, **)
+    view = Obentou::Gpu::View.new(width: WINDOW, height: 200, padding: PADDING, **)
+    quads = @overlay.build(view, cols, rows).flat_map do |y, data|
+      data.unpack(Obentou::Gpu::RowBuilder::FORMAT * (data.bytesize / 24)).each_slice(10).map do |values|
+        Quad.new(*values).then { |quad| quad.with(y: quad.y + y) }
+      end
+    end
+    @backgrounds, glyphs = quads.partition { |quad| quad.uw.zero? }
+    @glyphs = glyphs.map { |quad| Glyph.new(quad.y / HEIGHT, quad.x / WIDTH, [quad.u].pack("U"), quad.color >> 8) }
+  end
+
+  # What is written in the rows: { row => text }, with a dot for each empty column before a character.
+  def texts
+    @glyphs.group_by(&:row).transform_values do |glyphs|
+      glyphs.each_with_object(+"") do |glyph, text|
+        width = text.each_char.sum { |char| Obentou::Width.of(char) }
+        text << ("." * (glyph.column - width)) << glyph.char
+      end
+    end
+  end
+
+  def background(row) = @backgrounds.find { |quad| quad.y == row * HEIGHT }.color >> 8
+
+  def contrast(one, other)
+    low, high = [one, other].map do |color|
+      [[16, 0.2126], [8, 0.7152], [0, 0.0722]].sum do |shift, weight|
+        weight * ((((color >> shift) & 255) / 255.0)**2.2)
+      end
+    end.minmax
+    (high + 0.05) / (low + 0.05)
+  end
+
+  def items(*texts) = texts.map { |text| [text, nil, :item] }
+
+  test "a list is directly above the bar" do
+    build(list: items("a", "b"), bar: ["find", nil])
+    assert_equal({ 1 => "a", 2 => "b", 3 => "find" }, texts)
+  end
+
+  test "a list without a bar ends in the last row" do
+    build(list: items("a", "b"))
+    assert_equal({ 2 => "a", 3 => "b" }, texts)
+  end
+
+  test "entries above the top of the grid are left out" do
+    build(list: items(*"a".."f"))
+    assert_equal({ 0 => "c", 1 => "d", 2 => "e", 3 => "f" }, texts)
+    build(list: items(*"a".."f"), bar: ["find", nil])
+    assert_equal({ 0 => "d", 1 => "e", 2 => "f", 3 => "find" }, texts)
+    build(list: items("a"), bar: ["find", nil], rows: 1)
+    assert_equal({ 0 => "find" }, texts)
+  end
+
+  test "a list and the status fill the width of the window" do
+    build(list: [["a", "b", :item], ["", nil, :chosen]], status: "")
+    assert_equal([[-PADDING, 2], [-PADDING, 3], [-PADDING, 4]], @backgrounds.map { |quad| [quad.x, quad.y / HEIGHT] })
+    assert_equal([[WINDOW, HEIGHT, 255]], @backgrounds.map { |quad| [quad.width, quad.height, quad.color & 255] }.uniq)
+  end
+
+  data("both fit" => ["abc", "xy", "abc.....xy"],
+       "one blank between them" => ["abcdefg", "xy", "abcdefg.xy"],
+       "the text would touch the note" => ["abcdefgh", "xy", "abcdef….xy"],
+       "the text is long" => ["abcdefghijklmn", "xy", "abcdef….xy"],
+       "too long without a note" => ["abcdefghijk", nil, "abcdefghi…"],
+       "as long as the row" => ["abcdefghij", nil, "abcdefghij"],
+       "an empty note" => ["abcdefghij", "", "abcdefghij"],
+       "a wide character does not fit" => ["弁当弁当弁当", nil, "弁当弁当…"],
+       "a wide character before the note" => ["弁当弁当", "xyz", "弁当…..xyz"],
+       "a wide note" => ["ab", "弁当", "ab....弁当"],
+       "half of the row is left for the text" => ["abcdefghijk", "wxyz", "abcd….wxyz"],
+       "too narrow for both" => %w[abcdefg vwxyz abcdefg],
+       "the note alone is too long" => %w[ab 0123456789x ab],
+       "a long note beside a short text" => ["ab", "0123456", "ab.0123456"],
+       "a long note would touch the text" => %w[ab 01234567 ab])
+  test "the text of an entry gives way to its note" do |(text, note, expected)|
+    build(list: [[text, note, :item]])
+    assert_equal({ 3 => expected }, texts)
+  end
+
+  test "a narrow grid shows what fits" do
+    build(list: [["abc", "x", :chosen]], status: "弁当", cols: 1)
+    assert_equal({ 3 => "…", 4 => "…" }, texts)
+  end
+
+  test "the status is below the grid, and shows its beginning" do
+    build(status: "abc")
+    assert_equal({ 4 => "abc" }, texts)
+    build(status: "abcdefghijklmn", bar: ["find", 4])
+    assert_equal({ 3 => "find", 4 => "abcdefghi…" }, texts)
+  end
+
+  test "the status does not change the bar" do
+    bar = build(bar: ["find", 2])
+    glyphs = @glyphs
+    backgrounds = @backgrounds
+    build(bar: ["find", 2], status: "find")
+    assert_equal bar, @glyphs.first(4)
+    assert_equal glyphs.size * 2, @glyphs.size
+    assert_equal backgrounds.size + 1, @backgrounds.size
+  end
+
+  data(THEMES)
+  test "the entries, the status and the bar have legible colors of their own" do |theme|
+    use_theme(theme)
+    build(list: [["a", "b", :item], ["c", "d", :chosen]], bar: ["e", nil], status: "f")
+    rows = (1..4).map { |row| background(row) }
+    assert_equal 5, [@palette.background, *rows].uniq.size
+    item, chosen, bar, status = rows
+    assert_operator contrast(chosen, item), :>=, 1.5
+    assert_operator contrast(status, @palette.background), :<, contrast(bar, @palette.background)
+    @glyphs.each { |glyph| assert_operator contrast(glyph.color, background(glyph.row)), :>=, 3, glyph.char }
+    [1, 2].each do |row|
+      text, note = @glyphs.select { |glyph| glyph.row == row }.map { |glyph| contrast(glyph.color, background(row)) }
+      assert_operator note, :<, text
+    end
+  end
+
+  data("background" => :background, "foreground" => :foreground)
+  test "the chosen entry can be seen whatever colors a program sets" do |name|
+    use_theme(:obentou)
+    (0..15).each { |index| @palette[index] = @palette.public_send(name) }
+    build(list: [["a", nil, :item], ["b", nil, :chosen]])
+    assert_operator contrast(background(2), background(3)), :>=, 1.5
+    assert_operator contrast(@glyphs.last.color, background(3)), :>=, 3
+  end
+
+  data("control characters" => ["a\e[31m\n\u009Fb", "a [31m  b"], "invalid" => ["a\xFFb", "a\uFFFDb"],
+       "binary" => ["a\xE5\xBC\x81\xFF".b, "a弁\uFFFD"])
+  test "broken text does no harm" do |(text, expected)|
+    build(list: [[text, nil, :item], ["", text, :item]], status: text)
+    expected = expected.tr(" ", ".")
+    assert_equal [expected, expected], texts.values_at(2, 4)
+    assert_true texts[3].end_with?(expected)
+  end
+
+  data("letters" => "a" * MEGABYTE, "wide" => "弁" * (MEGABYTE / 3), "invalid" => "\xFF" * MEGABYTE,
+       "marks on one letter" => "a#{"\u0301" * (MEGABYTE / 2)}",
+       "characters without width" => "\u200B" * (MEGABYTE / 3))
+  test "of a very long text, only the beginning is read" do |text|
+    view = { list: [[text, nil, :item], ["a", text, :chosen]], status: text }
+    build(**view)
+    before = GC.stat(:total_allocated_objects)
+    build(**view)
+    assert_operator GC.stat(:total_allocated_objects) - before, :<, 10_000
+    assert_true texts[4].end_with?("…")
+    assert_equal "a", texts[3]
+    assert_operator @fonts.requests.map { |char| char.is_a?(String) ? char.length : 1 }.max, :<, 1000
+  end
+
+  test "without a list and a status there is nothing to do" do
+    build
+    assert_empty @backgrounds
+    assert_empty @fonts.requests
+  end
+end

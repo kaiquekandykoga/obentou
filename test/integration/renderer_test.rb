@@ -998,7 +998,8 @@ class RendererOverlayTest < Test::Unit::TestCase
   end
 
   ALL = { highlights: [[0, 0, 2, :match], [0, 3, 2, :current]], labels: [[1, 0, "as", :hint], [1, 5, "2s", :note]],
-          bar: ["find: x", 7], marks: [[0, :failed], [1, :succeeded]], progress: [:normal, 30] }.freeze
+          list: [["new tab", "t", :item], ["close", nil, :chosen]], status: "main", bar: ["find: x", 7],
+          marks: [[0, :failed], [1, :succeeded]], progress: [:normal, 30] }.freeze
 
   test "overlays need one call, and no row is built again" do
     @terminal.feed("some text")
@@ -1012,7 +1013,20 @@ class RendererOverlayTest < Test::Unit::TestCase
     assert_equal 0, Obentou::Native::Gl.get_error
   end
 
+  test "a list that changes builds no row again, and needs no more calls" do
+    @terminal.feed("some text")
+    count = draw_calls
+    rows = @terminal.screen.lines.map(&:cache)
+    [0, 1, 2].each do |chosen|
+      list = Array.new(3 + chosen) { |index| ["entry #{index}", "note", index == chosen ? :chosen : :item] }
+      assert_equal count + 1, draw_calls(list:, bar: ["find", 4], status: "at #{chosen}")
+    end
+    assert_true(rows.zip(@terminal.screen.lines).all? { |row, line| row.equal?(line.cache) })
+    assert_equal count, draw_calls
+  end
+
   data("labels" => { labels: [[2, 0, "stuv", :hint]] }, "bar" => { bar: ["stuv", 4] },
+       "list" => { list: [["st", "uv", :item]] }, "status" => { status: "stuv" },
        "highlights" => { highlights: [[0, 0, 2, :current]] })
   test "makes room on the atlas for overlays" do |overlay|
     @terminal.feed("ab")
@@ -1026,6 +1040,19 @@ class RendererOverlayTest < Test::Unit::TestCase
         draw(**overlay)
         assert_true expected == @image.pixels, "garbled after #{count} older glyphs"
       end
+    end
+  end
+
+  data("list" => ->(text) { { list: [[text, nil, :item]] } }, "status" => ->(text) { { status: text } })
+  test "is complete again when a row of the window that did not fit on the atlas changes" do |row|
+    @terminal.feed("abcdefgh")
+    draw(**row.call("xyz"))
+    expected = @image.pixels
+    with_small_atlas do
+      draw(**row.call("ABCDEFGHIJKLMNOPQRST"))
+      assert_true @fonts.full?
+      draw(**row.call("xyz"))
+      assert_true expected == @image.pixels, "it kept its missing glyphs"
     end
   end
 
@@ -1072,5 +1099,120 @@ class RendererOverlayTest < Test::Unit::TestCase
       [0, 40, 80].each { |time| draw(bar:, labels:, progress: [:indeterminate, nil], time:) }
       assert_equal generation + 1, @fonts.generation
     end
+  end
+end
+
+# The rows across the window: the list, the bar and the status.
+class RendererRowsTest < Test::Unit::TestCase
+  include RendererHelpers
+  include ReadabilityHelpers
+
+  PADDING = 8
+  LIST = [["add", "xy", :item], ["old", "xy", :chosen]].freeze
+
+  def background = @terminal.palette.background
+
+  def draw(**) = super(padding: PADDING, **)
+
+  # Cells are inside the padding.
+  def pixel(x, y) = super(x + PADDING, y + PADDING)
+
+  # The pixels of a row that touch no text, from the left edge of the window to the right one.
+  def edge(row, y = 0) = (-PADDING...(WIDTH - PADDING)).map { |x| pixel(x, (row * @fonts.cell_height) + y) }.uniq
+
+  def written(row) = (0...20).select { |col| cell_colors(col, row).uniq.size > 1 }
+
+  # The pixels from one row of the grid to another.
+  def rows_of_pixels(rows)
+    stride = WIDTH * 4 * @fonts.cell_height
+    @image.pixels.byteslice((PADDING * WIDTH * 4) + (rows.begin * stride), rows.size * stride)
+  end
+
+  data(THEMES)
+  test "a list lies directly above the bar, across the window" do |theme|
+    use_theme(theme)
+    @terminal.feed("█" * 100)
+    draw(bar: ["find", nil])
+    grid = rows_of_pixels(0...2)
+    bar = rows_of_pixels(4...5)
+    draw(list: LIST, bar: ["find", nil])
+    item, chosen, bar_color = [2, 3, 4].map { |row| edge(row) }
+    assert_equal [1, 1, 1], [item, chosen, bar_color].map(&:size)
+    assert_equal 4, [background, *item, *chosen, *bar_color].uniq.size
+    assert_equal([item, chosen], [2, 3].map { |row| edge(row, @fonts.cell_height - 1) })
+    assert_true grid == rows_of_pixels(0...2), "the list covers more than its rows"
+    assert_true bar == rows_of_pixels(4...5), "the list changes the bar"
+  end
+
+  test "a list without a bar ends at the bottom of the grid" do
+    draw(list: LIST)
+    assert_equal([[background]] * 3, [0, 1, 2].map { |row| edge(row) })
+    assert_equal 3, [[background], edge(3), edge(4)].uniq.size
+    assert_equal [background], edge(5)
+  end
+
+  test "a list that is too long is cut at the top of the grid" do
+    draw(list: ([["a", nil, :chosen]] * 9) + LIST)
+    assert_equal [background], (0...WIDTH).map { |x| pixel(x - PADDING, -1) }.uniq
+    assert_equal [edge(4), edge(3)], [edge(0), edge(3)]
+    assert_equal [0, 1, 2, 18, 19], written(4)
+  end
+
+  test "the note is at the right" do
+    draw(list: LIST)
+    assert_equal [[0, 1, 2, 18, 19]] * 2, [written(3), written(4)]
+  end
+
+  data("before a note" => ["m" * 40, "xy", "#{"m" * 16}…", "xy"],
+       "without a note" => ["m" * 40, nil, "#{"m" * 19}…", nil],
+       "a wide character" => ["弁" * 12, "xy", "#{"弁" * 8}…", "xy"])
+  test "a long text of a list is cut" do |(text, note, visible, visible_note)|
+    pictures = [[text, note], [visible, visible_note]].map do |entry|
+      draw(list: [[*entry, :item]])
+      @image.pixels
+    end
+    assert_true pictures[0] == pictures[1]
+    assert_equal note ? [18, 19] : [17, 18, 19], written(4).last(note ? 2 : 3)
+    assert_not_include written(4), 17 if note
+  end
+
+  data(THEMES)
+  test "a list and the status are legible" do |theme|
+    use_theme(theme)
+    draw(list: [["W弁", "W", :item], ["W弁", "W", :chosen]], status: "W弁")
+    [3, 4, 5].each { |row| assert_operator clearness(0, row), :>=, 3, "row #{row}" }
+    [3, 4].each do |row|
+      assert_operator clearness(19, row), :>=, 2.5, "note in row #{row}"
+      assert_operator clearness(19, row), :<, clearness(0, row)
+    end
+  end
+
+  data(THEMES)
+  test "the status is a calm row below the grid" do |theme|
+    use_theme(theme)
+    @terminal.feed("some text\e[5;1Hlast")
+    bar = { bar: ["find", 4] }
+    [{}, bar].each do |view|
+      draw(**view)
+      grid = rows_of_pixels(0...5)
+      draw(**view, status: "")
+      assert_equal 1, edge(5).size
+      assert_empty written(5)
+      draw(**view, status: "main")
+      assert_true grid == rows_of_pixels(0...5), "the status changes the grid"
+      assert_equal [0, 1, 2, 3], written(5)
+      assert_equal [background], edge(6)
+    end
+    status, bar = [5, 4].map { |row| edge(row).first }
+    assert_equal 3, [background, status, bar].uniq.size
+    assert_operator contrast(status, background), :<, contrast(bar, background)
+  end
+
+  test "the beginning of a long status is visible" do
+    pictures = ["ab#{"m" * 40}", "ab#{"m" * 17}…"].map do |status|
+      draw(status:)
+      @image.pixels
+    end
+    assert_true pictures[0] == pictures[1]
   end
 end
