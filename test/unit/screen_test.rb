@@ -132,4 +132,78 @@ class ScreenTest < Test::Unit::TestCase
     assert_equal 2, screen.scroll_offset
     assert_equal [recent], screen.placements
   end
+
+  # -- Things that are no characters, such as images -----------------------
+
+  test "completes a pending wrap as the next character would" do
+    screen = build(text: "abcde")
+    screen.complete_wrap
+    assert_equal [0, 1, false], [screen.x, screen.y, screen.pending_wrap]
+    assert_true screen.lines[0].wrapped
+    type(screen, "f")
+    assert_equal ["abcde", "f", ""], visible(screen)
+  end
+
+  test "completes a pending wrap at the bottom by scrolling" do
+    screen = build(text: "1\n2\nabcde")
+    screen.complete_wrap(Obentou::Style::DEFAULT.with(bg: 4, fg: 1))
+    assert_equal ["2", "abcde", ""], visible(screen)
+    assert_equal ["1"], history(screen)
+    assert_equal [0, 2], [screen.x, screen.y]
+    assert_equal [false, true, false], screen.lines.map(&:wrapped)
+    assert_equal Obentou::Style::DEFAULT.with(bg: 4), screen.lines[2].styles[0]
+  end
+
+  test "completes a pending wrap at the bottom margin by scrolling the region" do
+    screen = build(rows: 4, text: "1\n2\n3\n4")
+    screen.set_region(1, 2)
+    screen.move_to(0, 2)
+    type(screen, "abcde")
+    screen.complete_wrap
+    assert_equal ["1", "abcde", "", "4"], visible(screen)
+    assert_equal [0, 2], [screen.x, screen.y]
+  end
+
+  data("before the last column" => ["abcd", true], "on the last column without automatic wrapping" => ["abcde", false])
+  test "completes no wrap" do |(text, autowrap)|
+    screen = build
+    screen.autowrap = autowrap
+    type(screen, text)
+    screen.complete_wrap
+    assert_equal [4, 0], [screen.x, screen.y]
+    assert_false screen.lines[0].wrapped
+  end
+
+  test "completes no wrap after the cursor moved to the last column" do
+    screen = build
+    screen.move_to(4, 1)
+    screen.complete_wrap
+    assert_equal [4, 1], [screen.x, screen.y]
+  end
+
+  data("inside the row" => [3, true, 3, false], "on the last column" => [4, true, 4, false],
+       "past the last column" => [5, true, 4, true], "far past the last column" => [99, true, 4, true],
+       "past the last column without automatic wrapping" => [5, false, 4, false],
+       "inside the row without automatic wrapping" => [3, false, 3, false])
+  test "moves after something that ends" do |(x, autowrap, column, pending)|
+    screen = build
+    screen.autowrap = autowrap
+    screen.move_to(1, 1)
+    screen.move_after(x)
+    assert_equal [column, 1, pending], [screen.x, screen.y, screen.pending_wrap]
+  end
+
+  test "moving inside the row cancels a pending wrap" do
+    screen = build(text: "abcde")
+    screen.move_after(2)
+    assert_equal [2, 0, false], [screen.x, screen.y, screen.pending_wrap]
+  end
+
+  test "text continues in the next row after something that ends past the last column" do
+    screen = build
+    screen.move_after(5)
+    type(screen, "f")
+    assert_equal ["", "f", ""], visible(screen)
+    assert_true screen.lines[0].wrapped
+  end
 end

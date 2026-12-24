@@ -8,7 +8,9 @@ module Obentou
       # does not continue in the next one.
       def insert_chars(count, style)
         @at_end = false
-        @lines[@y].insert(@x, count.clamp(0, @cols - @x), style)
+        count = count.clamp(0, @cols - @x)
+        @lines[@y].insert(@x, count, style)
+        @lines[@y].unwrap if @x + count == @cols
       end
 
       def delete_chars(count, style)

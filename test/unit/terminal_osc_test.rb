@@ -121,4 +121,74 @@ class TerminalOscTest < Test::Unit::TestCase
     feed("\e]7;file://h/#{"a" * (limit - 1)}\a\e]7;file://h/#{"b" * limit}\a")
     assert_equal "/#{"a" * (limit - 1)}", @terminal.cwd
   end
+
+  # -- Lists of colors -----------------------------------------------------
+
+  test "sets all colors in one command" do
+    feed("\e]4;#{(0..255).map { |index| "#{index};##{format("%06x", index)}" }.join(";")}\a")
+    assert_equal (0..255).to_a, colors
+  end
+
+  test "answers for all colors in one command" do
+    feed("\e]4;#{(0..255).map { |index| "#{index};?" }.join(";")}\a")
+    assert_equal((0..255).map(&:to_s), @replies.scan(/\e\]4;(\d+);rgb:/).flatten)
+  end
+
+  test "resets all colors in one command" do
+    original = colors
+    256.times { |index| @terminal.palette[index] = 0x123456 }
+    feed("\e]104;#{(0..255).to_a.join(";")}\a")
+    assert_equal original, colors
+  end
+
+  test "ignores the colors to set after the first 256" do
+    original = @terminal.palette[2]
+    feed("\e]4;#{"1;#123456;" * 256}2;#123456\a")
+    assert_equal [0x123456, original], [@terminal.palette[1], @terminal.palette[2]]
+  end
+
+  test "ignores the questions about colors after the first 256" do
+    feed("\e]4;#{"1;?;" * 256}2;?\a")
+    assert_equal ["1"] * 256, @replies.scan(/\e\]4;(\d+);rgb:/).flatten
+  end
+
+  test "ignores the colors to reset after the first 256" do
+    original = @terminal.palette[1]
+    feed("\e]4;1;#123456;2;#123456\a\e]104;#{"1;" * 256}2\a")
+    assert_equal [original, 0x123456], [@terminal.palette[1], @terminal.palette[2]]
+  end
+
+  test "answers for consecutive codes up to the last known one" do
+    feed("\e]10;#{(["?"] * 20).join(";")}\a")
+    assert_equal %w[10 11 12 17], @replies.scan(/\e\](\d+);rgb:/).flatten
+  end
+
+  # A program could freeze the terminal with a list of millions of entries.
+  data("colors to set" => "4;#{"x;y;" * 50_000}", "colors to reset" => "104;#{"x;" * 100_000}",
+       "consecutive codes" => "10;#{"x;" * 100_000}")
+  test "does not split an endless list of" do |command|
+    before = GC.stat(:total_allocated_objects)
+    feed("\e]#{command}\a")
+    assert_operator GC.stat(:total_allocated_objects) - before, :<, 10_000
+  end
+
+  # -- Clipboard -----------------------------------------------------------
+
+  data("no target" => "", "the clipboard" => "c", "the selection" => "s", "the primary selection too" => "pc",
+       "the default of xterm" => "s0", "many targets" => "#{"p" * 100_000}c")
+  test "writes the clipboard for" do |targets|
+    feed("\e]52;#{targets};YmVudG8=\a")
+    assert_equal [[:clipboard, "bento"]], @events
+  end
+
+  data("the primary selection" => "p", "the secondary selection" => "q", "a cut buffer" => "0",
+       "several others" => "p0", "an unknown target" => "弁", "many others" => "p" * 100_000)
+  test "leaves the clipboard alone for" do |targets|
+    feed("\e]52;#{targets};YmVudG8=\a")
+    assert_empty @events
+  end
+
+  private
+
+  def colors = Array.new(256) { |index| @terminal.palette[index] }
 end

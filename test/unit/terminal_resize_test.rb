@@ -177,6 +177,80 @@ class TerminalResizeTest < Test::Unit::TestCase
     assert_equal [2, 4, 1], rows
   end
 
+  # -- Images and the text around them -------------------------------------
+
+  IMAGE = "\e_Ga=T,s=1,v=1,c=3,r=1,q=2;AAAAAA==\e\\"
+  TALL_IMAGE = "\e_Ga=T,s=1,v=1,c=3,r=2,q=2;AAAAAA==\e\\"
+  STAYING_IMAGE = "\e_Ga=T,s=1,v=1,c=3,r=1,C=1,q=2;AAAAAA==\e\\"
+
+  # The row and the column of each image, after a resize to each width.
+  def image_positions(terminal, *widths)
+    widths.map do |cols|
+      terminal.resize(cols, terminal.rows)
+      screen = terminal.screen
+      screen.placements.map { |placement| [placement.row - screen.base, placement.col] }
+    end
+  end
+
+  data(
+    "after a full row" => ["0123456789#{IMAGE}", [10, 20, 10, 5, 20], [[1, 0], [0, 10], [1, 0], [2, 0], [0, 10]]],
+    "between texts" => ["0123456789#{IMAGE}ab", [20, 10, 5, 20], [[0, 10], [1, 0], [2, 0], [0, 10]]],
+    "above another line" => ["0123456789#{IMAGE}\r\nnext", [20, 10, 20], [[0, 10], [1, 0], [0, 10]]],
+    "below the cursor" => ["0123456789#{IMAGE}\e[H", [20, 10, 5, 20], [[0, 10], [1, 0], [2, 0], [0, 10]]],
+    "away from the text" => ["0123456789x\b\e[K\e[2C#{STAYING_IMAGE}", [20, 10, 5, 20],
+                             [[0, 12], [1, 2], [2, 2], [0, 12]]],
+    "after wide characters" => ["弁弁弁弁弁#{IMAGE}", [20, 5, 10, 20], [[0, 10], [2, 2], [1, 0], [0, 10]]],
+    "of several rows" => ["0123456789#{TALL_IMAGE}\r\nnext", [20, 10, 20], [[0, 10], [1, 0], [0, 10]]],
+    "in a part of the row that stays" => ["01234567\e[1;3H#{STAYING_IMAGE}", [5, 10], [[0, 2], [0, 2]]],
+    "in a part of the row that wraps" => ["01234567\e[1;7H#{STAYING_IMAGE}", [5, 10], [[1, 1], [0, 6]]],
+    "past the end of a short row" => ["ab\e[1;7H#{STAYING_IMAGE}", [20, 5, 10], [[0, 6], [0, 6], [0, 6]]],
+    "on an empty row below the text" => ["01234567\e[4;4H#{STAYING_IMAGE}\e[H", [5, 10], [[4, 3], [3, 3]]]
+  )
+  test "an image stays at its text" do |(input, widths, expected)|
+    terminal = build_terminal(cols: 10, rows: 6)
+    terminal.feed(input)
+    assert_equal(expected.map { |position| [position] }, image_positions(terminal, *widths))
+  end
+
+  test "an image after the text of a wide screen gets a row of its own on a narrow one" do
+    terminal = build_terminal(cols: 20, rows: 6)
+    terminal.feed("0123456789#{IMAGE}\r\nnext")
+    assert_equal [[[1, 0]], [[0, 10]]], image_positions(terminal, 10, 20)
+    assert_equal ["0123456789", "next", ""], screen_text(terminal).first(3)
+    terminal.resize(10, 6)
+    assert_equal ["0123456789", "", "next"], screen_text(terminal).first(3)
+    assert_equal [true, false, false], terminal.screen.lines.first(3).map(&:wrapped)
+  end
+
+  test "several images after a full row stay beside each other" do
+    terminal = build_terminal(cols: 10, rows: 6)
+    terminal.feed("0123456789#{IMAGE}#{IMAGE}")
+    assert_equal [[[0, 10], [0, 13]], [[1, 0], [1, 3]], [[0, 10], [0, 13]], [[1, 0], [1, 3]]],
+                 image_positions(terminal, 20, 10, 20, 10)
+  end
+
+  # An image does not count as text: the rows with it have none.
+  test "an image adds nothing to the text of its row" do
+    terminal = build_terminal(cols: 20, rows: 6)
+    terminal.feed("0123456789#{IMAGE}")
+    lengths = [10, 20, 5].map do |cols|
+      terminal.resize(cols, 6)
+      terminal.screen.lines.map(&:length)
+    end
+    assert_equal [[10, 0, 0, 0, 0, 0], [10, 0, 0, 0, 0, 0], [5, 5, 0, 0, 0, 0]], lengths
+  end
+
+  test "an image whose first row left the history stays above it" do
+    terminal = build_terminal(cols: 10, rows: 2, history_limit: 1)
+    terminal.feed("\e_Ga=T,s=1,v=1,c=3,r=4,q=2;AAAAAA==\e\\\r\nx")
+    placement = terminal.screen.placements.first
+    assert_operator placement.row, :<, terminal.screen.base - terminal.screen.history.size
+    before = [placement.row, placement.col]
+    [20, 5, 10].each { |cols| terminal.resize(cols, 2) }
+    assert_equal [placement], terminal.screen.placements
+    assert_equal before, [placement.row, placement.col]
+  end
+
   test "the line of the cursor stays on a smaller screen" do
     terminal = build_terminal(cols: 10, rows: 10)
     terminal.feed("#{(1..10).map { |number| "l#{number}" }.join("\r\n")}\e[3;1H")

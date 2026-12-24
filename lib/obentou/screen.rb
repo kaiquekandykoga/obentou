@@ -15,6 +15,42 @@ module Obentou
     include ImageCutting
     include LastCharacter
 
+    # An image after text that fills its last row belongs into the next one, and
+    # that row has to exist. So where images follow a text, a blank counts as text
+    # while it is rewrapped. +first+ is the absolute number of the first line.
+    class ReflowWithImages < Reflow
+      # Looks like the default style, but is another object: Line#length counts it.
+      MARK = Style::DEFAULT.dup
+      private_constant :MARK
+
+      def initialize(lines, cols, placements, first)
+        ends = {}
+        placements.each do |placement|
+          row = placement.row - first
+          ends[row] ||= mark_end(lines[row], placement.col) unless row.negative?
+        end
+        super(lines, cols)
+        ends.compact.each do |position|
+          row, col = locate(*position)
+          @lines[row].write(col, [Line::BLANK], Style::DEFAULT)
+        end
+      end
+
+      private
+
+      # Returns the column of the mark, or nil when the image needs none.
+      def mark_end(line, col)
+        return if line.nil? || line.wrapped
+
+        x = line.length
+        return if x > col || x == line.size
+
+        line.write(x, [Line::BLANK], MARK)
+        x
+      end
+    end
+    private_constant :ReflowWithImages
+
     # Where the cursor was when a program saved it.
     attr_accessor :saved_position
     attr_reader :cols, :rows, :lines, :history, :x, :y, :top, :bottom, :placements, :scroll_offset, :base,
@@ -105,6 +141,15 @@ module Obentou
       @x = x.clamp(0, @cols - 1)
       @y = y.clamp(0, @rows - 1)
       @at_end = false
+    end
+
+    # Puts the cursor after something that ends right before column +x+. At the
+    # end of the row, a wrap is pending, as after a character there.
+    def move_after(x) = place([x, @cols].min, @y)
+
+    # Starts the next row now if a wrap is pending, as the next character would.
+    def complete_wrap(style = Style::DEFAULT)
+      wrap(style) if pending_wrap
     end
 
     # Vertical movement stops at the scroll region when it starts inside.
@@ -373,10 +418,11 @@ module Obentou
       first = @base - older
       all = @history + @lines
       cursor = older + @y
-      all.pop while all.size > cursor + 1 && all.last.empty?
+      # An empty row that continues the one above can have an image.
+      all.pop while all.size > cursor + 1 && all.last.empty? && !all[-2].wrapped
       full = all.size - older >= @rows
 
-      reflow = Reflow.new(all, cols)
+      reflow = ReflowWithImages.new(all, cols, @placements, first)
       lines = reflow.lines
       top = full ? [lines.size - rows, 0].max : reflow.locate(older, 0).first
       cursor_row = reflow.locate(cursor, next_x).first
@@ -417,7 +463,10 @@ module Obentou
     def relocate_placements(reflow, first)
       @placements.each do |placement|
         index = placement.row - first
-        placement.row = first + reflow.locate(index, 0).first unless index.negative?
+        next if index.negative?
+
+        row, placement.col = reflow.locate(index, placement.col)
+        placement.row = first + row
       end
     end
   end

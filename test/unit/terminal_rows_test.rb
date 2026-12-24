@@ -108,7 +108,11 @@ class TerminalRowsTest < Test::Unit::TestCase
   data(
     "characters erased up to the end of a row" => ["aaaaabb\e[1;3H\e[9X", [false, false]],
     "characters erased inside a row" => ["aaaaabb\e[1;3H\e[2X", [true, false]],
-    "deleted characters" => ["aaaaabb\e[1;3H\e[P", [false, false]]
+    "deleted characters" => ["aaaaabb\e[1;3H\e[P", [false, false]],
+    "blanks inserted up to the end of a row" => ["aaaaabb\e[1;3H\e[3@", [false, false]],
+    "more blanks inserted than fit" => ["aaaaabb\e[1;3H\e[9@", [false, false]],
+    "blanks inserted before the end of a row" => ["aaaaabb\e[1;3H\e[2@", [true, false]],
+    "a wide character cut by inserted blanks" => ["aaa弁bb\e[1;3H\e[@", [true, false]]
   )
   test "a row continues only when its end is kept" do |(input, expected)|
     feed(input)

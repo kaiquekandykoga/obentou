@@ -7,6 +7,14 @@ module Obentou
     # Operating system commands: "OSC code ; text".
     module Osc
       DYNAMIC_COLORS = { 10 => :foreground, 11 => :background, 12 => :cursor, 17 => :selection }.freeze
+      LAST_DYNAMIC_COLOR = DYNAMIC_COLORS.keys.max
+      # Entries in one command: as many as there are colors.
+      COLOR_LIMIT = 256
+      # The targets of xterm that mean the clipboard here: the clipboard itself,
+      # and the selection, which is what the user has configured in xterm. There
+      # is no primary selection, so what is only for that one, or for the
+      # secondary selection and the cut buffers, must not replace the clipboard.
+      CLIPBOARD_TARGETS = /[cs]/
       CLIPBOARD_LIMIT = 8 * 1024 * 1024
       # Characters. The title stack keeps several of them.
       TITLE_LIMIT = 1024
@@ -47,7 +55,7 @@ module Obentou
       end
 
       def palette_colors(text)
-        text.split(";").each_slice(2) do |index, spec|
+        entries(text, COLOR_LIMIT * 2).each_slice(2) do |index, spec|
           next unless spec && (index = color_index(index))
 
           if spec == "?" then reply("\e]4;#{index};#{Color.to_x11(@palette[index])}#{terminator}")
@@ -59,8 +67,11 @@ module Obentou
       def reset_palette(text)
         return @palette.reset_indexed if text.empty?
 
-        text.split(";").filter_map { |index| color_index(index) }.each { |index| @palette.reset(index) }
+        entries(text, COLOR_LIMIT).filter_map { |index| color_index(index) }.each { |index| @palette.reset(index) }
       end
+
+      # Leaves the rest of a longer list in one piece, since it can be endless.
+      def entries(text, limit) = text.split(";", limit + 1).first(limit)
 
       # nil when +text+ is not the number of a color.
       def color_index(text)
@@ -70,7 +81,7 @@ module Obentou
 
       # One command can carry the values of consecutive codes.
       def dynamic_colors(code, text)
-        text.split(";").each.with_index(code) do |spec, current|
+        entries(text, LAST_DYNAMIC_COLOR - code + 1).each.with_index(code) do |spec, current|
           name = DYNAMIC_COLORS[current] or next
           if spec == "?" then reply("\e]#{current};#{Color.to_x11(@palette.public_send(name))}#{terminator}")
           elsif (color = Color.try_parse(spec)) then @palette.public_send(:"#{name}=", color)
@@ -108,7 +119,10 @@ module Obentou
       # Programs may write the clipboard. A request to read it is ignored,
       # because any text shown on the screen could make that request.
       def write_clipboard(text)
-        data = text.split(";", 2)[1].to_s
+        targets, data = text.split(";", 2)
+        return unless targets.nil? || targets.empty? || targets.match?(CLIPBOARD_TARGETS)
+
+        data = data.to_s
         return if data == "?" || data.bytesize > CLIPBOARD_LIMIT
 
         emit(:clipboard, decode_base64(data).force_encoding(Encoding::UTF_8).scrub)
