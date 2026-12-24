@@ -145,7 +145,11 @@ module Obentou
 
     # -- The clipboard -----------------------------------------------------
 
-    def selection = @app.selection&.text
+    # The selected text, or nil. A click alone selects nothing.
+    def selection
+      selection = @app.selection
+      selection.text unless selection.nil? || selection.empty?
+    end
 
     def copy(text = selection)
       @app.clipboard = text if text && !text.empty?

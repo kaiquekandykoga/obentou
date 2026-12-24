@@ -10,9 +10,9 @@ module Obentou
       # Japanese. Other characters can be a part of an address.
       ENDINGS = "\u2500-\u259F\u3000-\u3002\u3008-\u3011\u3014-\u301B\u301D-\u301F" \
                 "\uFF08\uFF09\uFF0C\uFF3B\uFF3D\uFF5B\uFF5D\uFF5F-\uFF64"
-      ADDRESS = %r{(?:https?|ftp)://[^[:space:]<>"'`#{ENDINGS}]+}i
+      ADDRESS = %r{(?:https?|ftp)://[^[:space:]<>"'`\\#{ENDINGS}]+}i
       # Quotes are here too, as some languages end with what others begin with.
-      PUNCTUATION = ".,;:!?*\u2026\uFF01\uFF0E\uFF1A\uFF1B\uFF1F\u00AB\u00BB\u2018\u2019\u201C\u201D\u2039\u203A"
+      PUNCTUATION = ".,;:!?*|\u2026\uFF01\uFF0E\uFF1A\uFF1B\uFF1F\u00AB\u00BB\u2018\u2019\u201C\u201D\u2039\u203A"
       BRACKETS = { ")" => "(", "]" => "[", "}" => "{" }.freeze
       # In each direction: a program can write one line without an end.
       JOINED_ROWS = 32
@@ -45,8 +45,8 @@ module Obentou
         nil
       end
 
-      # Leaves out the punctuation after an address, and the closing brackets
-      # that were not opened in it.
+      # Leaves out the punctuation after an address, the closing brackets that
+      # were not opened in it, and an opening one that nothing follows.
       def self.without_trailing(address)
         opened = Hash.new(0)
         length = 0
@@ -57,8 +57,9 @@ module Obentou
             next if opened[opening].zero?
 
             opened[opening] -= 1
-          else
+          elsif BRACKETS.value?(char)
             opened[char] += 1
+            next
           end
           length = count
         end

@@ -12,12 +12,13 @@ module Obentou
     end
 
     # Takes the theme, or the two of them, from a configuration. The one of +show+
-    # stays when only other settings have changed.
+    # stays when only other settings have changed, and so do the colors that
+    # programs have set when it is still the same one.
     def use(config)
       @shown = nil if config.theme_setting != @config&.theme_setting
       @config = config
       follow_system(!config.theme_pair.nil?)
-      apply
+      apply unless colors == @terminal.palette.theme
     end
 
     # Another theme than the one of the configuration, with its changed colors.
@@ -38,9 +39,13 @@ module Obentou
 
     def apply
       before = @terminal.palette.theme.dark?
-      theme = @shown || theme_of_system
-      @terminal.palette.apply(theme ? @config.color_theme(theme) : @config.color_theme)
+      @terminal.palette.apply(colors)
       @terminal.report_color_scheme if @terminal.palette.theme.dark? != before
+    end
+
+    def colors
+      theme = @shown || theme_of_system
+      theme ? @config.color_theme(theme) : @config.color_theme
     end
 
     def follow_system(wanted)

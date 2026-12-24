@@ -53,6 +53,16 @@ class LinkFinderTest < Test::Unit::TestCase
     assert_equal address, link_at(text, 12)
   end
 
+  data(
+    "an escaped line feed" => ['"https://a.b/c\n"', "https://a.b/c"], "a call" => ["foo(https://a.b/c(", "https://a.b/c"],
+    "two of them" => ["see https://a.b/c[(", "https://a.b/c"], "a table" => ["|https://a.b/c|", "https://a.b/c"],
+    "a pair" => ["see https://a.b/c_(d)", "https://a.b/c_(d)"], "an opened one" => ["see https://a.b/(x", "https://a.b/(x"],
+    "an empty pair" => ["see https://a.b/c()", "https://a.b/c()"], "a bar inside" => ["https://a.b/x?a|b", "https://a.b/x?a|b"]
+  )
+  test "leaves out what cannot belong to an address" do |(text, address)|
+    assert_equal address, link_at(text, 12)
+  end
+
   data("before a French quote" => ["«\u00A0https://e.com/a\u00A0»", "https://e.com/a"],
        "a narrow one" => ["see https://e.com/a\u202F!", "https://e.com/a"],
        "a thin one" => ["see https://e.com/a\u2009b", "https://e.com/a"])

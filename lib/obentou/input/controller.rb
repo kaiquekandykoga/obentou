@@ -9,6 +9,9 @@ module Obentou
     class Controller
       extend Forwardable
 
+      # The actions that a key does not repeat while it is held.
+      ONCE = %i[toggle_fullscreen reload_config].freeze
+
       attr_reader :preedit
 
       def_delegators :@pointer, :selection, :selection=, :wheel
@@ -19,7 +22,7 @@ module Obentou
       def initialize(app)
         @app = app
         @pointer = Pointer.new(app, self)
-        @held = {} # The keys that the program will want to be told the release of.
+        @held = {} # The keys that the program knows, and will want to be told the release of.
         @used = {} # The held keys that something else has used.
       end
 
@@ -43,7 +46,7 @@ module Obentou
         @ignore_text = true
         return if @preedit # The input method is using the key.
 
-        @used.delete(name_of(press)) if action == :press
+        [@used, @held].each { |keys| keys.delete(name_of(press)) } if action == :press
         return @used[name_of(press)] = true if use(press, action)
         # It is still held since it did something else.
         return if @used.key?(name_of(press))
@@ -83,7 +86,7 @@ module Obentou
       # Tells the program that no key is held any more: the window does not hear
       # of the releases when it has lost the focus, and a dialog keeps them.
       def release_keys
-        @held.each_value { |press| send_release(press.with(modifiers: 0)) }
+        @held.each_value { |known| send_release(known.with(modifiers: 0)) }
         @held.clear
       end
 
@@ -156,8 +159,9 @@ module Obentou
       def encoder = KeyEncoder.for(terminal, @app.config)
       def take_waiting = @waiting.tap { @waiting = nil }
 
-      # The other modifiers can change while a key is held.
-      def name_of(press) = [press.layout_key, press.keypad]
+      # The modifiers and the locks can change while a key is held, and with them
+      # what a key of the keypad does.
+      def name_of(press) = press.place || press.layout_key
 
       def show(dialog)
         release_keys
@@ -170,6 +174,7 @@ module Obentou
       def use(press, action)
         return use_in_dialog(press, action == :repeat) if dialog
         return false unless @app.binding?(press)
+        return true if action == :repeat && ONCE.include?(@app.binding_for(press))
 
         @pointer.follow_viewport { @app.run_binding(press) }
         true
@@ -215,20 +220,21 @@ module Obentou
 
       def release(press)
         @used.delete(name_of(press))
-        return unless @held.key?(name_of(press))
+        known = @held.delete(name_of(press)) or return
 
         end_batch
-        @held.delete(name_of(press))
-        send_release(press)
+        send_release(known.with(modifiers: press.modifiers, locks: press.locks))
       end
 
+      # Only keys that were sent as such are held: whatever is held with them now,
+      # they do not type.
       def send_release(press)
-        bytes = encoder.encode(press, action: :release)
+        bytes = encoder.encode(press, action: :release, typed: false)
         @app.send_bytes(bytes) if bytes
       end
 
       def hold(press)
-        @held[name_of(press)] = press if encoder.releases?
+        @held[name_of(press)] ||= press if encoder.releases?
       end
 
       def send_key(press, action, text: nil)
@@ -236,7 +242,7 @@ module Obentou
         # Without them, the text that follows belongs to the key.
         return @ignore_text &&= press.super? unless bytes
 
-        hold(press)
+        hold(press) unless encoder.only_text?(press, text)
         send_input(bytes)
       end
 

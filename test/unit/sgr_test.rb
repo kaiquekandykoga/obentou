@@ -20,6 +20,13 @@ class SgrTest < Test::Unit::TestCase
     assert_same Style::DEFAULT, apply("", style)
   end
 
+  test "no parameter changes or shows the marks of prompts and protected text" do
+    marks = Style::PROMPT | Style::PROTECTED
+    style = Style::DEFAULT.with(flags: marks | Style::BOLD, fg: 1)
+    assert_equal Style::DEFAULT.with(flags: marks), apply("0", style)
+    assert_equal "0;1;31", Obentou::Sgr.describe(style)
+  end
+
   test "sets palette colors" do
     assert_equal 1, apply("31").fg
     assert_equal 9, apply("91").fg

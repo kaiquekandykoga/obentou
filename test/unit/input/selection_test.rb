@@ -163,6 +163,16 @@ class SelectionTest < Test::Unit::TestCase
     assert_nothing_raised { move(selection, 1) }
   end
 
+  data("the last row" => "\e[2;1H\e[L", "the first row" => "\e[2;1H\e[M")
+  test "nothing is selected any more when a program pushes out" do |change|
+    @screen = (terminal = build_terminal(cols: 8, rows: 6)).screen
+    terminal.feed((1..10).map { |number| "r#{number}" }.join("\r\n"))
+    selection = select([1, data_label == "the last row" ? 4 : 1], [3, 5])
+    selection.follow
+    terminal.feed(change)
+    assert_equal [false, ""], [selection.on?(@screen), selection.text]
+  end
+
   test "its beginning goes with the text before it is extended" do
     selection = Obentou::Input::Selection.new(@screen, 2, 0)
     move(selection, 1)

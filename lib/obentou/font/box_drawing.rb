@@ -150,10 +150,15 @@ module Obentou
         end
         # The ends of the curve are blurred: at the edges, make them equal to a straight line.
         clear_edges(side_x, side_y)
-        left, right = [center_x.round.clamp(1, @width - 1), edge_x].sort
-        top, bottom = [center_y.round.clamp(1, @height - 1), edge_y].sort
+        left, right = rest(center_x, edge_x)
+        top, bottom = rest(center_y, edge_y)
         fill(left, line_y, right, line_y + @light)
         fill(line_x, top, line_x + @light, bottom)
+      end
+
+      # From the end of the curve to the edge of the cell: at least the pixel at the edge.
+      def rest(center, edge)
+        edge.zero? ? [0, [center.round, 1].max] : [[center.round, edge - 1].min, edge]
       end
 
       def clear_edges(side_x, side_y)

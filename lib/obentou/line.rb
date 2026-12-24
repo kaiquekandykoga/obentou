@@ -122,11 +122,16 @@ module Obentou
     end
 
     def spacer?(x) = @chars[x] == SPACER
+    def protected?(x) = @styles[x].protected?
+
+    # Whether the last character stays when the line is erased selectively. The
+    # gap before a wide character that did not fit is none.
+    def end_protected? = protected?(@gap ? -2 : -1)
 
     # The number of cells up to the last one that shows something.
     def length
       index = @chars.size
-      index -= 1 while index.positive? && @chars[index - 1] == BLANK && @styles[index - 1].equal?(Style::DEFAULT)
+      index -= 1 while index.positive? && @chars[index - 1] == BLANK && plain?(@styles[index - 1])
       index
     end
 
@@ -141,6 +146,9 @@ module Obentou
     end
 
     private
+
+    # Only the object counts, or an equal one of protected cells: see ReflowWithImages.
+    def plain?(style) = style.equal?(Style::DEFAULT) || style == Style::PROTECTED_DEFAULT
 
     # Changes +cells+.
     def join(cells)

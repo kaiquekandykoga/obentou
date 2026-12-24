@@ -36,6 +36,7 @@ module Obentou
                 when "m" then Sgr.describe(@style)
                 when "r" then "#{@screen.top + 1};#{@screen.bottom + 1}"
                 when " q" then cursor_style_code
+                when "\"q" then @style.protected? ? 1 : 0
                 end
         reply(value ? "\eP1$r#{value}#{name}\e\\" : "\eP0$r\e\\")
       end

@@ -30,7 +30,9 @@ class TerminalFuzzTest < Test::Unit::TestCase
     "\e]11;gray50\a", "\e]110\a",
     "\e[J", "\e[2J", "\r\e[K", "\e[2K", "\e[H\e[2J\e[3J", "\e]133;A;k=r\a[r]\e]133;B\a", "\e]133;A;k=c\a> ",
     "\e]133;A;click_events=1\a> ls", "\e]133;C;cmdline_url=ls\a", "\e]133;C;cmdline_url=a%0Ab\a",
-    "\e]133;C;cmdline_url=%FF%\a"
+    "\e]133;C;cmdline_url=%FF%\a",
+    "\e(A#", "\e[1\"q", "\e[1\"qa弁b", "\e[0\"q", "\e[?J", "\e[?1J", "\e[?2J", "\e[?K", "\e[?1K", "\e[?2K",
+    "\eP$q\"q\e\\", "\e]52;c\a"
   ].freeze
 
   test "random input keeps the grid consistent" do

@@ -37,8 +37,8 @@ module Obentou
 
       # +action+ is :press, :repeat or :release, and +text+ what the key typed,
       # if that is known. Returns nil when the key should produce text, or nothing.
-      def encode(press, modes = @modes, action: :press, text: nil)
-        typed = types_text?(press, text)
+      # +typed+ is whether it types, which the modifiers of a release do not tell.
+      def encode(press, modes = @modes, action: :press, text: nil, typed: types_text?(press, text))
         return (text unless action == :release) if typed && !@kitty.all_keys?
         return @kitty.encode(press, action, text:, typed:) if @kitty.encodes?(press, action)
 
@@ -47,6 +47,10 @@ module Obentou
 
       # Text that arrived without a key.
       def encode_text(text) = @kitty.encode_text(text)
+
+      # Whether the program gets nothing but the text of the key, and so cannot know
+      # which one is released.
+      def only_text?(press, text) = types_text?(press, text) && @kitty.only_text?(press)
 
       # Whether the program wants to know when a key is up again.
       def releases? = @kitty.events?
@@ -108,8 +112,14 @@ module Obentou
         alt = press.alt? && @alt_sends_escape
         return unless alt || press.ctrl?
 
-        code = (control_code(press) if press.ctrl?) || press.character
+        code = press.ctrl? ? control_code(press) || press.character : character_with_locks(press)
         alt ? "\e#{code}" : code
+      end
+
+      # Caps Lock turns Shift around, but only for letters.
+      def character_with_locks(press)
+        letter = press.locks.anybits?(KeyPress::CAPS_LOCK) && press.key.match?(/\A\p{L}\z/)
+        (letter ? press.with(modifiers: press.modifiers ^ KeyPress::SHIFT) : press).character
       end
 
       def control_code(press)

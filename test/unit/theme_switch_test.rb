@@ -119,6 +119,27 @@ class ThemeSwitchTest < Test::Unit::TestCase
     assert_equal theme(:light).background, background
   end
 
+  data("one theme" => proc { |config| config.theme(:gruvbox) },
+       "a pair" => proc { |config| config.theme(light: :light, dark: :gruvbox) })
+  test "a reload with the same colors keeps those that programs have set" do |setting|
+    @switch.use(config(&setting))
+    @terminal.feed("\e]4;1;#00ff00\a\e]11;#101010\a\e]12;#ff0000\a")
+    colors = -> { [@terminal.palette[1], background, @terminal.palette.cursor] }
+    @switch.use(config(&setting))
+    assert_equal [0x00ff00, 0x101010, 0xff0000], colors.call
+    @switch.use(config(&setting).tap { |config| config.colors(cursor: "#123456") })
+    assert_equal [theme(:gruvbox).ansi[1], theme(:gruvbox).background, 0x123456], colors.call
+  end
+
+  test "a script and the system always bring all colors of a theme" do
+    @switch.use(config { |config| config.theme(light: :gruvbox, dark: :gruvbox) })
+    [-> { @switch.show(theme(:gruvbox)) }, -> { @created.first.change(:light) }].each do |change|
+      @terminal.feed("\e]12;#ff0000\a")
+      change.call
+      assert_equal theme(:gruvbox).cursor, @terminal.palette.cursor
+    end
+  end
+
   test "a reload keeps one connection to the system, or ends it" do
     @switch.use(pair)
     @switch.use(pair)

@@ -9,8 +9,9 @@ module Obentou
     # The other members are only for programs that ask for every detail: whether
     # the key is on the keypad, the +locks+ that are on, the character of the
     # same place on a US keyboard, or nil, and the character of the layout, which
-    # +key+ is not when a shortcut takes the US one.
-    KeyPress = Data.define(:key, :modifiers, :right_alt, :keypad, :locks, :us_key, :layout_key)
+    # +key+ is not when a shortcut takes the US one. +place+ is a number for the
+    # key itself, whatever it does now, or nil.
+    KeyPress = Data.define(:key, :modifiers, :right_alt, :keypad, :locks, :us_key, :layout_key, :place)
 
     class KeyPress
       # The values are the ones that escape sequences use.
@@ -107,19 +108,16 @@ module Obentou
           modifiers = modifiers_from_sdl(state)
           num_lock = platform != :macos && state.anybits?(SDL_NUM_LOCK) # A Mac has none, whatever SDL says.
           named = symbol.anybits?(SDL_SCANCODE)
-          key = if named
-                  # Shift turns Num Lock around.
-                  digits = platform == :macos || (num_lock ^ modifiers.anybits?(SHIFT))
-                  named_key(symbol ^ SDL_SCANCODE, num_lock: digits)
-                else
-                  SDL_CHARACTERS[symbol] || (symbol.chr(Encoding::UTF_8) if symbol.between?(32, 0x10FFFF))
-                end
+          # Shift turns Num Lock around.
+          digits = platform == :macos || (num_lock ^ modifiers.anybits?(SHIFT))
+          key = named ? named_key(symbol ^ SDL_SCANCODE, num_lock: digits) : character_key(symbol)
           return unless key
 
           us_key = US_CHARACTERS[scancode]
           shortcut = us_key && modifiers.anybits?(CTRL | SUPER) && key.to_s.match?(OTHER_SCRIPT)
           new(key: shortcut ? us_key : key, modifiers:, right_alt: platform != :macos && state.anybits?(SDL_RIGHT_ALT),
               keypad: named && SDL_KEYPAD.include?(symbol ^ SDL_SCANCODE), us_key:, layout_key: key,
+              place: scancode&.nonzero? || (symbol ^ SDL_SCANCODE if named),
               locks: (state.anybits?(SDL_CAPS_LOCK) ? CAPS_LOCK : 0) | (num_lock ? NUM_LOCK : 0))
         end
 
@@ -134,13 +132,20 @@ module Obentou
 
         private
 
+        def character_key(symbol)
+          SDL_CHARACTERS[symbol] || (symbol.chr(Encoding::UTF_8) if symbol.between?(32, 0x10FFFF))
+        end
+
         def named_key(scancode, num_lock:)
           keys = !num_lock && SDL_KEYPAD_MOVES.key?(scancode) ? SDL_KEYPAD_MOVES : SDL_SCANCODES
           keys[scancode]
         end
       end
 
-      def initialize(key:, modifiers:, right_alt: false, keypad: false, locks: 0, us_key: nil, layout_key: key) = super
+      def initialize(key:, modifiers:, right_alt: false, keypad: false, locks: 0, us_key: nil, layout_key: key,
+                     place: nil)
+        super
+      end
 
       # Bindings are looked up with a press: only the chord counts.
       def ==(other)

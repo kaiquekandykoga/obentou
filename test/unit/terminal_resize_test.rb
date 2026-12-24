@@ -82,6 +82,34 @@ class TerminalResizeTest < Test::Unit::TestCase
     assert_equal ["abc", "def", "g", ""], screen_text(terminal)
   end
 
+  # Rewrapping drops the blanks before the cursor, but not the character that
+  # the next one would replace.
+  data("once" => ["abc   ", [[3, 4]], %w[abc Z]],
+       "several times" => [" xé ", [[12, 2], [6, 4], [3, 5]], [" xé", "Z"]],
+       "a wide character" => ["a弁   ", [[3, 4]], %w[a弁 Z]],
+       "a line of several rows" => ["abcdef  ", [[3, 4]], %w[abc def Z]],
+       "a cursor that was moved" => ["abc\e[1;9H", [[3, 4]], %w[abc Z]],
+       "a saved cursor" => ["abc   \e7\e[H", [[3, 4]], %w[abc Z], "\e8"],
+       "an empty row" => ["abc\r\n\e[2;9H", [[3, 4]], ["abc", "  Z"]],
+       "a blank last column" => ["ab\e[1;9H", [[3, 4]], ["abZ"]])
+  test "a cursor after blanks does not replace the last character of a narrower row, with" do |data|
+    input, sizes, expected, before = data
+    terminal = build_terminal(cols: 20, rows: 3)
+    terminal.feed(input)
+    sizes.each { |size| terminal.resize(*size) }
+    terminal.feed("#{before}Z")
+    assert_equal expected, screen_text(terminal).reject(&:empty?)
+  end
+
+  data("without automatic wrapping" => "\e[?7labc   ", "on the alternate screen" => "\e[?1049habc   ")
+  test "a cursor after blanks stays in the last column of a narrower row" do |input|
+    terminal = build_terminal(cols: 20, rows: 3)
+    terminal.feed(input)
+    terminal.resize(3, 4)
+    terminal.feed("Z")
+    assert_equal ["abZ", "", "", ""], screen_text(terminal)
+  end
+
   test "a resize without automatic wrapping leaves no wrap pending" do
     terminal = build_terminal(cols: 10)
     terminal.feed("\e[?7labcde")

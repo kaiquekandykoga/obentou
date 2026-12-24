@@ -42,13 +42,8 @@ module Obentou
         use = :program if button.nil? && program_wants_mouse?(modifiers)
         return if before == @last_cell && (use != :program || !pixels? || place == @place)
         return report(:move, button, modifiers) if use == :program
-        return unless %i[selection click].include?(use)
 
-        @presses[button] = :selection
-        return unless selection
-
-        selection.extend_to(*@last_cell)
-        @app.redraw
+        @app.redraw if extend_selection
       end
 
       def up(button, x, y, modifiers)
@@ -88,10 +83,7 @@ module Obentou
       def follow_viewport
         offset = terminal.screen.scroll_offset
         yield
-        return if terminal.screen.scroll_offset == offset
-        return unless %i[selection click].include?(@presses.values.last)
-
-        selection&.extend_to(*@last_cell)
+        extend_selection unless terminal.screen.scroll_offset == offset
       end
 
       private
@@ -107,6 +99,7 @@ module Obentou
 
       # Returns what the movement and the release of the button are for.
       def press(button, clicks, modifiers)
+        return :nothing if button == :left && covered?
         return :link if open_link(button, modifiers)
 
         if program_wants_mouse?(modifiers)
@@ -122,6 +115,14 @@ module Obentou
           @controller.paste
           :paste
         end
+      end
+
+      # Whether the bar of a dialog, or the list above it, hides the text under the
+      # mouse, see Gpu::WindowRows.
+      def covered?
+        dialog = @controller.dialog or return false
+        rows = dialog.list.size + (dialog.bar ? 1 : 0)
+        @last_cell[1] >= terminal.rows - rows
       end
 
       # Shift keeps the mouse for the terminal, as in other terminals. So does
@@ -163,6 +164,15 @@ module Obentou
       def start_selection(clicks)
         self.selection = Selection.new(terminal.screen, *@last_cell, mode: CLICK_MODES.fetch(clicks % 3))
         @app.redraw
+      end
+
+      # Returns nil when no button is held for a selection. A click is one from now on.
+      def extend_selection
+        button, use = @presses.to_a.last
+        return unless %i[selection click].include?(use)
+
+        @presses[button] = :selection
+        selection&.extend_to(*@last_cell)
       end
 
       # For a click without a movement, at the prompt of a shell.

@@ -369,3 +369,107 @@ class DialogsTest < Test::Unit::TestCase
     assert_equal "\e[1;1:3A", @app.sent
   end
 end
+
+# The bar and the list of a dialog hide the text of some rows from the mouse.
+class CoveredRowsTest < Test::Unit::TestCase
+  KeyPress = Obentou::Input::KeyPress
+  LINK_MODIFIER = Obentou::Platform.macos? ? KeyPress::SUPER : KeyPress::CTRL
+
+  setup do
+    @terminal = Obentou::Terminal.new(cols: 30, rows: 6)
+    @terminal.set_cell_size(10, 20)
+    @terminal.feed("zero\r\none\r\ntwo\r\nthree\r\nhttps://e.com/list\r\nhttps://e.com/bar")
+    config = Obentou::Config.new
+    config.copy_on_select(true)
+    @app = ControllerFakes::FakeApp.new(@terminal, config)
+    @input = Obentou::Input::Controller.new(@app)
+  end
+
+  # The entries are in the rows 3 and 4, and the bar is in the row 5.
+  def open_list(size = 2)
+    entries = Array.new(size) { |index| Obentou::Input::ListDialog::Entry.new(text: "entry #{index}", value: index) }
+    @input.choose(entries, title: "Choose") { nil }
+  end
+
+  def down(row, column: 1, clicks: 1, modifiers: 0, button: :left)
+    @input.mouse_down(button, (column * 10) + 5, (row * 20) + 5, clicks, modifiers)
+  end
+
+  def move(row, column = 1) = @input.mouse_move((column * 10) + 5, (row * 20) + 5, 0)
+  def up(row, column = 1) = @input.mouse_up(:left, (column * 10) + 5, (row * 20) + 5, 0)
+  def selected = @input.selection&.text
+
+  data("the first entry" => 3, "the last entry" => 4, "the bar" => 5)
+  test "a click does nothing to the text under" do |row|
+    open_list
+    down(row, modifiers: LINK_MODIFIER)
+    up(row)
+    down(row, clicks: 2)
+    up(row)
+    assert_equal [nil, [], ""], [selected, @app.api.calls, @app.sent]
+  end
+
+  test "a list that has no room for all entries covers every row" do
+    open_list(9)
+    down(0, clicks: 2)
+    assert_nil selected
+  end
+
+  test "a bar without a list covers one row" do
+    @input.ask(:quit, "Quit?") { nil }
+    down(5, clicks: 2)
+    assert_nil selected
+    down(4, clicks: 2)
+    assert_equal "https://e.com/list", selected
+  end
+
+  test "a press on a covered row leaves the selection as it is, also when the mouse goes on" do
+    down(0, clicks: 2)
+    up(0)
+    @app.api.calls.clear
+    open_list
+    down(4)
+    move(1)
+    @input.wheel(1, 0)
+    up(1)
+    assert_equal ["zero", []], [selected, @app.api.calls]
+  end
+
+  test "a press on a covered row does nothing after the dialog is closed" do
+    @terminal.feed("\e[?1002h\e[?1006h")
+    open_list
+    down(4)
+    @input.key(KeyPress.parse("escape"))
+    assert_nil @input.dialog
+    move(1)
+    up(1)
+    assert_equal [nil, [], ""], [selected, @app.api.calls, @app.sent]
+    down(4)
+    assert_equal "\e[<0;2;5M", @app.sent
+  end
+
+  test "the middle button pastes into the dialog from every row" do
+    open_list
+    [0, 4, 5].each { |row| down(row, button: :middle) }
+    assert_equal 3, @input.dialog.query.scan("from the clipboard").size
+    assert_empty @app.sent
+  end
+
+  test "the rows above the list can be selected, and a drag goes on over it" do
+    open_list
+    down(2, clicks: 2)
+    up(2)
+    assert_equal ["two", [:copy]], [selected, @app.api.calls]
+    down(2, column: 0)
+    move(4, 4)
+    up(4, 4)
+    assert_equal "two\nthree\nhttps", selected
+  end
+
+  test "labels cover nothing" do
+    @input.hints
+    down(5, modifiers: LINK_MODIFIER)
+    down(5, clicks: 2)
+    assert_equal ["https://e.com/bar", ["https://e.com/bar"]], [selected, @app.api.calls]
+  end
+end

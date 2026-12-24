@@ -40,7 +40,7 @@ module Obentou
 
         ends = empty? ? [@anchor, @head] : bounds
         counts = ends.zip(ends.map(&)).map { |before, after| after && (after[0] - before[0]) }
-        return @lost = true unless counts.uniq.one? && counts.first
+        return @lost = true unless counts.first && counts.uniq.size == 1
 
         shift(counts.first) unless counts.first.zero?
       end

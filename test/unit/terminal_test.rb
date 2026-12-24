@@ -129,6 +129,20 @@ class TerminalTest < Test::Unit::TestCase
     end
   end
 
+  data("G0" => ["\e(Aa#b", "a£b"], "the plain set again" => ["\e(A#\e(B#", "£#"], "G1" => ["\e)A#\x0E#\x0F#", "#£#"],
+       "G2" => ["\e*A#\en#", "#£"], "G3" => ["\e+A#\eo#", "#£"], "a single shift" => ["\e*A\eN##", "£#"],
+       "a saved cursor" => ["\e(A\e7\e(B#\e[1;5H\e8#", "£"], "a soft reset" => ["\e(A#\e[!p#", "£#"],
+       "a full reset" => ["\e(A#\ec#", "#"], "a repetition" => ["\e(A#\e[2b", "£££"],
+       "other characters" => ["\e(Aq_~é$", "q_~é$"], "a set of 96 characters" => ["\e-A\x0E#", "#"],
+       "a longer name" => ["\e(%A#", "#"])
+  test "shows the pound sign of the British character set with" do |(input, expected)|
+    [[input], input.chars].each do |chunks|
+      terminal = build_terminal
+      chunks.each { |chunk| terminal.feed(chunk) }
+      assert_equal expected, screen_text(terminal)[0]
+    end
+  end
+
   test "honours the scroll region and origin mode" do
     feed("1\r\n2\r\n3\r\n4\e[2;3r\e[3;1H\n")
     assert_equal ["1", "3", "", "4"], screen_text(@terminal)

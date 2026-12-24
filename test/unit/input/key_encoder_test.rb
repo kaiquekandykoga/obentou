@@ -42,6 +42,25 @@ class KeyEncoderTest < Test::Unit::TestCase
     assert_equal expected, encode(data_label)
   end
 
+  # Alt and Caps Lock, as SDL reports them.
+  data(
+    "a letter" => ["a", 0, nil, "\eA"], "with Shift" => ["a", 1, nil, "\ea"], "another letter" => ["é", 0, nil, "\eÉ"],
+    "no capital" => ["ß", 0, nil, "\eß"], "a digit" => ["1", 0, nil, "\e1"],
+    "a digit with Shift" => ["1", 1, nil, "\e!"], "a sign" => ["-", 0, nil, "\e-"],
+    "a known text" => ["a", 1, "A", "\eA"], "with Ctrl" => ["a", 0x40, nil, "\e\x01"]
+  )
+  test "Caps Lock gives the capital of a letter with alt, and turns Shift around" do |(key, state, text, sent)|
+    press = Obentou::Input::KeyPress.from_sdl(key.ord, 0x100 | 0x2000 | state, platform: :linux)
+    assert_equal sent, Obentou::Input::KeyEncoder.new.encode(press, text:)
+  end
+
+  test "Caps Lock changes no control character and no sequence" do
+    press = ->(state) { Obentou::Input::KeyPress.from_sdl("a".ord, 0x2000 | state, 4, platform: :linux) }
+    assert_equal "\x01", Obentou::Input::KeyEncoder.new.encode(press.call(0x40))
+    assert_equal "\e[97;3u", Obentou::Input::KeyEncoder.new(flags: 1).encode(press.call(0x100))
+    assert_equal "\e[97;67u", Obentou::Input::KeyEncoder.new(flags: 8).encode(press.call(0x100))
+  end
+
   test "honours application cursor keys" do
     assert_equal "\eOA", encode("up", :app_cursor)
     assert_equal "\eOH", encode("home", :app_cursor)

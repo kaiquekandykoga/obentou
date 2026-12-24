@@ -117,12 +117,11 @@ module Obentou
       end
 
       # Programs may write the clipboard. A request to read it is ignored,
-      # because any text shown on the screen could make that request.
+      # because any text shown on the screen could make that request. As in xterm,
+      # nothing happens without data, while empty data empties the clipboard.
       def write_clipboard(text)
         targets, data = text.split(";", 2)
-        return unless targets.nil? || targets.empty? || targets.match?(CLIPBOARD_TARGETS)
-
-        data = data.to_s
+        return unless data && (targets.empty? || targets.match?(CLIPBOARD_TARGETS))
         return if data == "?" || data.bytesize > CLIPBOARD_LIMIT
 
         emit(:clipboard, decode_base64(data).force_encoding(Encoding::UTF_8).scrub)

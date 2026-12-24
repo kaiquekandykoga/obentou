@@ -433,8 +433,16 @@ module Obentou
       split_at(lines, top, cols, rows)
       positions.map do |x, y|
         row, x = reflow.locate(older + y, x)
-        [x, row - top]
+        row -= top
+        [ends_in_text?(row, x, cols) ? cols : x, row]
       end
+    end
+
+    # Rewrapping drops the blanks at the end of a line. A position after them can
+    # be right of a row that is full now: the next character must not replace the
+    # last one there, so a wrap is pending.
+    def ends_in_text?(row, x, cols)
+      x > cols && @lines[row.clamp(0, @lines.size - 1)].chars.last != Line::BLANK
     end
 
     # The user goes on reading the same text. At the bottom, the view stays there.

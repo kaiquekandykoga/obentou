@@ -17,8 +17,9 @@ module Obentou
         "s" => :save_cursor_sequence,
         "t" => :window_operation, "u" => :restore_cursor_sequence, "?h" => :enable_private_modes,
         "?l" => :disable_private_modes, "?s" => :save_private_modes,
-        "?r" => :restore_private_modes, "?n" => :private_status_report, "?J" => :erase_display,
-        "?K" => :erase_line, "?S" => :graphics_attributes, "?$p" => :report_private_mode,
+        "?r" => :restore_private_modes, "?n" => :private_status_report, "?J" => :erase_display_selectively,
+        "?K" => :erase_line_selectively, "\"q" => :select_protection,
+        "?S" => :graphics_attributes, "?$p" => :report_private_mode,
         "$p" => :report_mode, ">c" => :secondary_attributes, ">q" => :report_version, " q" => :select_cursor,
         "!p" => :soft_reset, "?u" => :report_keyboard_flags, ">u" => :push_keyboard_flags,
         "<u" => :pop_keyboard_flags, "=u" => :change_keyboard_flags
@@ -113,16 +114,28 @@ module Obentou
         scroll_down(params) unless params.size > 1 || params[0]&.zero?
       end
 
-      def erase_line(params)
+      def erase_line(params, selective: false)
         mode = params[0].to_i
-        @screen.erase_line(mode, @style.erased) if mode <= 2
+        @screen.erase_line(mode, @style.erased, selective:) if mode <= 2
       end
 
-      def erase_display(params)
+      def erase_display(params, selective: false)
         case mode = params[0].to_i
-        when 0..2 then @screen.erase_display(mode, @style.erased)
+        when 0..2 then @screen.erase_display(mode, @style.erased, selective:)
         when 3 then @primary.clear_history # Also while the alternate screen, which has none, is shown.
         end
+      end
+
+      # DECSEL and DECSED keep what DECSCA protects.
+      def erase_line_selectively(params) = erase_line(params, selective: true)
+      def erase_display_selectively(params) = erase_display(params, selective: true)
+
+      def select_protection(params)
+        code = params[0].to_i
+        enabled = code == 1
+        return if code > 2 || @style.protected? == enabled
+
+        toggle_mark(:protected) { |style| style.protect(enabled) }
       end
 
       def repeat(char, params)

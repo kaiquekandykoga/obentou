@@ -1285,6 +1285,46 @@ class AppStatusBarTest < Test::Unit::TestCase
   end
 end
 
+# The keys that end the window, and the button that does.
+class AppQuitTest < Test::Unit::TestCase
+  include AppHelpers
+
+  def quits?(platform, *events)
+    current = Obentou::Platform.current
+    Obentou::Platform.instance_variable_set(:@current, platform)
+    @app.instance_variable_set(:@done, false)
+    @app.send(:handle_events, events)
+    @app.instance_variable_get(:@done)
+  ensure
+    Obentou::Platform.instance_variable_set(:@current, current)
+  end
+
+  # The menu that SDL makes on a Mac reports them as an end of the window too.
+  test "cmd+q and cmd+w do only what they are bound to" do
+    results = {}
+    closed = 0
+    run_app("/bin/cat") do |config|
+      config.unbind("cmd+q")
+      config.bind("cmd+w") { closed += 1 }
+      config.bind("cmd+e", :quit)
+      config.on(:start) do
+        key = ->(chord, action = :press) { [:key, Obentou::Input::KeyPress.parse(chord), action] }
+        results = {
+          unbound: quits?(:macos, key["cmd+q"], [:quit]), repeated: quits?(:macos, key["cmd+q", :repeat], [:quit]),
+          bound: quits?(:macos, key["cmd+w"], [:quit]), button: quits?(:macos, [:quit]),
+          released: quits?(:macos, key["cmd+q", :release], [:quit]), other: quits?(:macos, key["cmd+a"], [:quit]),
+          to_quit: quits?(:macos, key["cmd+e"], [:quit]), linux: quits?(:linux, key["cmd+q"], [:quit])
+        }
+      ensure
+        @app.quit
+      end
+    end
+    assert_equal({ unbound: false, repeated: false, bound: false, button: true, released: true, other: true,
+                   to_quit: true, linux: true }, results)
+    assert_equal 1, closed
+  end
+end
+
 # What programs can ask for besides text.
 class AppProtocolsTest < Test::Unit::TestCase
   include AppHelpers

@@ -157,6 +157,15 @@ class KeyPressTest < Test::Unit::TestCase
     assert_equal [nil, "c"], [press.us_key, press.layout_key]
   end
 
+  test "a key has the same place whatever is held or locked" do
+    states = [0, 1, NUM_LOCK, NUM_LOCK | 1, 0x40]
+    seven = states.map { |state| KeyPress.from_sdl((1 << 30) | 95, state, platform: :linux) }
+    assert_equal [:home, "7"], seven.map(&:key).uniq
+    assert_equal [95], seven.map(&:place).uniq
+    assert_equal 4, KeyPress.from_sdl("a".ord, 1, 4).place
+    assert_equal [nil, nil], [KeyPress.from_sdl("a".ord, 0, 0), KeyPress.parse("a")].map(&:place)
+  end
+
   # Bindings are found with these as the keys of a hash.
   test "presses of the same chord are equal, whatever else is known about them" do
     plain = KeyPress.parse("ctrl+5")

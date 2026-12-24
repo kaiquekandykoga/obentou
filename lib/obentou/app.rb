@@ -24,6 +24,8 @@ module Obentou
     PROGRESS_LIMIT = 15
     # What the text of the status bar can depend on.
     STATUS_EVENTS = %i[title cwd command_started command_finished].freeze
+    # What the menu that SDL makes on macOS has for Quit and Close.
+    MENU_KEYS = %w[cmd+q cmd+w].map { |chord| Input::KeyPress.parse(chord) }.freeze
 
     attr_reader :config, :terminal, :api, :font_size
 
@@ -215,14 +217,19 @@ module Obentou
     end
 
     def handle_events(events)
-      # The menu of macOS also reports the key that quits as an end of the window.
-      events -= [[:quit]] if events.any? { |event| quits?(event) }
+      # The menu of macOS also reports its keys as an end of the window. What they are
+      # bound to decides.
+      events -= [[:quit]] if events.any? { |event| quits?(event) || in_menu?(event) }
       @input.start_batch
       events.each { |event| handle_event(event) }
       @input.end_batch
     end
 
     def quits?((name, press, action)) = name == :key && action != :release && binding_for(press) == :quit
+
+    def in_menu?((name, press, action))
+      Platform.macos? && name == :key && action != :release && MENU_KEYS.include?(press)
+    end
 
     def handle_event(event)
       case event

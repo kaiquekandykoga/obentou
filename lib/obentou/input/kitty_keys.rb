@@ -42,6 +42,10 @@ module Obentou
       # that no input method has taken the key.
       def needs_text? = all_keys?
 
+      # Whether nothing but the text of a key that types is reported. While Alt is
+      # held, nobody but the system knows which key and modifiers gave it.
+      def only_text?(press) = !all_keys? || (press.alt? && flag?(TEXT))
+
       # Whether the key has another sequence than without this protocol.
       def encodes?(press, action)
         return true if all_keys?
@@ -55,8 +59,7 @@ module Obentou
       # that text, or the sign of the key while Alt is held.
       def encode(press, action, text: nil, typed: false)
         return if action == :release && !flag?(EVENTS)
-        # Nobody but the system knows which key and modifiers gave this text.
-        return (encode_text(text) if text && action != :release) if typed && press.alt? && flag?(TEXT)
+        return (encode_text(text) if text && action != :release) if typed && only_text?(press)
 
         code, final = code_of(press)
         return unless code

@@ -145,4 +145,18 @@ class BoxDrawingTest < Test::Unit::TestCase
       assert_true pixels.bytes.any?(&:positive?), format("U+%04X is empty", code)
     end
   end
+
+  # Narrow fonts at the smallest size have cells that are one pixel wide.
+  test "draws everything it covers in the smallest cells" do
+    covered = (0x2500..0xE0FF).select { |code| Obentou::Font::BoxDrawing.covers?(code) }
+    [[1, 1], [1, 2], [2, 1], [1, 5], [5, 1], [2, 2], [3, 7]].each do |width, height|
+      box = Obentou::Font::BoxDrawing.new(width, height)
+      covered.each do |code|
+        name = "#{format("U+%04X", code)} in #{width}x#{height}"
+        pixels = assert_nothing_raised(name) { box.draw(code).pixels }
+        assert_equal width * height, pixels.bytesize, name
+        assert_true pixels.bytes.any?(&:positive?), "#{name} is empty" if (0x256D..0x2570).cover?(code)
+      end
+    end
+  end
 end

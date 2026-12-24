@@ -72,6 +72,88 @@ class ControllerKeysTest < Test::Unit::TestCase
     assert_equal "\e[120;;120u", batch([:key, "x"], [:text, "x"])
   end
 
+  test "a key that is held switches full screen or reloads once" do
+    flags(31)
+    @config.bind("ctrl+t", :toggle_fullscreen)
+    @config.bind("ctrl+r", :reload_config)
+    @config.bind("ctrl+b", block = ->(_) {})
+    { "ctrl+t" => [:toggle_fullscreen], "ctrl+r" => [:reload_config], "ctrl+b" => [block] * 3 }.each do |chord, runs|
+      2.times do
+        assert_empty batch([:key, chord], [:key, chord, :repeat], [:key, chord, :repeat], [:key, chord, :release])
+        assert_equal runs, @app.bound, chord
+        @app.bound.clear
+      end
+    end
+  end
+
+  def seven(state) = KeyPress.from_sdl((1 << 30) | 95, state, platform: :linux)
+
+  data("Shift" => [0x1000, 0x1001, "\e[57406;129;55u", "\e[57406;130:3u"],
+       "Num Lock" => [0, 0x1000, "\e[57423u", "\e[57423;129:3u"])
+  test "a key of the keypad is released as it was pressed, after a change of" do |(before, after, pressed, released)|
+    flags(31)
+    assert_equal pressed, batch([:key, seven(before)], *([[:text, "7"]] if before.positive?))
+    assert_equal released, batch([:key, seven(after), :release])
+    assert_empty batch([:key, seven(before), :release])
+  end
+
+  test "a key of the keypad that a binding has used stays away from the program after a change of Shift" do
+    @config.bind("home", :copy)
+    assert_empty batch([:key, seven(0)], [:key, seven(1), :repeat], [:text, "7"], [:key, seven(1), :release])
+    assert_equal "7", batch([:key, seven(1)], [:text, "7"])
+  end
+
+  data(
+    "ctrl goes first" => [3, [[:key, "ctrl+a"]], "\e[97;5u", "a", "\e[97;1:3u"],
+    "a control character" => [2, [[:key, "ctrl+a"]], "\x01", "a", "\e[97;1:3u"],
+    "Alt goes first" => [2, [[:key, "alt+b"]], "\eb", "b", "\e[98;1:3u"],
+    "text, then ctrl" => [3, [[:key, "a"], [:text, "a"]], "a", "ctrl+a", ""],
+    "text, then alt" => [3, [[:key, "a"], [:text, "a"]], "a", "alt+a", ""],
+    "a key with its text, then alt" => [27, [[:key, "1"], [:text, "1"]], "\e[49;;49u", "alt+1", "\e[49;3:3u"],
+    "a repeat that is a sequence" =>
+      [3, [[:key, "a"], [:text, "a"], [:key, "ctrl+a", :repeat]], "a\e[97;5:2u", "a", "\e[97;1:3u"],
+    "a repeat that is text" =>
+      [3, [[:key, "ctrl+a"], [:key, "a", :repeat], [:text, "a"]], "\e[97;5ua", "a", "\e[97;1:3u"],
+    "return, then ctrl" => [3, [[:key, "return"]], "\r", "ctrl+return", ""],
+    "escape, then ctrl" => [2, [[:key, "escape"]], "\e", "ctrl+escape", "\e[27;5:3u"]
+  )
+  test "how a key was sent decides about its release" do |(flags, events, pressed, released, sequence)|
+    flags(flags)
+    assert_equal pressed, batch(*events)
+    assert_equal sequence, batch([:key, released, :release])
+    assert_empty batch([:key, released, :release])
+  end
+
+  test "a character that Option or AltGr composed has no release" do
+    flags(27)
+    at = KeyPress.from_sdl("q".ord, 0x200, 20, platform: :linux)
+    assert_equal "\e[0;;64u", batch([:key, at], [:text, "@"])
+    assert_empty batch([:key, KeyPress.from_sdl("q".ord, 0, 20, platform: :linux), :release])
+    @config.option_as_alt(false)
+    assert_equal "\e[0;;229u", batch([:key, "alt+a"], [:text, "å"])
+    assert_empty batch([:key, "a", :release])
+  end
+
+  test "a character of AltGr has no release while ctrl is held" do
+    flags(3)
+    assert_equal "@", batch([:key, KeyPress.from_sdl("q".ord, 0x200, 20, platform: :linux)], [:text, "@"])
+    assert_empty batch([:key, KeyPress.from_sdl("q".ord, 0x40, 20, platform: :linux), :release])
+  end
+
+  test "a key is released while Option is held, which would compose another text" do
+    @config.option_as_alt(false)
+    flags(27)
+    assert_equal "\e[49;;49u", batch([:key, "1"], [:text, "1"])
+    assert_equal "\e[49;3:3u", batch([:key, "alt+1", :release])
+  end
+
+  test "only keys that were sent as such are released when the window loses the focus" do
+    flags(3)
+    batch([:key, "a"], [:text, "a"], [:key, "ctrl+b"], [:key, "return"])
+    @input.release_keys
+    assert_equal "\e[98;1:3u", batch
+  end
+
   data("disambiguate" => 1, "events" => 3, "all keys" => 8, "everything" => 31, "nothing" => 0)
   test "an input method gets its keys, and the program only the result" do |flags|
     flags(flags)

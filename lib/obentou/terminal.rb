@@ -26,6 +26,10 @@ module Obentou
     # The printable range that the DEC special graphics set replaces.
     LINE_DRAWING_FROM = "_-~"
     LINE_DRAWING_TO = " ◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·"
+    # The only character in which the British set differs from ASCII.
+    BRITISH_FROM = "#"
+    BRITISH_TO = "£"
+    CHARSETS = { "0" => :line_drawing, "A" => :british }.freeze
     # What xterm, and in its own way the VT220, shows for a damaged character.
     SUBSTITUTE = "␦"
     NO_ATTRIBUTES = "22;23;24;25;27;28;29;55"
@@ -144,7 +148,10 @@ module Obentou
     def print(text)
       return print_shifted(text) if @single_shift
 
-      text = text.tr(LINE_DRAWING_FROM, LINE_DRAWING_TO) if @charsets[@charset] == :line_drawing
+      case @charsets[@charset]
+      when :line_drawing then text = text.tr(LINE_DRAWING_FROM, LINE_DRAWING_TO)
+      when :british then text = text.tr(BRITISH_FROM, BRITISH_TO)
+      end
       insert = mode?(:insert)
       simple = Width.simple?(text)
       # Text that needs no segmentation cannot continue a character of its kind.
@@ -291,7 +298,7 @@ module Obentou
     # designate have 96, and all look like the plain one here.
     def designate_charset(index, name)
       @charsets = @charsets.dup
-      @charsets[index] = name == "0" ? :line_drawing : :ascii
+      @charsets[index] = CHARSETS.fetch(name, :ascii)
     end
 
     # -- Tabs --------------------------------------------------------------
@@ -399,6 +406,15 @@ module Obentou
     def change_style(params, &)
       known = @style_cache[params]
       @style = (known && known[@style]) || remember_style(params, &)
+    end
+
+    # Changes a mark of the style, which no parameter does. The +name+ of the mark
+    # takes the place of parameters in the cache.
+    def toggle_mark(name)
+      previous = @style
+      change_style(name) { yield previous }
+      # The style from before has to come back as the same object.
+      @style_cache[name][@style] ||= previous
     end
 
     # Every hyperlink makes new styles, so all results count, not only the

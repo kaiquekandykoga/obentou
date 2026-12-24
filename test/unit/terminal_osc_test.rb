@@ -188,6 +188,19 @@ class TerminalOscTest < Test::Unit::TestCase
     assert_empty @events
   end
 
+  # As in xterm, which waits for the second semicolon.
+  data("nothing" => "", "a target" => ";c", "an empty target" => ";")
+  test "leaves the clipboard alone without data after" do |text|
+    feed("\e]52#{text}\a")
+    assert_empty @events
+  end
+
+  data("a target" => "c", "no target" => "")
+  test "empties the clipboard for empty data after" do |targets|
+    feed("\e]52;#{targets};\a")
+    assert_equal [[:clipboard, ""]], @events
+  end
+
   private
 
   def colors = Array.new(256) { |index| @terminal.palette[index] }

@@ -193,6 +193,15 @@ class ApiTest < Test::Unit::TestCase
     assert_equal "kept", @app.clipboard
   end
 
+  test "a click selects nothing" do
+    @terminal.feed("hello")
+    assert_nil @api.selection
+    @app.selection = Obentou::Input::Selection.new(@terminal.screen, 0, 0)
+    assert_nil @api.selection
+    @app.selection.extend_to(1, 0)
+    assert_equal "he", @api.selection
+  end
+
   test "changes the font size within limits" do
     @api.increase_font_size
     assert_equal 15, @app.font_size

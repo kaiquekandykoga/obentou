@@ -10,10 +10,10 @@ module Obentou
     module ImageCutting
       private
 
-      # Takes +count+ cells of the cursor's row out of the images. This runs for
-      # every text while an image is shown, so it only allocates to cut one.
-      def cut_images(x, count)
-        line = @base + @y
+      # Takes +count+ cells of a row out of the images. This runs for every text
+      # while an image is shown, so it only allocates to cut one.
+      def cut_images(x, count, row = @y)
+        line = @base + row
         return unless image_to_cut?(line, x, count)
 
         # The pieces keep the place of their image in the drawing order.

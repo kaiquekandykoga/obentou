@@ -81,6 +81,32 @@ class PointerTest < Test::Unit::TestCase
     end
   end
 
+  # Prompts of a shell that moves its cursor to a click, with a history.
+  def show_prompts = @terminal.feed((1..8).map { |line| "\e]133;A;cl=line\a$ \e]133;B\ahello#{line}" }.join("\r\n"))
+
+  test "a click becomes a selection when the view scrolls while the button is held" do
+    @app.config.copy_on_select(true)
+    show_prompts
+    { "one way" => [1], "there and back" => [1, -1] }.each do |name, steps|
+      @input.mouse_down(:left, 45, 65, 1, 0)
+      steps.each { |step| @input.wheel(step, 0) }
+      kept = selected
+      @input.mouse_up(:left, 45, 65, 0)
+      assert_equal [kept, "", [:copy]], [selected, @app.sent, @app.api.calls], name
+      assert_not_empty kept
+      @app.api.calls.clear
+      @terminal.screen.scroll_viewport(-10)
+    end
+  end
+
+  test "a click stays one when the wheel scrolls nothing" do
+    show_prompts
+    @input.mouse_down(:left, 45, 65, 1, 0)
+    @input.wheel(-1, 0)
+    @input.mouse_up(:left, 45, 65, 0)
+    assert_equal [nil, "\e[D" * 4], [selected, @app.sent]
+  end
+
   test "only the selection that is there follows the screen" do
     follower = -> { @terminal.screen.instance_variable_get(:@follower) }
     @terminal.feed("aaa bbb")

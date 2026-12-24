@@ -7,8 +7,6 @@ module Obentou
       # Continuations, prompts at the right and secondary prompts.
       OTHER_PROMPTS = %w[k=c k=r k=s].freeze
       LINE_CLICKS = %w[cl=line cl=m cl=v cl=w].freeze
-      # Takes the place of parameters in the cache of styles.
-      PROMPT_STYLES = :prompt
       INPUT_TEXT = "cmdline_url="
       EXIT_STATUS = /\A-?\d{1,10}\z/
 
@@ -79,12 +77,7 @@ module Obentou
       # Text between the marks of a secondary prompt is no part of what the user
       # types. Its style says so, because the text stays among the typed one.
       def switch_prompt_style(enabled)
-        return if @style.prompt? == enabled
-
-        previous = @style
-        change_style(PROMPT_STYLES) { previous.in_prompt(enabled) }
-        # The style from before a prompt has to come back as the same object.
-        @style_cache[PROMPT_STYLES][@style] ||= previous
+        toggle_mark(:prompt) { |style| style.in_prompt(enabled) } unless @style.prompt? == enabled
       end
     end
   end
