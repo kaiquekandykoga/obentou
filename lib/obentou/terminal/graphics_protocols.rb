@@ -22,12 +22,13 @@ module Obentou
       # Shows an image at the cursor. Sizes are in pixels. The covered size is
       # that of the image and the space before it, and decides about the cells.
       def place_image(image, width: image.width, height: image.height, covered_width: width, covered_height: height,
-                      move: :after, **)
+                      offset_x: 0, offset_y: 0, move: :after, **)
         @tail = nil # Text after an image does not continue the text before it.
         placement = Graphics::Placement.new(
           image:, row: @screen.base + @screen.y, col: @screen.x,
           cols: count_cells(covered_width, @cell_width), rows: count_cells(covered_height, @cell_height),
-          width: width.fdiv(@cell_width), height: height.fdiv(@cell_height), **
+          width: width.fdiv(@cell_width), height: height.fdiv(@cell_height),
+          offset_x:, offset_y:, inset_x: offset_x.fdiv(@cell_width), inset_y: offset_y.fdiv(@cell_height), **
         )
         add_placement(placement)
         move_past(placement, move)

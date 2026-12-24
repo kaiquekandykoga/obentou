@@ -9,15 +9,19 @@ module Obentou
     # Screen#base), so a placement moves together with the text around it.
     # +width+ and +height+ are in cells. +source+ is the part of the image to
     # show, in pixels: [x, y, width, height], or nil for all of it.
+    # The image begins at +offset_x+ and +offset_y+ inside its first cell, in
+    # pixels. +inset_x+ and +inset_y+ are the same in cells.
     # Text replaces the parts of an +erasable+ image that it is written over.
     Placement = Struct.new(:image, :row, :col, :cols, :rows, :source, :width, :height, :offset_x, :offset_y,
-                           :z, :id, :erasable, keyword_init: true) do
+                           :inset_x, :inset_y, :z, :id, :erasable, keyword_init: true) do
       def initialize(**)
         super
         self.z ||= 0
         self.id ||= 0
         self.offset_x ||= 0
         self.offset_y ||= 0
+        self.inset_x ||= 0
+        self.inset_y ||= 0
         self.erasable ||= false
       end
 
@@ -51,8 +55,8 @@ module Obentou
       # The part that starts at the cell +x+, +y+ of this placement, or nil
       # when it shows nothing: the image can end inside its last cell.
       def piece(x, y, cols, rows)
-        visible_width = [cols, width - x].min
-        visible_height = [rows, height - y].min
+        skipped_x, visible_width = visible_part(x, cols, inset_x, width)
+        skipped_y, visible_height = visible_part(y, rows, inset_y, height)
         return if visible_width < SMALLEST_PIECE || visible_height < SMALLEST_PIECE
 
         left, top, source_width, source_height = source || [0, 0, image.width, image.height]
@@ -65,8 +69,20 @@ module Obentou
           piece.rows = rows
           piece.width = visible_width
           piece.height = visible_height
-          piece.source = [left + (x * scale_x), top + (y * scale_y), visible_width * scale_x, visible_height * scale_y]
+          piece.offset_x = piece.inset_x = 0 if x.positive?
+          piece.offset_y = piece.inset_y = 0 if y.positive?
+          piece.source = [left + (skipped_x * scale_x), top + (skipped_y * scale_y),
+                          visible_width * scale_x, visible_height * scale_y]
         end
+      end
+
+      # How much of the image is before +count+ cells from the cell +start+, and
+      # how much is in them. Only the first cell has the empty part.
+      def visible_part(start, count, inset, length)
+        return [0, [count - inset, length].min] if start.zero?
+
+        skipped = start - inset
+        [skipped, [count, length - skipped].min]
       end
     end
   end

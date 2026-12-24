@@ -175,3 +175,106 @@ class ErasablePlacementTest < Test::Unit::TestCase
     assert_equal %w[a ́], screen_text(@terminal).first(2).map(&:lstrip)
   end
 end
+
+# Kitty images can begin some pixels after the corner of their first cell.
+class OffsetPlacementTest < Test::Unit::TestCase
+  include TerminalHelpers
+
+  WIDTH = 10
+  HEIGHT = 20
+  IMAGE = Obentou::Graphics::Image.new(width: 80, height: 60, channels: 3, pixels: "")
+
+  setup do
+    @terminal = build_terminal(cols: 12, rows: 6)
+    @terminal.set_cell_size(WIDTH, HEIGHT)
+  end
+
+  def placements = @terminal.screen.placements
+
+  # Begins at the second cell of the second row. Sizes are in pixels.
+  def place(offset_x, offset_y, width: 80, height: 60, **)
+    @terminal.feed("\e[2;2H")
+    @terminal.place_image(IMAGE, width:, height:, offset_x:, offset_y:, erasable: true, move: :stay,
+                                 covered_width: width + offset_x, covered_height: height + offset_y, **)
+  end
+
+  # The points of the image that are drawn at a pixel of the grid, placed as in the renderer.
+  def points_at(placements, x, y)
+    placements.filter_map do |placement|
+      across = (x - (placement.col * WIDTH) - placement.offset_x).fdiv(placement.width * WIDTH)
+      down = (y - (placement.row * HEIGHT) - placement.offset_y).fdiv(placement.height * HEIGHT)
+      next unless across.between?(0, 1) && down.between?(0, 1)
+
+      left, top, width, height = placement.source || [0, 0, IMAGE.width, IMAGE.height]
+      [left + (across * width), top + (down * height)]
+    end
+  end
+
+  # Compares pixels at every distance from the edge of a cell.
+  def assert_same_pixels(whole, pieces, moved: 0)
+    points = (0.5..(12 * WIDTH)).step(3).to_a.product((0.5..(6 * HEIGHT)).step(7).to_a)
+    wrong = points.reject do |x, y|
+      expected = yield((y / HEIGHT).floor, (x / WIDTH).floor) ? points_at([whole], x, y - (moved * HEIGHT)) : []
+      actual = points_at(pieces, x, y)
+      expected.size == actual.size &&
+        expected.flatten.zip(actual.flatten).all? { |one, other| (one - other).abs < 1e-6 }
+    end
+    assert_empty wrong, "pixels that differ"
+  end
+
+  test "only the pieces in the first row and column keep the offset" do
+    pieces = place(4, 10).without(2, 3, 2)
+    assert_equal([[1, 1, 1, 9], [2, 1, 1, 2], [2, 5, 1, 5], [3, 1, 2, 9]],
+                 pieces.map { |piece| [piece.row, piece.col, piece.rows, piece.cols] })
+    assert_equal([[4, 10], [4, 0], [0, 0], [4, 0]], pieces.map { |piece| [piece.offset_x, piece.offset_y] })
+    expected = [[0, 0, 80, 10], [0, 10, 16, 20], [36, 10, 44, 20], [0, 30, 80, 30]]
+    pieces.map(&:source).zip(expected) do |source, wanted|
+      source.zip(wanted) { |one, other| assert_in_delta other, one, 1e-6 }
+    end
+  end
+
+  data("both" => [4, 10], "across" => [4, 0], "down" => [0, 10], "largest" => [9, 19], "none" => [0, 0])
+  test "keeps every pixel in its place for any size and part of the image" do |offset|
+    [{}, { width: 73, height: 46 }, { width: 3, height: 5 },
+     { source: [11, 7, 31, 23], width: 79, height: 42 }].each do |options|
+      whole = place(*offset, **options)
+      (1..4).to_a.product([0, 1, 4, 8, 9], [1, 2, 12]) do |row, first, count|
+        pieces = whole.without(row, first, count)
+        assert_same_pixels(whole, pieces) { |y, x| y != row || !x.between?(first, first + count - 1) }
+      end
+    end
+  end
+
+  test "can be cut again and again" do
+    whole = place(4, 10, width: 73, height: 46)
+    cuts = [[2, 3, 1], [1, 2, 2], [2, 5, 2], [3, 1, 1], [1, 8, 1], [2, 1, 1]]
+    pieces = cuts.reduce([whole]) { |parts, cut| parts.flat_map { |part| part.without(*cut) } }
+    assert_same_pixels(whole, pieces) do |y, x|
+      cuts.none? { |row, first, count| y == row && x.between?(first, first + count - 1) }
+    end
+  end
+
+  # Without the offset, the image would end in the cell before.
+  test "shows the end of an image that only the offset moves into the last cell" do
+    pieces = place(4, 0, width: 28, height: 20).without(1, 1, 3)
+    assert_equal([[4, 1, 0]], pieces.map { |piece| [piece.col, piece.cols, piece.offset_x] })
+    assert_in_delta 0.2, pieces[0].width, 1e-6
+  end
+
+  test "drops parts that show nothing" do
+    assert_empty place(4, 0, width: 26, height: 20, covered_width: 40).without(1, 1, 3)
+    assert_empty place(0, 10, width: 10, height: 10, covered_height: 40).without(1, 1, 1)
+  end
+
+  data("delete line" => ["\e[H\e[M", -1, 0..5], "delete lines" => ["\e[H\e[3M", -3, 0..5],
+       "insert line" => ["\e[H\e[2L", 2, 0..5], "reverse index" => ["\e[2;5r\e[2H\eM", 1, 1..4],
+       "scroll down" => ["\e[1;5r\e[2T", 2, 0..4], "scroll up in a region" => ["\e[2;5r\e[2S", -2, 1..4])
+  test "a kitty image that the margins cut keeps its pixels in place" do |(sequence, count, region)|
+    pixels = ["abc" * (80 * 60)].pack("m0")
+    @terminal.feed("\e[2;2H\e_Ga=T,f=24,s=80,v=60,X=4,Y=10,C=1;#{pixels}\e\\")
+    whole = placements.first.dup
+    @terminal.feed(sequence)
+    assert_equal 1, placements.size
+    assert_same_pixels(whole, placements, moved: count) { |row, _| region.cover?(row) }
+  end
+end
