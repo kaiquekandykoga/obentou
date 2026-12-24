@@ -3,50 +3,35 @@
 module Obentou
   module Input
     # The bar in which the user writes what to look for.
-    class SearchDialog < Dialog
-      # Characters. The bar lays out all of them for every frame.
-      LIMIT = 300
+    class SearchDialog < TextDialog
       # The bar covers the last row.
       COVERED = 1
       WENT_AROUND = { end: "went on from the end", start: "went on from the start" }.freeze
 
-      attr_reader :query, :regexp
+      attr_reader :regexp
 
-      # +query+ is offered: typing replaces it.
       def initialize(terminal, query: "", regexp: false)
-        super()
+        super(query)
         @terminal = terminal
-        @query = query
         @regexp = regexp
-        @offered = true
         look
       end
 
       def action = :search
-      def text? = true
       def waiting? = @search.searching?
       def current = @search.current
 
       def key(press, repeated: false)
-        super
         case press.key
         when :return then press.shift? ? go(:next) : go(:previous)
         when :up then go(:previous)
         when :down then go(:next)
-        when :backspace then change(@offered ? "" : @query.sub(/\X\z/, ""))
-        else return control(press, repeated) if press.ctrl?
+        when "r" then toggle_regexp if press.ctrl? && !repeated
         end
-        !press.key.is_a?(String) || press.super?
+        super
       end
 
       def again = go(:previous)
-
-      def text(text)
-        text = clean(text)
-        change((@offered ? text : @query + text)[0, LIMIT]) unless text.empty?
-      end
-
-      def paste(text) = text(text.dup.force_encoding(Encoding::UTF_8).scrub.strip)
 
       # Looks at a small part of the history. A program can switch to another screen.
       def step
@@ -55,13 +40,6 @@ module Obentou
 
         @search.reveal(covered: COVERED)
         true
-      end
-
-      def bar
-        text = "Find#{" regexp" if @regexp}: #{@query}"
-        size = text.each_grapheme_cluster.sum { |cluster| Width.of(cluster) }
-        status = self.status
-        [status ? "#{text}   #{status}" : text, size]
       end
 
       # They take some time on a dense screen, so they are kept as long as the
@@ -76,14 +54,11 @@ module Obentou
 
       private
 
-      def control(press, repeated)
-        case press.key
-        when "r"
-          @regexp = !@regexp unless repeated
-          change(@query)
-        when "u" then change("")
-        end
-        true
+      def label = @regexp ? "Find regexp" : "Find"
+
+      def toggle_regexp
+        @regexp = !@regexp
+        change(@query)
       end
 
       def go(direction)
@@ -92,8 +67,7 @@ module Obentou
       end
 
       def change(query)
-        @offered = false
-        @query = query
+        super
         @search.update(query, regexp: @regexp)
       end
 
@@ -113,8 +87,6 @@ module Obentou
 
       # Nothing is below the last line, so it cannot scroll out from under the bar.
       def covered? = current[0] == @terminal.screen.viewport_top + @terminal.screen.rows - COVERED
-
-      def clean(text) = text.scrub("").gsub(/[[:cntrl:]]+/, " ")
     end
   end
 end

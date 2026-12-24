@@ -28,8 +28,8 @@ class CliTest < Test::Unit::TestCase
     cli = Obentou::Cli.new(["--font-size", "18", "--no-config", "--", "vim", "-R", "x"])
     config = cli.config
     assert_equal 18, config.font_size
-    assert_equal ["vim", "-R", "x"], config.command
-    assert_equal ["top"], Obentou::Cli.new(["--no-config", "-e", "top"]).config.command
+    assert_equal ["vim", "-R", "x"], config.shell_command
+    assert_equal ["top"], Obentou::Cli.new(["--no-config", "-e", "top"]).config.shell_command
   end
 
   data(
@@ -39,7 +39,7 @@ class CliTest < Test::Unit::TestCase
   )
   test "leaves the options of the command alone" do |(arguments, command)|
     output = StringIO.new
-    assert_equal command, Obentou::Cli.new(["--no-config", *arguments], output:).config.command
+    assert_equal command, Obentou::Cli.new(["--no-config", *arguments], output:).config.shell_command
     assert_empty output.string
   end
 
@@ -77,7 +77,7 @@ class CliTest < Test::Unit::TestCase
       Obentou::Cli.new(["--config", path, "--font-size", "20", "top", "-x"], app: FakeApp).run
       File.write(path, "Obentou.configure { |config| config.font 'B', size: 16 }")
       config = FakeApp.last.load_config.call
-      assert_equal ["B", 20, ["top", "-x"]], [config.font_family, config.font_size, config.command]
+      assert_equal ["B", 20, ["top", "-x"]], [config.font_family, config.font_size, config.shell_command]
     end
   end
 
@@ -167,7 +167,7 @@ class CliTest < Test::Unit::TestCase
     assert_equal 2, run_cli("--#{name}")
     assert_match(/invalid option/, @errors.string.scrub)
     [["ls", name], [name], ["-e", name]].each do |arguments|
-      command = Obentou::Cli.new(["--no-config", *arguments]).config.command
+      command = Obentou::Cli.new(["--no-config", *arguments]).config.shell_command
       assert_equal [name, Encoding::UTF_8], [command.last, command.last.encoding]
     end
     assert_equal 1, run_cli("--config", "/nope/#{name}.rb")
@@ -198,12 +198,12 @@ class CliTest < Test::Unit::TestCase
       errors = StringIO.new
       assert_equal 0, Obentou::Cli.new(["--font-size", "20", "top", "-x"], errors:, app: FakeApp).run
       config = FakeApp.last.config
-      assert_equal [10_000, 20, ["top", "-x"]], [config.history_limit, config.font_size, config.command]
+      assert_equal [10_000, 20, ["top", "-x"]], [config.history_limit, config.font_size, config.shell_command]
       assert_match(/\A#{Regexp.escape(path)}:.*2/, FakeApp.last.problem)
       assert_raise(Obentou::Config::Invalid) { FakeApp.last.load_config.call }
       write_config(directory, "Obentou.configure { |config| config.scrollback 8 }")
       config = FakeApp.last.load_config.call
-      assert_equal [8, 20, ["top", "-x"]], [config.history_limit, config.font_size, config.command]
+      assert_equal [8, 20, ["top", "-x"]], [config.history_limit, config.font_size, config.shell_command]
     end
   end
 
@@ -230,9 +230,9 @@ class CliTest < Test::Unit::TestCase
     with_config_home do |directory|
       write_config(directory, "Obentou.configure { |config| config.shell 'fish' }")
       Obentou::Cli.new([], app: FakeApp).run
-      assert_equal [["fish"], false], [FakeApp.last.config.command, FakeApp.last.command_required]
+      assert_equal [["fish"], false], [FakeApp.last.config.shell_command, FakeApp.last.command_required]
       Obentou::Cli.new(["-e", "top"], app: FakeApp).run
-      assert_equal [["top"], true], [FakeApp.last.config.command, FakeApp.last.command_required]
+      assert_equal [["top"], true], [FakeApp.last.config.shell_command, FakeApp.last.command_required]
     end
   end
 
@@ -329,6 +329,11 @@ class CliTest < Test::Unit::TestCase
     assert_match(/Usage: obentou shell-integration/, @output.string)
     assert_equal 0, run_cli("--help")
     assert_match(/obentou shell-integration/, @output.string)
+  end
+
+  test "the help of the program names @" do
+    assert_equal 0, run_cli("--help")
+    assert_match(/obentou @ COMMAND/, @output.string)
   end
 
   test "the package has the scripts for the shells" do

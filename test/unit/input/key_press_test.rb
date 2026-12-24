@@ -29,6 +29,18 @@ class KeyPressTest < Test::Unit::TestCase
     assert_raise(ArgumentError) { KeyPress.parse(chord) }
   end
 
+  data(%w[ctrl+shift+c pageup shift+pagedown plus ctrl+plus space cmd+= cmd+shift+= minus return escape f12 cmd+ctrl+f
+          alt+é cmd+ctrl+alt+shift+/ up].to_h { |chord| [chord, chord] })
+  test "is written as the chord that a binding takes" do |chord|
+    press = KeyPress.parse(chord)
+    assert_equal press, KeyPress.parse(press.to_s)
+    assert_equal chord.sub("cmd", Obentou::Platform.macos? ? "cmd" : "super"), press.to_s
+  end
+
+  test "a key that no chord has still has a name" do
+    assert_equal "caps_lock", KeyPress.from_sdl((1 << 30) | 57, 0).to_s
+  end
+
   data("ctrl++" => "ctrl+plus", "ctrl+shift++" => "ctrl+shift+plus", "cmd++" => "cmd+plus", "+" => "plus")
   test "the plus key is written as itself" do |chord|
     assert_equal KeyPress.parse(chord), KeyPress.parse(data_label)

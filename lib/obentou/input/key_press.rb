@@ -32,6 +32,12 @@ module Obentou
         "right" => :right, "space" => " ", "plus" => "+", "minus" => "-", **(1..24).to_h { |n| ["f#{n}", :"f#{n}"] }
       }.freeze
 
+      # The names that a chord is written with.
+      MODIFIER_NAMES = {
+        (Platform.macos? ? "cmd" : "super") => SUPER, "ctrl" => CTRL, "alt" => ALT, "shift" => SHIFT
+      }.freeze
+      KEY_NAMES = NAMES.invert.freeze
+
       # Keys that change what other keys do.
       MODIFIER_KEYS = %i[
         left_shift left_control left_alt left_super right_shift right_control right_alt right_super alt_gr
@@ -142,6 +148,11 @@ module Obentou
       alias eql? ==
 
       def hash = [key, modifiers, right_alt].hash
+
+      # The chord, as parse reads it.
+      def to_s
+        [*MODIFIER_NAMES.filter_map { |name, bit| name if modifiers.anybits?(bit) }, KEY_NAMES[key] || key].join("+")
+      end
 
       def modifier? = MODIFIER_KEYS.include?(key)
       def silent? = SILENT_KEYS.include?(key)

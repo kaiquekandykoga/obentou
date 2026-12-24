@@ -18,6 +18,10 @@ Ruby talks directly to SDL2, OpenGL and FreeType.
   link, path, git hash and IP address: type it to open or copy.
 - **Knows your commands.** Jump from prompt to prompt, copy the output of a command, see its exit status and duration,
   click to move the cursor, and get a notification when a long one ends.
+- **A command palette.** Find every action, your own commands and what you ran before with a few letters. Scripts can
+  show lists of their own to pick from, and a status bar.
+- **Remote control.** Programs inside the terminal can type, read the screen and change its looks through a socket that
+  only you can open. It is off until you turn it on.
 - **The rest.** Scrollback that rewraps, mouse support, hyperlinks, input methods, synchronized updates, the kitty
   keyboard protocol, progress bars, a theme that follows the system, and questions before a risky paste or quit.
 
@@ -88,6 +92,7 @@ obentou -e ls -la            # everything after the program belongs to it
 obentou --config other.rb    # another configuration
 obentou --font-size 13.5     # another size, in points
 obentou icat picture.png     # show an image, inside the terminal
+obentou @ --help             # control the terminal, inside it
 ```
 
 | Action                   | macOS                  | Linux and BSD                     |
@@ -98,6 +103,7 @@ obentou icat picture.png     # show an image, inside the terminal
 | Reload the configuration | `cmd+shift+r`          | `ctrl+shift+r`                    |
 | Full screen              | `ctrl+cmd+f`           | `f11`                             |
 | Quit                     | `cmd+q`                | `ctrl+shift+q`                    |
+| Command palette          | `cmd+shift+p`          | `ctrl+shift+p`                    |
 | Search                   | `cmd+f`                | `ctrl+shift+f`                    |
 | Hints                    | `cmd+shift+o`          | `ctrl+shift+o`                    |
 | Previous, next prompt    | `cmd+up`, `cmd+down`   | `ctrl+shift+up`, `ctrl+shift+down` |
@@ -107,7 +113,11 @@ obentou icat picture.png     # show an image, inside the terminal
 | Scroll                   | `shift+pageup`, `shift+pagedown`, `shift+home`, `shift+end` | the same     |
 
 While you search, `return` and `up` go to older matches, `shift+return` and `down` to newer ones, and `ctrl+r` turns
-regular expressions on and off. `escape` closes the search, the hints and every question.
+regular expressions on and off. `escape` closes the search, the hints, every list and every question.
+
+In the command palette, type a few letters of what you look for, in their order. `up` and `down`, or `ctrl+p` and
+`ctrl+n`, choose another entry, and `return` runs it. A command that you ran before is only put at the prompt, so that
+you can look at it first.
 
 ### Shell integration
 
@@ -157,17 +167,109 @@ config.notifications when: :unfocused, after: 10 # or :always, :never; seconds o
 config.command_marks true                        # exit status and duration beside the prompts
 config.confirm_paste true                        # before several lines go to a program that could run them
 config.confirm_quit true                         # while a program runs in the shell
+config.remote_control false                      # whether other programs can control the terminal
 ```
 
 See [`examples/config.rb`](examples/config.rb) for all settings.
 
-- **Events** for `config.on`: `start`, `exit`, `title`, `bell`, `cwd`, `resize`, `focus`, `blur`, `output` and
-  `notification` (with its title and body), as symbols or strings.
+- **Events** for `config.on`: `start`, `exit`, `title`, `bell`, `cwd`, `resize`, `focus`, `blur`, `output`,
+  `notification` (with its title and body), `command_started` and `command_finished` (both with the command), as symbols
+  or strings.
 - **Actions** for `config.bind`: `copy`, `paste`, `clear`, `quit`, `reload_config`, `increase_font_size`,
   `decrease_font_size`, `reset_font_size`, `scroll_page_up`, `scroll_page_down`, `scroll_to_top`, `scroll_to_bottom`,
-  `toggle_fullscreen`, `search`, `hints`, `previous_prompt`, `next_prompt`, `select_output` and `copy_output`.
-- **The terminal object** also has `send_text`, `display`, `show_image`, `screenshot`, `text`, `selection`, `cursor`,
-  `cwd`, `theme=`, `font_size=`, `after`, `notify`, `open_link` and [more](lib/obentou/api.rb).
+  `toggle_fullscreen`, `search`, `hints`, `previous_prompt`, `next_prompt`, `select_output`, `copy_output` and
+  `command_palette`.
+- **The terminal object** also has `send_text`, `paste`, `copy`, `display`, `show_image`, `screenshot`, `text`,
+  `selection`, `cursor`, `cwd`, `commands`, `last_command`, `choose`, `theme=`, `font_size=`, `after`, `notify`,
+  `open_link` and [more](lib/obentou/api.rb).
+
+### Commands
+
+With the [shell integration](#shell-integration), scripts know the commands that you run. Without it, there are none.
+
+```ruby
+config.on(:command_finished) do |terminal, command|
+  terminal.notify("#{command.text} failed") if command.failed? && command.duration > 10
+end
+
+config.bind("ctrl+shift+e") do |terminal|
+  failed = terminal.commands.reverse.find(&:failed?)
+  terminal.copy(failed.output) if failed
+end
+```
+
+A command has `text`, `output`, `exit_status`, `failed?`, `running?`, `duration` in seconds (so far, while it runs),
+`started_at` and `cwd`. `terminal.commands` has those in the history, oldest first, and `terminal.last_command` is the
+newest.
+
+`text` and `output` are read from the screen and the history when you ask for them. `output` is what is left there, or
+`nil`. `text` is `nil` when its beginning is gone. Any program can write what looks like a command, so never run them.
+
+### The palette and lists
+
+`config.command` adds an entry to the command palette. `terminal.choose` shows a list, and runs the block with the item
+that you pick:
+
+```ruby
+require "shellwords"
+
+config.command("Open dashboard") { |terminal| terminal.open_link("https://dashboard.example.com") }
+
+config.command("Switch branch") do |terminal|
+  command = ["git", "-C", terminal.cwd || Dir.home, "branch", "--format=%(refname:short)"]
+  branches = IO.popen(command, err: File::NULL, &:readlines).map(&:chomp)
+  terminal.choose(branches, title: "Branch") do |branch|
+    terminal.send_text("git switch #{Shellwords.escape(branch)}\n")
+  end
+end
+```
+
+The name of a branch or of a directory can come from somebody else. So `IO.popen` gets an array, which no shell reads,
+and `Shellwords.escape` quotes what goes to the shell.
+
+### The status bar
+
+A block gives the text of a row below the terminal:
+
+```ruby
+config.status_bar { |terminal| "#{terminal.cwd}  #{Time.now.strftime("%H:%M")}" }
+```
+
+It runs once a second, and soon after the directory, the title, a command, the focus, the size or the theme has changed.
+The terminal waits for it, so keep it quick. Without a block there is no status bar, and programs get the row.
+
+## Remote control
+
+With `config.remote_control true`, programs inside the terminal can control it:
+
+```sh
+obentou @ send-text "git status\n"
+obentou @ get-text --last-output
+obentou @ set-theme gruvbox
+```
+
+The commands are `send-text`, `get-text`, `list-commands`, `set-theme`, `set-font-size`, `notify`, `clear` and
+`screenshot`. `obentou @ --help` explains them. The last output and the list of commands need the
+[shell integration](#shell-integration).
+
+Other languages do not need this command. The variable `OBENTOU_SOCKET` has the path of a Unix socket. A request is a
+JSON object on one line, and so is its answer:
+
+```sh
+printf '%s\n' '{"command":"set-theme","arguments":{"name":"sushi"}}' | nc -U "$OBENTOU_SOCKET"
+```
+
+```json
+{"ok":false,"error":"unknown theme: sushi (known: obentou, light, solarized_dark, gruvbox)"}
+```
+
+Without a mistake, the answer is `{"ok":true,"result":…}`. The arguments are `text` for `send-text`, `text` and `title`
+for `notify`, `name` for `set-theme`, `size` for `set-font-size`, an absolute `path` for `screenshot`, and for
+`get-text` a `source`: `screen`, `last-output` or `selection`.
+
+**Whoever can write to the socket can type into your shell**, and so do everything that you can do. It is off by
+default. Only your user can open the socket, but this means every program that runs as you. Text that a program shows
+cannot control the terminal, and nobody can read the clipboard through the socket.
 
 ## Limits
 

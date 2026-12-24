@@ -36,9 +36,9 @@ module Obentou
     attr_reader :screen, :palette, :title, :cwd, :cursor_shape, :cell_width, :cell_height, :images,
                 :progress
 
-    # +clock+ returns seconds and never goes back.
+    # +clock+ returns seconds and never goes back, +calendar+ the time of day.
     def initialize(cols:, rows:, history_limit: 10_000, palette: Palette.new,
-                   clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
+                   clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }, calendar: -> { Time.now })
       cols = [cols, MIN_COLS].max
       rows = [rows, 1].max
       @primary = Screen.new(cols:, rows:, history_limit:)
@@ -46,6 +46,7 @@ module Obentou
       @screen = @primary
       @palette = palette
       @clock = clock
+      @calendar = calendar
       @parser = @active_parser = Parser.new(self)
       @images = Graphics::Store.new
       @cell_width = 8
@@ -65,7 +66,8 @@ module Obentou
     def on_reply(&block) = @on_reply = block
 
     # Called with a name and arguments: :title, :bell, :cwd, :clipboard,
-    # :notification, :progress, :command_finished.
+    # :notification, :progress, and :command_started and :command_finished with the
+    # Command.
     def on_event(&block) = @on_event = block
 
     def feed(bytes) = @parser.feed(bytes)

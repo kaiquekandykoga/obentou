@@ -73,7 +73,7 @@ class ConfigTest < Test::Unit::TestCase
     assert_equal [100, 30, 4], [config.columns, config.rows, config.padding]
     assert_equal [:bar, false], [config.cursor_shape, config.cursor_blink]
     assert_equal 500, config.history_limit
-    assert_equal ["/bin/sh", "-i"], config.command
+    assert_equal ["/bin/sh", "-i"], config.shell_command
     assert_equal({ "EDITOR" => "vi" }, config.environment)
     assert_equal [60, true], [config.max_fps, config.vsync]
     assert_equal [true, true], [config.alt_sends_escape, config.copies_on_select]
@@ -106,9 +106,9 @@ class ConfigTest < Test::Unit::TestCase
     config.env "N" => false
     assert_equal "false", config.environment["N"]
     config.shell Pathname("/bin/zsh"), :"-c", 5
-    assert_equal ["/bin/zsh", "-c", "5"], config.command
+    assert_equal ["/bin/zsh", "-c", "5"], config.shell_command
     config.shell [Pathname("/bin/zsh"), "-zsh"], "-i"
-    assert_equal [["/bin/zsh", "-zsh"], "-i"], config.command
+    assert_equal [["/bin/zsh", "-zsh"], "-i"], config.shell_command
   end
 
   data("nothing" => [], "nil" => [nil])
@@ -116,7 +116,7 @@ class ConfigTest < Test::Unit::TestCase
     config = Obentou::Config.new
     config.shell "/bin/cat"
     config.shell(*command)
-    assert_nil config.command
+    assert_nil config.shell_command
   end
 
   test "events and cursors can be strings" do
@@ -512,6 +512,42 @@ class ConfigBehaviourTest < Test::Unit::TestCase
     assert_equal({ /BUG-\d+/ => block, /x/ => nil }, config.hints)
   end
 
+  test "adds commands to the palette, and the last one of a name counts" do
+    config = Obentou::Config.new
+    assert_empty config.commands
+    first, second, third = Array.new(3) { proc {} }
+    config.command("Open dashboard", &first)
+    config.command(:deploy, &second)
+    config.command("Open dashboard", &third)
+    assert_equal({ "Open dashboard" => third, "deploy" => second }, config.commands)
+  end
+
+  test "other programs control the terminal only when it is allowed" do
+    config = Obentou::Config.new
+    assert_false config.controlled_remotely
+    config.remote_control true
+    assert_true config.controlled_remotely
+  end
+
+  test "has a status bar when a block gives its text" do
+    config = Obentou::Config.new
+    assert_nil config.status_block
+    block = proc { "text" }
+    config.status_bar(&block)
+    assert_same block, config.status_block
+  end
+
+  test "a key opens the palette" do
+    chord = Obentou::Platform.macos? ? "cmd+shift+p" : "ctrl+shift+p"
+    assert_equal :command_palette, Obentou::Config.new.binding_for(Obentou::Input::KeyPress.parse(chord))
+  end
+
+  test "tells scripts when a command starts and ends" do
+    config = Obentou::Config.new
+    %i[command_started command_finished].each { |event| config.on(event) { nil } }
+    assert_equal %i[command_started command_finished], config.hooks.keys
+  end
+
   data("half a theme" => ["theme(dark: :gruvbox)", /light and a dark/],
        "no theme" => ["theme", /name of a theme/], "two kinds" => ["theme(:light, dark: :gruvbox)", /name of a theme/],
        "an unknown theme" => ["theme(light: :light, dark: :nope)", /unknown theme: nope/],
@@ -519,6 +555,10 @@ class ConfigBehaviourTest < Test::Unit::TestCase
        "a number as one of two themes" => ["theme(light: 5, dark: :obentou)", /unknown theme: 5 \(known: obentou/],
        "a time" => ["notifications(when: :sometimes)", /sometimes.*unfocused, always, never/],
        "seconds" => ["notifications(after: -1)", /-1 is not a number/],
+       "a command without a name" => ["command(' ') { }", /command needs a name, not " "/],
+       "a command with nothing as its name" => ["command(nil) { }", /command needs a name, not nil/],
+       "a command without a block" => ["command('x')", /command needs a block/],
+       "a status bar without a block" => ["status_bar", /status_bar needs a block/],
        "a pattern" => ["hint(\"x\") { }", /regular expression, not "x"/])
   test "explains a mistake in the new settings" do |(setting, message)|
     error = assert_raise(ArgumentError) { Obentou::Config.new.instance_eval(setting) }

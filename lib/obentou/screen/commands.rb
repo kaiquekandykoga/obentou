@@ -28,11 +28,15 @@ module Obentou
         @last_command.input = absolute_position
       end
 
-      def begin_output(time)
+      # Returns the command, or nil when there is none to begin.
+      def begin_output(time, date: nil, cwd: nil)
         return if @last_command.nil? || @last_command.output || @last_command.finish
 
         @last_command.output = absolute_position
         @last_command.started_at = time
+        @last_command.started_on = date
+        @last_command.cwd = cwd
+        @last_command
       end
 
       # Returns the command, or nil when there is none to finish.
@@ -42,6 +46,29 @@ module Obentou
         @last_command.finish = absolute_position
         @last_command.finished_at = time
         @last_command
+      end
+
+      # What the user typed, in one line. Half of it would mislead, so it is nil
+      # when its beginning is gone.
+      def input_text(command)
+        return if command.input.nil? || command.output.nil? || command.input_cut? || !keeps?(command)
+        return if (command.output <=> command.input).negative?
+
+        text = text_between(command.input, command.output) or return
+        text.gsub(/(?:[[:space:]]|\p{Cc})+/) { |blank| blank.match?(/\p{Cc}/) ? " " : blank }.strip
+      end
+
+      # What is left of the text that the command wrote, up to the cursor while it
+      # runs. nil when nothing is left, or when the cursor went back before it.
+      def output_text(command)
+        return if command.output.nil? || !keeps?(command)
+
+        oldest = [@base - @history.size, 0]
+        start = [command.output, oldest].max
+        stop = command.finish || absolute_position
+        cut = command.output_cut? || command.output[0] < oldest[0]
+        order = stop <=> start
+        text_between(start, stop) unless order.negative? || (cut && order.zero?)
       end
 
       # The text from one position up to, but without, another one. Wrapped lines
@@ -66,15 +93,27 @@ module Obentou
 
       def absolute_position = [@base + @y, next_x]
 
+      # The positions of other commands are not updated any more. More than one
+      # prompt can be in a row after lines were rewrapped.
+      def keeps?(command)
+        return true if command.equal?(@last_command)
+
+        row = command.prompt[0]
+        index = @commands.bsearch_index { |known| known.prompt[0] >= row } or return false
+        index += 1 until (known = @commands[index]).nil? || known.equal?(command) || known.prompt[0] > row
+        command.equal?(known)
+      end
+
       # The rows from +from+ to the lower margin move. A command goes with its
       # prompt; other positions move to the edge of what is left of the text.
       def move_commands(from, count)
         first = @base + from
         last = @base + @bottom
+        deleted = count.negative? ? first...(first - count) : (last - count + 1)..last
         lost = []
         each_command_after(first) do |command|
-          row = command.prompt[0]
-          lost << command if row.between?(first, last) && !(row + count).between?(first, last)
+          lost << command if deleted.cover?(command.prompt[0])
+          command.cut(deleted)
           command.move { |position| move_position(position, first, last, count) }
         end
         lost.each { |command| (index = @commands.rindex(command)) && @commands.delete_at(index) }
@@ -131,16 +170,35 @@ module Obentou
         end
       end
 
+      # The rows from +stop+ on are lost when the screen gets smaller. Other text
+      # can come there later.
+      def cut_commands(stop)
+        return unless @last_command
+
+        @commands.pop while @commands.any? && @commands.last.prompt[0] >= stop
+        [*@commands.last(1), @last_command].each do |command|
+          command.cut(stop..)
+          command.move { |position| position[0] >= stop ? [stop, 0] : position }
+        end
+      end
+
       # Only the +rows+ of the screen stay, and they move to the top. They belong
       # to the newest command, even if its prompt has more rows.
       def keep_command(rows)
         return unless @last_command
 
         first = @base + rows.begin
-        kept = @commands.last.equal?(@last_command) && @last_command.prompt[0] <= @base + rows.end
+        last = @base + rows.end
+        kept = @commands.last.equal?(@last_command) && @last_command.prompt[0] <= last
         @commands.clear
         @commands << @last_command if kept
-        @last_command.move { |row, column| row < first ? [@base, 0] : [row - rows.begin, column] }
+        @last_command.cut(...first)
+        @last_command.cut((last + 1)..)
+        @last_command.move do |row, column|
+          next [@base, 0] if row < first
+
+          row > last ? [@base + rows.size, 0] : [row - rows.begin, column]
+        end
       end
     end
   end

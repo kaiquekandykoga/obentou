@@ -13,6 +13,21 @@ module Obentou
       # prompt has left the history.
       def last_command = @primary.last_command
 
+      # The commands of the primary screen whose output has begun, oldest first.
+      # The newest one stays after its prompt has left the history.
+      def commands
+        known = @primary.commands.select(&:output)
+        known << last_command if last_command&.output && !last_command.equal?(known.last)
+        known
+      end
+
+      # What the user typed, in one line. This and the output are read from the
+      # primary screen, and nil when they are not there any more.
+      def text_of(command) = @primary.input_text(command)
+
+      # What the command wrote, or what is left of it.
+      def output_of(command) = @primary.output_text(command)
+
       private
 
       # Only what the program itself writes on the primary screen counts.
@@ -23,7 +38,7 @@ module Obentou
         case kind
         when "A" then begin_prompt(options)
         when "B" then @screen.begin_input
-        when "C" then @screen.begin_output(@clock.call)
+        when "C" then begin_output
         when "D" then finish_command(options.first)
         end
       end
@@ -36,6 +51,11 @@ module Obentou
                 elsif options.intersect?(LINE_CLICKS) then :line
                 end
         @screen.begin_prompt(@clock.call, click:)
+      end
+
+      def begin_output
+        command = @screen.begin_output(@clock.call, date: @calendar.call, cwd: @cwd)
+        emit(:command_started, command) if command
       end
 
       def finish_command(status)

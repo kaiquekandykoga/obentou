@@ -1,27 +1,27 @@
 # frozen_string_literal: true
 
+require_relative "contrast"
+require_relative "text"
+require_relative "window_rows"
+
 module Obentou
   module Gpu
-    # Builds what lies over the cells: matches of a search, labels, the bar,
-    # marks and the progress. All of it comes as pieces: [y, rectangles].
+    # Builds what lies over the cells: matches of a search, labels, marks,
+    # the progress and the rows of the window. All of it comes as pieces: [y, rectangles].
     class Overlay
+      include Contrast
+
       # The backgrounds of matches, for windows that are dark or light.
       HIGHLIGHTS = {
         dark: { match: 0x5E4B12, current: 0xFFA033 }.freeze,
         light: { match: 0xFFE68A, current: 0xFF9A2E }.freeze
       }.freeze
-      DARK_TEXT = 0x1B1A1F
-      LIGHT_TEXT = 0xFFFFFF
       HINT = 0xFFD75E
       NOTE_AMOUNT = 0.45
       BOLD = Style::DEFAULT.with(flags: Style::BOLD)
 
-      # The luminance between dark and light colors, by the contrast to black and to white.
-      MIDDLE = 0.18
-      LEAST_CONTRAST = 3
       # Lower, because 3 would change the colors of ordinary text in the built-in themes.
       LEAST_CONTRAST_OF_SELECTED_TEXT = 2
-      LUMINANCE = { 16 => 0.2126, 8 => 0.7152, 0 => 0.0722 }.freeze
 
       PROGRESS_COLORS = { error: 1, paused: 3 }.freeze
       # How much is seen of the part of the line that is not done yet, of 255.
@@ -36,6 +36,8 @@ module Obentou
         @fonts = fonts
         @palette = palette
         @builder = builder
+        @text = Text.new(fonts, palette, builder)
+        @window_rows = WindowRows.new(fonts, palette, builder, @text)
       end
 
       # Milliseconds until something has moved, or nil.
@@ -89,47 +91,15 @@ module Obentou
       def build(view, cols, rows)
         pieces = marks(view, rows) + labels(view, cols, rows)
         pieces << progress(view) if view.progress
-        pieces << bar(view, cols, rows) if view.bar
-        pieces
+        pieces.concat(@window_rows.build(view, cols, rows))
       end
 
-      # Text that is not finished. Where it would leave the row, it starts further
-      # to the left. Of one that is longer than a row, the end is visible, where
-      # the user writes.
-      def preedit(text, column, cols, foreground: @palette.foreground, background: @palette.background,
-                  line: @palette.cursor)
-        clusters = clean(text).each_grapheme_cluster.to_a
-        room = cols - clusters.sum { |cluster| Width.of(cluster) }
-        room += Width.of(clusters.shift) while room.negative?
-        column = column.clamp(0, room)
-        x = column * @fonts.cell_width
-        width = (cols - room) * @fonts.cell_width
-        @builder.rectangle(x, 0, width, @fonts.cell_height, background) +
-          @builder.rectangle(x, @fonts.underline_y, width, @fonts.line_thickness, line) +
-          characters(clusters, column, cols, foreground).first
-      end
+      # Text that is not finished, at the cursor of the terminal.
+      def preedit(text, column, cols) = @text.preedit(text, column, cols)
 
       private
 
-      def dark? = luminance(@palette.background) < MIDDLE
-
-      # From 0 (black) to 1 (white), close to the definition of WCAG 2.
-      def luminance(color)
-        LUMINANCE.sum { |shift, weight| weight * ((((color >> shift) & 0xFF) / 255.0)**2.2) }
-      end
-
-      # From 1 (the same) to 21 (black and white).
-      def contrast(one, other)
-        low, high = [luminance(one), luminance(other)].minmax
-        (high + 0.05) / (low + 0.05)
-      end
-
-      def text_on(color) = luminance(color) < MIDDLE ? LIGHT_TEXT : DARK_TEXT
-
-      def color_on_selection
-        selection = @palette.selection
-        contrast(@palette.foreground, selection) >= LEAST_CONTRAST ? @palette.foreground : text_on(selection)
-      end
+      def color_on_selection = legible(@palette.foreground, @palette.selection)
 
       # Whether text in a style can stay as it is on the selection. Cells share
       # their styles, so identity is enough, and faster than comparing them.
@@ -156,16 +126,13 @@ module Obentou
         rest.slice_when { |one, other| other > one + 1 }.map { |part| part.first...(part.last + 1) }
       end
 
-      # Text for the bar and for labels can come from anywhere.
-      def clean(text) = text.scrub.tr("\u0000-\u001F\u007F-\u009F", " ")
-
       # -- Matches ---------------------------------------------------------
 
       # The visible ones, as [row, line, columns, color].
       def each_highlight(lines, view)
         return [] if view.highlights.empty?
 
-        colors = HIGHLIGHTS[dark? ? :dark : :light]
+        colors = HIGHLIGHTS[dark?(@palette.background) ? :dark : :light]
         view.highlights.filter_map do |row, column, count, kind|
           line, columns = visible_part(lines, row, column, count)
           [row, line, columns, colors.fetch(kind)] if line
@@ -199,36 +166,20 @@ module Obentou
           @builder.cell_text(line.chars[column], line.styles[column], text_on(color), x, width)
       end
 
-      # -- Text ------------------------------------------------------------
-
-      # Draws the characters that are between the left edge and column +stop+.
-      # Returns the rectangles and the column after the last one.
-      def characters(clusters, column, stop, color, style: Style::DEFAULT)
-        quads = "".b
-        clusters.each do |cluster|
-          width = Width.of(cluster)
-          break if column + width > stop
-
-          char = cluster.length == 1 ? cluster.ord : cluster
-          visible = column >= 0 && char != Line::BLANK
-          quads << @builder.character(char, style, color, column * @fonts.cell_width) if visible
-          column += width
-        end
-        [quads, column]
-      end
+      # -- Labels ----------------------------------------------------------
 
       def labels(view, cols, rows)
         view.labels.filter_map do |row, column, text, kind|
           next unless row.between?(0, rows - 1) && column < cols
 
-          quads = label(clean(text).each_grapheme_cluster, column, cols, kind)
+          quads = label(@text.clean(text).each_grapheme_cluster, column, cols, kind)
           [row * @fonts.cell_height, quads] if quads
         end
       end
 
       def label(clusters, column, cols, kind)
         color, background, style = label_colors(kind)
-        quads, stop = characters(clusters, column, cols, color, style:)
+        quads, stop = @text.characters(clusters, column, cols, color, style:)
         first = [column, 0].max
         return if stop <= first
 
@@ -241,41 +192,6 @@ module Obentou
 
         [Color.blend(@palette.foreground, @palette.background, NOTE_AMOUNT), @palette.background, Style::DEFAULT]
       end
-
-      # -- The bar ---------------------------------------------------------
-
-      def bar(view, cols, rows)
-        text, cursor = view.bar
-        clusters = clean(text).each_grapheme_cluster.to_a
-        size = clusters.sum { |cluster| Width.of(cluster) }
-        cursor ||= size if view.preedit
-        start = -hidden_columns(size, cursor&.clamp(0, size), view.preedit, cols)
-        color = @palette.background
-        background = @palette.foreground
-        quads = @builder.rectangle(-view.padding, 0, view.width, @fonts.cell_height, background) +
-                characters(clusters, start, cols, color).first
-        if view.preedit
-          quads << preedit(view.preedit, start + cursor, cols, foreground: color, background:, line: color)
-        elsif cursor
-          quads << bar_cursor(start + cursor.clamp(0, size), color)
-        end
-        [(rows - 1) * @fonts.cell_height, quads]
-      end
-
-      # How much of the text is cut off on the left. The end is visible, with
-      # room for what is at the cursor, unless the cursor would not be.
-      def hidden_columns(size, cursor, preedit, cols)
-        return [size - cols, 0].max unless cursor
-
-        room = preedit ? preedit.each_grapheme_cluster.sum { |cluster| Width.of(cluster) } : 1
-        ([size, cursor + room].max - cols).clamp(0, cursor)
-      end
-
-      def bar_cursor(column, color)
-        @builder.rectangle(column * @fonts.cell_width, 0, bar_cursor_width, @fonts.cell_height, color)
-      end
-
-      def bar_cursor_width = [@fonts.line_thickness * 2, @fonts.cell_width / 2].min.clamp(1..)
 
       # -- Marks and progress ----------------------------------------------
 

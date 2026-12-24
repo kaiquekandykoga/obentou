@@ -15,6 +15,7 @@ module Obentou
   autoload :Doctor, "#{__dir__}/obentou/doctor"
   autoload :Font, "#{__dir__}/obentou/font"
   autoload :Notifier, "#{__dir__}/obentou/notifier"
+  autoload :RemoteControl, "#{__dir__}/obentou/remote_control"
   autoload :Session, "#{__dir__}/obentou/session"
   autoload :ThemeSwitch, "#{__dir__}/obentou/theme_switch"
   autoload :Window, "#{__dir__}/obentou/window"

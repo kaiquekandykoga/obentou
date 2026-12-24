@@ -1,11 +1,15 @@
 # frozen_string_literal: true
 
+require_relative "app/remote"
+require_relative "app/scripts"
 require_relative "app/sizes"
+require_relative "app/status_bar"
 
 module Obentou
   # A terminal in a window: connects the program, the emulator, the renderer
   # and the user. Everything here runs on the main thread.
   class App
+    include Scripts
     include Sizes
 
     # How long output is processed before the window gets a turn.
@@ -16,10 +20,8 @@ module Obentou
     SYNCHRONIZED_END = "\e[?2026l".b.freeze
     # A program that was stopped cannot say that its work does not go on.
     PROGRESS_LIMIT = 15
-    # Seconds between two looks at the files of the configuration.
-    WATCH_INTERVAL = 0.5
-
-    Timer = Struct.new(:time, :interval, :block)
+    # What the text of the status bar can depend on.
+    STATUS_EVENTS = %i[title cwd command_started command_finished].freeze
 
     attr_reader :config, :terminal, :api, :font_size
 
@@ -37,6 +39,8 @@ module Obentou
       @command_required = command_required
       @api = Api.new(self)
       @timers = []
+      @status_bar = StatusBar.new(self)
+      @remote = Remote.new(self) { @window.wake_up }
       @font_size = config.font_size
       @focused = true
       @blink = true
@@ -81,8 +85,19 @@ module Obentou
     def search = @input.search
     def hints = @input.hints
     def ask(kind, question, &) = @input.ask(kind, question, &)
+    def command_palette = @input.command_palette
     def notify(title, body) = @alerts.show(title, body)
-    def show_theme(theme) = @themes.show(theme)
+
+    # Offers the items by their text, and runs the block with the one that the user picks.
+    def choose(items, title, &block)
+      entries = items.map { |item| Input::ListDialog::Entry.new(text: item.to_s, value: item) }
+      @input.choose(entries, title:) { |item| guard("choice") { block.call(item) } }
+    end
+
+    def show_theme(theme)
+      @themes.show(theme)
+      @status_bar.change
+    end
 
     def selection=(selection)
       @input.selection = selection
@@ -100,32 +115,7 @@ module Obentou
       fit_grid
     end
 
-    def after(seconds, &block)
-      @timers << Timer.new(now + seconds, nil, block)
-    end
-
     def capture = @renderer.capture(@terminal, view)
-
-    def run_binding(press)
-      action = binding_for(press)
-      guard("binding") do
-        case action
-        when :quit then request_quit
-        when Symbol then @api.public_send(action)
-        else action.call(@api)
-        end
-      end
-      redraw
-    end
-
-    # A mistake in a script must not take the terminal down.
-    def guard(what)
-      yield
-    rescue SystemExit, SignalException
-      raise
-    rescue Exception => e # rubocop:disable Lint/RescueException
-      Api.report "error in a #{what}: #{describe(e)}"
-    end
 
     # Everything that can fail comes first: a mistake changes nothing.
     def reload_config
@@ -138,6 +128,8 @@ module Obentou
       fit_grid
       @window.vsync = config.vsync
       start_timers
+      problem = @remote.use(config.controlled_remotely)
+      show_error(problem) if problem
     rescue Error => e
       show_error(e.message)
     end
@@ -153,7 +145,7 @@ module Obentou
       @renderer = Gpu::Renderer.new
       @terminal = Terminal.new(cols: @config.columns, rows: @config.rows, history_limit: @config.history_limit)
       @alerts = Alerts.new(self)
-      @themes = ThemeSwitch.new(@terminal) { redraw }
+      @themes = ThemeSwitch.new(@terminal) { colors_changed }
       Graphics::Decoder.fallback = Native::SdlImage.method(:decode) if Native::SdlImage.load
       apply_config
       use_fonts(open_first_fonts)
@@ -168,22 +160,20 @@ module Obentou
       @terminal.history_limit = @config.history_limit
       @terminal.set_default_cursor(@config.cursor_shape, blink: @config.cursor_blink)
       @input ||= Input::Controller.new(self)
+      @status_bar.use(@config.status_block)
       redraw
     end
 
+    # The socket is there before a program can look for it.
     def start_session
-      @session = open_session(@config.command)
+      @problems.push(*@remote.use(@config.controlled_remotely))
+      @session = open_session(@config.shell_command)
       @terminal.on_reply { |bytes| @session.write(bytes) }
       @terminal.on_event { |name, *arguments| terminal_event(name, *arguments) }
     end
 
-    def start_timers
-      @timers.reject!(&:interval)
-      @config.timers.each { |seconds, block| @timers << Timer.new(now + seconds, seconds, block) }
-      @timers << Timer.new(now + WATCH_INTERVAL, WATCH_INTERVAL, ->(_) { reload_config if @watch.changed? }) if @watch
-    end
-
     def close
+      @remote.close
       @session&.close
       @themes&.close
       @fonts&.close
@@ -197,7 +187,9 @@ module Obentou
       @themes.poll
       read_output
       @input.step
+      @remote.step
       run_timers
+      @dirty = true if @status_bar.step(now)
       update_blink
       update_progress
       limit_synchronized_update
@@ -207,11 +199,12 @@ module Obentou
 
     # Milliseconds until something has to happen, or nil.
     def timeout
-      return 0 if @session.output? || @input.dialog&.waiting?
+      return 0 if @session.output? || @input.dialog&.waiting? || @remote.request?
 
       times = @timers.map(&:time)
       times << @next_blink if blinking?
       times << @progress_end
+      times << @status_bar.time
       times << (@dirty ? frame_time : @next_picture)
       times.compact.min&.then { |time| ((time - now) * 1000).clamp(0, 60_000).ceil }
     end
@@ -265,6 +258,7 @@ module Obentou
       @input.release_keys unless focused
       send_bytes(focused ? "\e[I" : "\e[O") if @terminal.mode?(:focus_events)
       run_hooks(focused ? :focus : :blur)
+      @status_bar.change
       redraw
     end
 
@@ -299,10 +293,17 @@ module Obentou
       when :command_finished then @alerts.command_finished(*arguments)
       when :progress then @progress_end = (now + PROGRESS_LIMIT if arguments.first)
       end
+      @status_bar.change if STATUS_EVENTS.include?(name)
+      arguments.map! { |argument| argument.is_a?(Command) ? Api::Command.new(@terminal, argument) : argument }
       run_hooks(name, *arguments)
     end
 
     # -- Drawing -----------------------------------------------------------
+
+    def colors_changed
+      @status_bar.change
+      redraw
+    end
 
     def limit_synchronized_update
       @synchronized_until = (@synchronized_until || (now + SYNCHRONIZED_LIMIT) if @terminal.synchronized?)
@@ -331,7 +332,8 @@ module Obentou
                     cursor: !bar_cursor && (@blink || !@terminal.cursor_blink? || !@focused), focused: @focused,
                     blink: @blink, time: (now * 1000).to_i, preedit: @input.preedit, marks:,
                     labels: notes + @input.labels, highlights: @input.highlights(@changes),
-                    bar: @input.dialog&.bar, progress: (@terminal.progress if @progress_end))
+                    bar: @input.dialog&.bar, list: @input.list, status: @status_bar.text,
+                    progress: (@terminal.progress if @progress_end))
     end
 
     # The column where the user writes in the bar, or nil.
@@ -383,36 +385,6 @@ module Obentou
       @blink = true
       @next_blink = now + BLINK_INTERVAL
       yield
-    end
-
-    def run_timers
-      return if @timers.empty?
-
-      time = now
-      due, @timers = @timers.partition { |timer| timer.time <= time }
-      config = @config
-      due.sort_by.with_index { |timer, index| [timer.time, index] }.each do |timer|
-        # The one before it can have loaded another configuration.
-        next if timer.interval && !@config.equal?(config)
-
-        @timers << Timer.new(time + timer.interval, timer.interval, timer.block) if timer.interval
-        guard("timer") { timer.block.call(@api) }
-      end
-    end
-
-    # -- Scripts -----------------------------------------------------------
-
-    def run_hooks(name, *arguments)
-      return unless @config.hooks.key?(name)
-
-      @config.hooks[name].each { |hook| guard("#{name} hook") { hook.call(@api, *arguments) } }
-    end
-
-    # The message of an exception is code of the script too.
-    def describe(error)
-      error.full_message(highlight: false)
-    rescue StandardError
-      "#{error.class} at #{error.backtrace&.first}"
     end
 
     def show_error(message)

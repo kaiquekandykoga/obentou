@@ -32,4 +32,21 @@ class CommandTest < Test::Unit::TestCase
     assert_nil command(finished_at: 1.0).duration
     assert_equal 2.5, command(started_at: 1.0, finished_at: 3.5).duration
   end
+
+  test "remembers that the beginning of its texts was deleted" do
+    cut = command(input: [1, 2], output: [3, 0])
+    cut.cut(4..)
+    assert_equal [false, false], [cut.input_cut?, cut.output_cut?]
+    cut.cut(1..1)
+    cut.cut(2...3)
+    assert_equal [true, false], [cut.input_cut?, cut.output_cut?]
+    cut.cut(3..3)
+    assert_equal [true, true], [cut.input_cut?, cut.output_cut?]
+  end
+
+  test "has nothing to cut before its texts begin" do
+    new = command
+    new.cut(0..)
+    assert_equal [false, false], [new.input_cut?, new.output_cut?]
+  end
 end

@@ -6,7 +6,7 @@ module ControllerFakes
     attr_reader :calls
 
     def initialize = @calls = []
-    def paste = @calls << :paste
+    def paste(text = nil) = @calls << (text ? [:paste, text] : :paste)
     def copy(text = nil) = @calls << (text ? [:copy, text] : :copy)
     def open_link(link) = @calls << link
   end
@@ -29,6 +29,7 @@ module ControllerFakes
     def guard(_) = yield
     def binding_for(press) = @config.binding_for(press)
     def binding?(press) = !@config.binding_for(press).nil?
-    def run_binding(press) = @bound << @config.binding_for(press)
+    def run_binding(press) = run_action(@config.binding_for(press))
+    def run_action(action, _what = nil) = @bound << action
   end
 end
