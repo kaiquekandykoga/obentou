@@ -14,11 +14,16 @@ module Obentou
           case data.byteslice(0, 6)&.b
           when /\A\x89PNG/n then decode_png(data)
           when "GIF87a", "GIF89a" then Gif.decode(data)
-          else fallback&.call(data) or raise DecodeError, "unsupported image format"
+          when /\A\xFF\xD8\xFF/n then Turning.apply(decode_other(data), Orientation.of(data))
+          else decode_other(data)
           end
         end
 
         private
+
+        def decode_other(data)
+          fallback&.call(data) or raise DecodeError, "unsupported image format"
+        end
 
         def decode_png(data)
           (fallback && Png.large?(data) && try_fallback(data)) || Png.decode(data)

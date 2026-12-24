@@ -24,6 +24,7 @@ module Obentou
       def place_image(image, width: image.width, height: image.height, covered_width: width, covered_height: height,
                       offset_x: 0, offset_y: 0, move: :after, **)
         @tail = nil # Text after an image does not continue the text before it.
+        @screen.complete_wrap(@style) unless move == :stay
         placement = Graphics::Placement.new(
           image:, row: @screen.base + @screen.y, col: @screen.x,
           cols: count_cells(covered_width, @cell_width), rows: count_cells(covered_height, @cell_height),
@@ -75,9 +76,8 @@ module Obentou
       def move_past(placement, move)
         return if move == :stay
 
-        x = placement.col
         (placement.rows - 1).times { @screen.linefeed }
-        @screen.move_to(move == :after ? x + placement.cols : x, @screen.y)
+        move == :after ? @screen.move_after(placement.col + placement.cols) : @screen.move_to(placement.col, @screen.y)
       end
 
       # Shrinks a size in pixels that covers too many cells, and keeps its
