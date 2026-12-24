@@ -70,6 +70,12 @@ module Obentou
       Sdl.gl_set_swap_interval(enabled ? 1 : 0)
     end
 
+    # Whether Option chooses accents and other characters, as it does on macOS, or
+    # is only a modifier. Other systems have no such key.
+    def option_composes=(enabled)
+      @held_key&.option_composes = enabled
+    end
+
     # Sizes in pixels, which are smaller than points on dense displays.
     def pixel_size = pair { |width, height| Sdl.gl_get_drawable_size(@window, width, height) }
     def size = pair { |width, height| Sdl.get_window_size(@window, width, height) }

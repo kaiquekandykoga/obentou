@@ -128,6 +128,22 @@ class WindowEventTest < Test::Unit::TestCase
     assert_not_include called, :event_state
   end
 
+  def option_and_plain_letter
+    option = 0x100
+    [key_event("e".ord, option, 8), *[key_event("e".ord, option, 8, repeat: 1)] * 2,
+     key_event("x".ord, 0, 27), text_event("x"), key_event("x".ord, 0, 27, repeat: 1)]
+  end
+
+  # The keys arrive as they are, for the application to encode.
+  data("macOS" => [:macos, [0, 1, 0]], "other systems" => [:linux, []])
+  test "Option does not compose when the window is told so" do |(platform, states)|
+    events = events_of(platform, *option_and_plain_letter) { |window| window.option_composes = false }
+    repeated = platform == :macos ? [[:text, "x"]] : []
+    assert_equal [[:key, "e", :press], [:key, "e", :repeat], [:key, "e", :repeat], [:key, "x", :press], [:text, "x"],
+                  [:key, "x", :repeat], *repeated], events
+    assert_equal(states, @calls.filter_map { |name, _, state| state if name == :event_state })
+  end
+
   data("macOS" => :macos, "other systems" => :linux)
   test "tells of a new size while SDL handles the event" do |platform|
     resized = 0

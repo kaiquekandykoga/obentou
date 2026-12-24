@@ -146,11 +146,12 @@ class WindowTest < Test::Unit::TestCase
     assert_equal %w[obentou obentou], output.split
   end
 
-  # Holds "a" with real events of AppKit, which stay in this process. The input
-  # method is replaced by one that types "a" and counts how often it is asked:
-  # the real one offers accents as soon as it hears of a repeated key. Prints
-  # that count and what the window reports, for each of the events.
-  HELD_KEY = <<~'RUBY'
+  # Defines play, which sends a real event of AppKit, that stays in this process,
+  # for "a" or the key with another code. The input method is replaced by one that types
+  # "a" and counts how often it is asked: the real one offers accents as soon as
+  # it hears of a repeated key. Prints that count and what the window reports,
+  # for each of the events.
+  KEYS = <<~'RUBY'
     require "obentou"
     begin
       window = Obentou::Window.new(width: 100, height: 100, title: "test", hidden: true)
@@ -193,9 +194,9 @@ class WindowTest < Test::Unit::TestCase
     window.wait_events(0) # What the new window has sent.
     down = 10
     up = 11
-    [[down, 0], [down, 1], [down, 1], [up, 0], [down, 0], [up, 0]].each do |type, repeat|
-      event = message.call(find_class.call("NSEvent"), create, types, type, 0.0, 0.0, 0, 0.0, 0, nil, letter, letter,
-                           repeat, 0)
+    play = lambda do |type, repeat, flags = 0, code = 0|
+      event = message.call(find_class.call("NSEvent"), create, types, type, 0.0, 0.0, flags, 0.0, 0, nil, letter,
+                           letter, repeat, code)
       message.call(application, "postEvent:atStart:", [pointer, Fiddle::TYPE_CHAR], event, 0, result: void)
       events = []
       20.times do
@@ -204,20 +205,44 @@ class WindowTest < Test::Unit::TestCase
       end
       puts [asked, *events.map { |name, value, action| name == :key ? "#{action} #{value.key}" : value }].join(" ")
     end
+  RUBY
+
+  HELD_KEY = <<~RUBY
+    [[down, 0], [down, 1], [down, 1], [up, 0], [down, 0], [up, 0]].each { |event| play.call(*event) }
+    window.close
+  RUBY
+
+  # Option is the left one, alone and then with "a", which is typed without it at the end.
+  OPTION = <<~RUBY
+    window.option_composes = false
+    changed = 12
+    option = 0x80020
+    [[changed, 0, option, 58], [down, 0, option], [down, 1, option], [up, 0, option], [changed, 0, 0, 58],
+     [down, 0], [down, 1], [up, 0]].each { |event| play.call(*event) }
     window.close
   RUBY
 
   test "macOS types a held letter again without asking the input method, which would offer accents" do
-    omit("only macOS has this menu") unless Obentou::Platform.macos?
-    output, status = run_child(HELD_KEY)
-    omit(output) if output.start_with?("no display") && !ENV["OBENTOU_REQUIRE_DISPLAY"]
-    omit("sdl2-compat is in the place of SDL 2, and SDL 3 handles keys differently") if output.start_with?("no SDL 2")
-    assert_not_nil status, "the window froze"
     assert_equal ["1 press a a", "1 repeat a a", "1 repeat a a", "1 release a", "2 press a a", "2 release a"],
-                 output.lines(chomp: true)
+                 play_keys(HELD_KEY)
+  end
+
+  test "macOS does not ask the input method about keys with Option, which would begin an accent" do
+    assert_equal ["0 press left_alt", "0 press a", "0 repeat a", "0 release a", "0 release left_alt", "1 press a a",
+                  "1 repeat a a", "1 release a"], play_keys(OPTION)
   end
 
   private
+
+  # Returns the lines that the events of the source have printed.
+  def play_keys(source)
+    omit("only macOS has this input method") unless Obentou::Platform.macos?
+    output, status = run_child(KEYS + source)
+    omit(output) if output.start_with?("no display") && !ENV["OBENTOU_REQUIRE_DISPLAY"]
+    omit("sdl2-compat is in the place of SDL 2, and SDL 3 handles keys differently") if output.start_with?("no SDL 2")
+    assert_not_nil status, "the window froze"
+    output.lines(chomp: true)
+  end
 
   # Returns the output and the status, which is nil when the child had to be killed.
   def run_child(source)

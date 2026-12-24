@@ -31,6 +31,12 @@ class HeldKeyTest < Test::Unit::TestCase
   RETURN = 40
   LEFT = 80
   LEFT_SHIFT = 225
+  LEFT_OPTION = 226
+  # What SDL adds to a key that is pressed meanwhile.
+  CTRL_HELD = 0x040
+  COMMAND_HELD = 0x400
+  OPTION_HELD = 0x100
+  RIGHT_OPTION_HELD = 0x200
 
   setup do
     @sdl = FakeSdl.new
@@ -40,11 +46,13 @@ class HeldKeyTest < Test::Unit::TestCase
   def watch(event) = @held_key.watch(Fiddle::Pointer[event.ljust(Window::EVENT_SIZE, "\0")])
 
   # An SDL_KeyboardEvent.
-  def key(type, scancode, repeat = 0) = watch([type, 0, 1, 1, repeat, scancode].pack("L3CCx2l"))
+  def key(type, scancode, repeat = 0, held: 0)
+    watch([type, 0, 1, 1, repeat, scancode, 0, held].pack("L3CCx2l2S"))
+  end
 
   # SDL tells of the key first, and then of its text.
-  def press(scancode, text = nil)
-    key(Window::KEY_DOWN, scancode)
+  def press(scancode, text = nil, held: 0)
+    key(Window::KEY_DOWN, scancode, held:)
     type(text) if text
   end
 
@@ -61,8 +69,8 @@ class HeldKeyTest < Test::Unit::TestCase
   end
 
   # Returns the text that the window has to type for this.
-  def repeat(scancode)
-    key(Window::KEY_DOWN, scancode, 1)
+  def repeat(scancode, held: 0)
+    key(Window::KEY_DOWN, scancode, 1, held:)
     @held_key.next_text
   end
 
@@ -200,6 +208,94 @@ class HeldKeyTest < Test::Unit::TestCase
     press(A, "a")
     repeat(A) << "b"
     assert_equal "a", repeat(A)
+  end
+
+  test "Option composes unless it is told not to" do
+    press(LEFT_OPTION, held: OPTION_HELD)
+    press(A, "å", held: OPTION_HELD)
+    assert_true @sdl.wanted
+    assert_equal "å", repeat(A, held: OPTION_HELD)
+  end
+
+  data("left" => OPTION_HELD, "right" => RIGHT_OPTION_HELD, "with Ctrl" => OPTION_HELD | CTRL_HELD,
+       "with Command" => OPTION_HELD | COMMAND_HELD)
+  test "keeps a key with Option from the input method when Option does not compose" do |held|
+    @held_key.option_composes = false
+    press(LEFT_OPTION, held: OPTION_HELD)
+    assert_true @sdl.wanted
+    press(A, held:)
+    assert_false @sdl.wanted
+    2.times do
+      assert_nil repeat(A, held:)
+      assert_false @sdl.wanted
+    end
+    release(A)
+    assert_true @sdl.wanted
+  end
+
+  test "asks the input method about the next plain key when Option does not compose" do
+    @held_key.option_composes = false
+    press(A, held: OPTION_HELD)
+    press(B)
+    assert_true @sdl.wanted
+    type("b")
+    assert_equal "b", repeat(B)
+  end
+
+  test "can let Option compose again" do
+    @held_key.option_composes = false
+    press(A, held: OPTION_HELD)
+    @held_key.option_composes = true
+    press(B, held: OPTION_HELD)
+    assert_true @sdl.wanted
+  end
+
+  # The letter goes on with its own text once Option is up.
+  test "a held letter has no text while Option is held and does not compose" do
+    @held_key.option_composes = false
+    press(A, "a")
+    press(LEFT_OPTION, held: OPTION_HELD)
+    assert_nil repeat(A, held: OPTION_HELD)
+    assert_false @sdl.wanted
+    release(LEFT_OPTION)
+    assert_equal "a", repeat(A)
+  end
+
+  test "lets the input method finish what it composes, also with Option" do
+    @held_key.option_composes = false
+    press(A)
+    compose("あ")
+    press(B, held: OPTION_HELD)
+    assert_true @sdl.wanted
+    assert_nil repeat(B, held: OPTION_HELD)
+    assert_true @sdl.wanted
+    compose("")
+    press(B, held: OPTION_HELD)
+    assert_false @sdl.wanted
+  end
+
+  test "does not lose text that waits in the queue when Option does not compose" do
+    @held_key.option_composes = false
+    @sdl.queued = 1
+    press(A, held: OPTION_HELD)
+    assert_true @sdl.wanted
+    assert_nil repeat(A, held: OPTION_HELD)
+    assert_true @sdl.wanted
+    @sdl.queued = 0
+    assert_nil repeat(A, held: OPTION_HELD)
+    assert_false @sdl.wanted
+  end
+
+  test "remembers that repeated keys with Option have no text among others that have some" do
+    @held_key.option_composes = false
+    press(A, "a")
+    key(Window::KEY_DOWN, A, 1)
+    press(B, held: OPTION_HELD)
+    2.times { key(Window::KEY_DOWN, B, 1, held: OPTION_HELD) }
+    release(B)
+    press(A, "a")
+    key(Window::KEY_DOWN, A, 1)
+    assert_equal(["a", nil, nil, "a", nil], Array.new(5) { @held_key.next_text })
   end
 
   test "ignores other events" do
