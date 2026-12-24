@@ -40,6 +40,50 @@ class TerminalCommandTextsTest < Test::Unit::TestCase
     texts(commands[0]).each { |text| assert_no_match(/[\p{Cc}&&[^\n]]/, text) }
   end
 
+  # -- Several lines --------------------------------------------------------
+
+  def lines_of(command) = @terminal.text_of(command, lines: true)
+
+  test "what was typed has its line breaks when they are asked for" do
+    ps2 = "\e]133;A;k=s\a> \e]133;B\a"
+    feed("#{prompt}for i in 1 2\r\n#{ps2}do echo   $i\r\n#{ps2}done\r\n\e]133;C\a1\r\n2\r\n")
+    assert_equal ["for i in 1 2\ndo echo   $i\ndone", "for i in 1 2 do echo   $i done"],
+                 [lines_of(commands[0]), text_of(commands[0])]
+    [4, 25, 3, 10].each do |cols|
+      @terminal.resize(cols, 6)
+      assert_equal "for i in 1 2\ndo echo   $i\ndone", lines_of(commands[0])
+    end
+  end
+
+  test "one line stays one, also when it wraps" do
+    feed("#{prompt}echo  012弁弁弁弁弁56789 \r\n\e]133;C\a")
+    assert_equal ["echo  012弁弁弁弁弁56789"] * 2, [lines_of(commands[0]), text_of(commands[0])]
+  end
+
+  test "lines keep their indentation and empty lines, but no blanks at their ends" do
+    feed("#{prompt} \r\n  a  \r\n\r\n  b\\ \r\n   \r\n\e]133;C\a")
+    assert_equal "a\n\n  b\\", lines_of(commands[0])
+  end
+
+  test "what was typed in lines has no other control characters" do
+    feed(prompt)
+    screen.write([97, 0x85, 0x0B, 98], Obentou::Style::DEFAULT)
+    feed("\r\nc\r\n\e]133;C\a")
+    assert_equal ["a b\nc", "a b c"], [lines_of(commands[0]), text_of(commands[0])]
+  end
+
+  test "an empty text in lines is UTF-8 too" do
+    feed("#{prompt}\r\n\e]133;C\a")
+    assert_equal ["", Encoding::UTF_8], [lines_of(commands[0]), lines_of(commands[0]).encoding]
+  end
+
+  test "there are no lines when there is no text" do
+    feed("#{prompt}ls")
+    assert_nil lines_of(@terminal.last_command)
+    feed("\r\n\e]133;C\a\e]133;D\a\e[H\e[2J")
+    assert_nil lines_of(@terminal.last_command)
+  end
+
   test "what was typed is not known without its mark" do
     feed("\e]133;A\a$ ls\r\n\e]133;C\aout\r\n\e]133;D\a")
     assert_equal [nil, "out"], texts(commands[0])

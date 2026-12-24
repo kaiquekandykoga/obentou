@@ -27,7 +27,10 @@ class TerminalFuzzTest < Test::Unit::TestCase
     "\e]9;hi\a", "\e]9;4;1;50\a", "\e]9;4;0\a", "\e]9;4;2\a", "\e]777;notify;a;b\a", "\e]99;i=1:d=0;a\a",
     "\e]99;i=1:e=1:p=body;/w==\a", "\e]99;p=?;\a",
     "\e[?5h", "\e[?5l", "\e[?5;6;7;47;1000;1006;1048s", "\e[?5;6;7;47;1000;1006;1048r", "\e[?1049r", "\e[?s", "\e[1;1r",
-    "\e]11;gray50\a", "\e]110\a"
+    "\e]11;gray50\a", "\e]110\a",
+    "\e[J", "\e[2J", "\r\e[K", "\e[2K", "\e[H\e[2J\e[3J", "\e]133;A;k=r\a[r]\e]133;B\a", "\e]133;A;k=c\a> ",
+    "\e]133;A;click_events=1\a> ls", "\e]133;C;cmdline_url=ls\a", "\e]133;C;cmdline_url=a%0Ab\a",
+    "\e]133;C;cmdline_url=%FF%\a"
   ].freeze
 
   test "random input keeps the grid consistent" do
@@ -91,7 +94,9 @@ class TerminalFuzzTest < Test::Unit::TestCase
     current.uniq.size == current.size && current.all?(&:output) && known.all? do |command|
       text = terminal.text_of(command)
       output = terminal.output_of(command)
-      [text, output&.delete("\n")].compact.all? { |shown| clean?(shown) } &&
+      lines = terminal.text_of(command, lines: true)
+      shown = [text, lines&.delete("\n"), output&.delete("\n")].compact
+      lines.nil? == text.nil? && shown.all? { |part| clean?(part) } &&
         (current.include?(command) || (text.nil? && output.nil?))
     end
   end

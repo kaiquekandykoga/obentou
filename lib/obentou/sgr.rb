@@ -20,7 +20,7 @@ module Obentou
       end
 
       # The parameters that make +style+ out of the default one, as xterm reports
-      # them. Its link has no parameter.
+      # them. Its link and the mark of a prompt have no parameter.
       def describe(style)
         codes = SET.filter_map { |code, flag| code if style.flags.anybits?(flag) && code != 6 }
         codes << (style.underline == 1 ? 4 : "4:#{style.underline}") if style.underline.positive?
@@ -56,7 +56,7 @@ module Obentou
 
       def apply_code(attributes, code)
         case code
-        when 0 then attributes.merge!(Style::DEFAULT.to_h.except(:link))
+        when 0 then attributes.merge!(Style::DEFAULT.to_h.except(:link), flags: attributes[:flags] & Style::PROMPT)
         when 21 then attributes[:underline] = 2
         when 24 then attributes[:underline] = 0
         when 30..37 then attributes[:fg] = code - 30

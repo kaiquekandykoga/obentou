@@ -373,9 +373,15 @@ module Obentou
                                                 origin: mode?(:origin))
     end
 
+    # A saved cursor knows nothing about the prompt that is printed now.
     def restore_cursor
-      saved = @saved_cursors[@screen] or return reset_cursor
+      prompt = @style.prompt?
+      saved = @saved_cursors[@screen]
+      saved ? take_cursor(saved) : reset_cursor
+      switch_prompt_style(prompt)
+    end
 
+    def take_cursor(saved)
       @style = saved.style
       @charsets = saved.charsets
       @charset = saved.charset
@@ -389,9 +395,10 @@ module Obentou
       @screen.move_to(0, 0)
     end
 
-    def change_style(params)
+    # The block can make the style that does not come from +params+.
+    def change_style(params, &)
       known = @style_cache[params]
-      @style = (known && known[@style]) || remember_style(params)
+      @style = (known && known[@style]) || remember_style(params, &)
     end
 
     # Every hyperlink makes new styles, so all results count, not only the
@@ -403,7 +410,7 @@ module Obentou
       end
       @style_count += 1
       known = @style_cache[params] ||= {}.compare_by_identity
-      known[@style] = Sgr.apply(@style, params)
+      known[@style] = block_given? ? yield : Sgr.apply(@style, params)
     end
   end
 end

@@ -132,15 +132,23 @@ module Obentou
 
     def empty? = length.zero?
 
-    def text(from = 0, count = size)
+    def text(from = 0, count = size) = join(@chars[from, count] || [])
+
+    # The text without the prompts in it.
+    def typed_text(from = 0, count = size)
       cells = @chars[from, count] || []
+      join(cells.reject.with_index(from) { |_, x| @styles[x].prompt? })
+    end
+
+    private
+
+    # Changes +cells+.
+    def join(cells)
       cells.delete(SPACER)
       return cells.pack("U*") if cells.none?(String)
 
       cells.map { |char| char.is_a?(String) ? char : char.chr(Encoding::UTF_8) }.join
     end
-
-    private
 
     def shift(x, chars, styles, count, style, blank_first:)
       blanks = [BLANK] * count

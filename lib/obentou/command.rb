@@ -25,8 +25,8 @@ module Obentou
     def running? = !output.nil? && finish.nil?
     def at_prompt? = !input.nil? && output.nil? && finish.nil?
 
-    # Whether the text at which the input or the output began was deleted. Its
-    # position is then at the edge of what is left.
+    # Whether the text at which the input or the output began was deleted, or any
+    # row of the input erased. The position is then at the edge of what is left.
     def input_cut? = @input_cut
     def output_cut? = @output_cut
 
@@ -36,12 +36,35 @@ module Obentou
       @output_cut = true if @output && rows.cover?(@output[0])
     end
 
+    # Tells the command that a range of rows is blank now, while the cursor is at
+    # the position +cursor+. Other text will come there: that of the command while
+    # it runs, but nothing that belongs to a finished one.
+    def erase(rows, cursor)
+      start = [rows.begin, 0]
+      @input_cut = true if input_in?(rows)
+      if @output && rows.cover?(@output[0]) && @output != (@finish || cursor)
+        @output_cut = true unless running? && @output == start
+        @finish &&= start
+      end
+      move { |position| rows.cover?(position[0]) ? start : position }
+    end
+
     # Replaces each known position by what the block returns for it.
     def move
       @prompt &&= yield(@prompt)
       @input &&= yield(@input)
       @output &&= yield(@output)
       @finish &&= yield(@finish)
+    end
+
+    private
+
+    # An output at the start of a row leaves that row to itself.
+    def input_in?(rows)
+      return false unless @input && @output
+
+      last = @output[1].zero? ? @output[0] - 1 : @output[0]
+      @input[0] <= rows.end && [@input[0], last].max >= rows.begin
     end
   end
 end

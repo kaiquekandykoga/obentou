@@ -2,6 +2,7 @@
 
 require_relative "screen/commands"
 require_relative "screen/editing"
+require_relative "screen/following"
 require_relative "screen/image_cutting"
 require_relative "screen/last_character"
 
@@ -10,6 +11,7 @@ module Obentou
   class Screen
     include Commands
     include Editing
+    include Following
     include ImageCutting
     include LastCharacter
 
@@ -28,6 +30,7 @@ module Obentou
       @lines = Array.new(rows) { Line.new(cols) }
       @placements = []
       @commands = []
+      @follower = nil
       @x = @y = @base = @scroll_offset = 0
       @autowrap = true
       @at_end = false
@@ -328,14 +331,18 @@ module Obentou
         below = @base + @bottom
         @placements.each { |placement| placement.row += count if placement.row > below }
       end
-      push_commands(count) if @last_command && @bottom < @rows - 1
+      if @bottom < @rows - 1
+        push_commands(count) if @last_command
+        push_follower(count) if @follower
+      end
       @base += count
     end
 
-    # Images and commands stay on their text.
+    # Images, commands and the follower stay on their text.
     def move_marks(from, count)
       move_placements(from, count)
       move_commands(from, count) if @last_command
+      move_follower(from, count) if @follower
     end
 
     # This runs for every line that scrolls.

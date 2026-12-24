@@ -31,6 +31,7 @@ module Obentou
         to = mode == 1 ? @x : @cols - 1
         cut_images(from, to - from + 1) unless @placements.empty?
         @lines[@y].erase(from, to - from + 1, style)
+        erase_commands(@y, @y) if @last_command && from.zero? && to == @cols - 1
         if to == @cols - 1
           @lines[@y].unwrap
           # Shells erase after the cursor while they print a long command, right
@@ -53,6 +54,7 @@ module Obentou
         end
         return if rows.none?
 
+        erase_commands(rows.min, rows.max) if @last_command
         unwrap_above(rows.begin)
         erase_images(rows, kitty: mode.positive? || rows.size == @rows)
       end
@@ -64,6 +66,7 @@ module Obentou
           line.unwrap
         end
         unwrap_above(0)
+        erase_commands(0, @rows - 1) if @last_command
         erase_images(0...@rows, kitty: false)
         set_region(0, @rows - 1)
         move_to(0, 0)

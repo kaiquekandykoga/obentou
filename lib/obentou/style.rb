@@ -14,12 +14,20 @@ module Obentou
     HIDDEN = 32
     STRIKE = 64
     OVERLINE = 128
+    # The cell belongs to a prompt among typed text. This does not show, and it
+    # is no attribute that a program can change.
+    PROMPT = 256
 
     DEFAULT = new(fg: nil, bg: nil, flags: 0, underline: 0, underline_color: nil, link: nil)
 
     { bold: BOLD, faint: FAINT, italic: ITALIC, blink: BLINK, inverse: INVERSE,
-      hidden: HIDDEN, strike: STRIKE, overline: OVERLINE }.each do |name, flag|
+      hidden: HIDDEN, strike: STRIKE, overline: OVERLINE, prompt: PROMPT }.each do |name, flag|
       define_method(:"#{name}?") { flags.anybits?(flag) }
+    end
+
+    def in_prompt(enabled)
+      style = with(flags: enabled ? flags | PROMPT : flags & ~PROMPT)
+      style == DEFAULT ? DEFAULT : style
     end
 
     # The style of a cell erased while this style is active.

@@ -83,13 +83,19 @@ module Obentou
       # in honest ones and make trouble.
       def change_cwd(text)
         path = text[%r{\Afile://[^/]*(/.*)\z}m, 1] or return
-        path = URI.decode_uri_component(path)
-        return if path.bytesize > PATH_LIMIT || !path.valid_encoding? || path.match?(/\p{Cc}/)
+        path = decode_uri(path)
+        return if path.nil? || path.bytesize > PATH_LIMIT || path.match?(/\p{Cc}/)
 
         @cwd = path
         emit(:cwd, @cwd)
+      end
+
+      # nil when the text is malformed.
+      def decode_uri(text)
+        text = URI.decode_uri_component(text)
+        text if text.valid_encoding?
       rescue ArgumentError
-        nil # A malformed URI is not worth stopping for.
+        nil
       end
 
       def change_link(text)

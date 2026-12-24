@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "input_finder"
+
 module Obentou
   class Screen
     # The commands of a shell. Like images, they stay on their text.
@@ -23,9 +25,16 @@ module Obentou
       end
 
       def begin_input
-        return if @last_command.nil? || @last_command.input || @last_command.output || @last_command.finish
+        @last_command.input = absolute_position if awaits_input?
+      end
 
-        @last_command.input = absolute_position
+      # For shells that do not tell where the input begins, but what it is. Only
+      # its place is kept, and nothing when it cannot be found.
+      def find_input(text)
+        return unless awaits_input?
+
+        from = [@last_command.prompt, [@base - @history.size, 0]].max
+        @last_command.input = InputFinder.new(self, from, absolute_position).find(text)
       end
 
       # Returns the command, or nil when there is none to begin.
@@ -48,14 +57,15 @@ module Obentou
         @last_command
       end
 
-      # What the user typed, in one line. Half of it would mislead, so it is nil
-      # when its beginning is gone.
-      def input_text(command)
+      # What the user typed, in one line, or in as many +lines+ as it had. Half of
+      # it would mislead, so it is nil when its beginning is gone.
+      def input_text(command, lines: false)
         return if command.input.nil? || command.output.nil? || command.input_cut? || !keeps?(command)
         return if (command.output <=> command.input).negative?
 
-        text = text_between(command.input, command.output) or return
-        text.gsub(/(?:[[:space:]]|\p{Cc})+/) { |blank| blank.match?(/\p{Cc}/) ? " " : blank }.strip
+        text = join_rows(command.input, command.output, &:typed_text) or return
+        text = lines ? text.gsub(/[^\n]+/) { |line| without_controls(line).rstrip } : without_controls(text)
+        text.strip
       end
 
       # What is left of the text that the command wrote, up to the cursor while it
@@ -73,7 +83,12 @@ module Obentou
 
       # The text from one position up to, but without, another one. Wrapped lines
       # are joined. nil when the text is not in the history any more.
-      def text_between(from, to)
+      def text_between(from, to) = join_rows(from, to, &:text)
+
+      private
+
+      # The block reads cells of a line.
+      def join_rows(from, to)
         return unless from && to && line_at(from[0])
 
         last = [to[0], @base + @rows].min
@@ -82,14 +97,19 @@ module Obentou
           first = row == from[0] ? from[1] : 0
           stop = row == to[0] ? to[1] : line.size
           stop = line.size - 1 if line.gap? && stop >= line.size
-          text = line.text(first, [stop - first, 0].max)
+          text = yield(line, first, [stop - first, 0].max)
           next text.rstrip if row == last
 
           line.wrapped ? text : "#{text.rstrip}\n"
         end.join.chomp
       end
 
-      private
+      def awaits_input? = @last_command && !(@last_command.input || @last_command.output || @last_command.finish)
+
+      # White space with a control character in it becomes one blank.
+      def without_controls(text)
+        text.gsub(/(?:[[:space:]]|\p{Cc})+/) { |blank| blank.match?(/\p{Cc}/) ? " " : blank }
+      end
 
       def absolute_position = [@base + @y, next_x]
 
@@ -116,6 +136,26 @@ module Obentou
           command.cut(deleted)
           command.move { |position| move_position(position, first, last, count) }
         end
+        forget_commands(lost)
+      end
+
+      # The rows from +from+ to +to+ of the screen are blank now. Shells do that to
+      # their own prompt and input before they print them again, so a command that
+      # has not begun stays as it is.
+      def erase_commands(from, to)
+        rows = (@base + from)..(@base + to)
+        cursor = absolute_position
+        lost = []
+        each_command_after(rows.begin) do |command|
+          next unless command.output || command.finish
+
+          lost << command if rows.cover?(command.prompt[0])
+          command.erase(rows, cursor)
+        end
+        forget_commands(lost)
+      end
+
+      def forget_commands(lost)
         lost.each { |command| (index = @commands.rindex(command)) && @commands.delete_at(index) }
       end
 
