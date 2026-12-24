@@ -28,6 +28,12 @@ class HintsTest < Test::Unit::TestCase
     "a file with a line" => ["Gemfile.lock:7 x", [[:path, "Gemfile.lock:7"]]],
     "a path of an option" => ["--file=/etc/hosts", [[:path, "/etc/hosts"]]],
     "a path with other letters" => ["\"弁当/é.txt\"", [[:path, "弁当/é.txt"]]],
+    "a path that begins with a variable" => ["cat $HOME/.zshrc", [[:path, "$HOME/.zshrc"]]],
+    "a path that begins with a variable in braces" => ["ls ${HOME}/x", [[:path, "${HOME}/x"]]],
+    "variables in a path" => ["/home/$USER/${dir_2}s/$x.rb:3:1.", [[:path, "/home/$USER/${dir_2}s/$x.rb:3:1"]]],
+    "a path between variables" => ["PATH=$HOME/bin:$PATH", [[:path, "$HOME/bin"]]],
+    "a variable that is no path" => ["$HOME ${HOME} $5 $ $$ ${} ${HOME $", []],
+    "a price" => ["$5/month", [[:path, "5/month"]]],
     "a directory" => ["../lib/ x", [[:path, "../lib/"]]],
     "no path" => ["1/2 / 12/23/2026 // a / b 12:30", []],
     "a hash" => ["commit 7e2562d5e, (6de03a3)", [[:hash, "7e2562d5e"], [:hash, "6de03a3"]]],
@@ -56,6 +62,16 @@ class HintsTest < Test::Unit::TestCase
 
   test "a pattern that takes too long finds nothing" do
     assert_equal [[:path, "a/b"]], found("#{"a" * 60}! a/b", patterns: [/((a|aa)+)\1?\2?$/])
+  end
+
+  test "long lines of dollars and braces take no long time" do
+    ["$" * 5000, "${" * 2500, "${#{"a" * 5000}", "$a" * 2500, "${a}" * 1250].each do |text|
+      terminal = build_terminal(cols: 80, rows: 70)
+      terminal.feed(text)
+      passage = Obentou::Input::Passage.at(terminal.screen, 0)
+      limited = Regexp.new(Hints::PATH.source, Hints::PATH.options, timeout: 0.1)
+      assert_nothing_raised { passage.each_match(limited) { nil } }
+    end
   end
 
   test "finds what is wrapped, once, and what begins above the screen" do

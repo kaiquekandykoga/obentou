@@ -22,6 +22,8 @@ class ShellIntegrationTest < Test::Unit::TestCase
   B = "\e]133;B\a"
   PROMPT = /[%$#>] ?(?:\e[^\r\n]*)?\z/n
   C = "\e]133;C\a"
+  NEXT = "\e]133;A;k=s\a"
+  RIGHT = "\e]133;A;k=r\a"
 
   setup { @home = File.realpath(Dir.mktmpdir) }
 
@@ -92,7 +94,9 @@ class ShellIntegrationTest < Test::Unit::TestCase
     start(command, "PS1='ready> '")
     3.times { load_script }
     output = type("echo lunch")
-    assert_equal [1, 1], [output.scan("133;D").size, output.scan("133;A").size]
+    # zsh tells the end in its mark for a missing line break, and again without it.
+    ends = zsh?(command) ? 2 : 1
+    assert_equal [ends, 1], [output.scan("133;D").size, output.scan("133;A").size]
   end
 
   data(SHELLS)
@@ -135,6 +139,111 @@ class ShellIntegrationTest < Test::Unit::TestCase
     output = type("echo lunch")
     assert_include output, "\e]133;D;0\a"
     assert_not_match(/unbound|not set|not found|bad/, @all)
+  end
+
+  # zsh shows a % there, before it runs any hook.
+  test "zsh's mark for a missing line break is no output" do
+    start(SHELLS["zsh"], "PS1='ready> '")
+    load_script
+    type("(exit 3)")
+    commands = run_in_terminal("printf foo", "printf bar; (exit 7)", "", "echo lunch", "printf 'a\\n\\n'", "(exit 4)")
+    assert_equal [["foo", 0], ["bar", 7], ["lunch", 0], ["a\n", 0], ["", 4]], commands
+    assert_match(/foo.*%.*\r/, @all, "the user still sees the mark")
+  end
+
+  test "zsh ends a command also without its mark for a missing line break" do
+    start(SHELLS["zsh"], "PS1='ready> '", "unsetopt prompt_sp")
+    load_script
+    assert_equal [["lunch", 0], ["", 4]], run_in_terminal("echo lunch", "(exit 4)")
+  end
+
+  data("another" => ["PROMPT_EOL_MARK='<no end>'", /\A<no end>\z/], "none" => ["PROMPT_EOL_MARK=", /\A\z/],
+       "the usual one" => ["unset PROMPT_EOL_MARK", /%/])
+  test "zsh keeps the look of the mark for a missing line break" do |(setting, look)|
+    start(SHELLS["zsh"], "PS1='ready> '", setting)
+    before = type("printf foo")[/foo\K.*?(?= {9})/]
+    assert_match(look, before)
+    load_script
+    assert_equal "\e]133;D;0\a#{before}", type("printf foo")[/\e\]133;C\afoo\K.*?(?= {9})/]
+  end
+
+  test "zsh has its status once in a mark that a hook changes" do
+    start(SHELLS["zsh"], "PS1='ready> '", "precmd() { PROMPT_EOL_MARK=\"${PROMPT_EOL_MARK-}+\" }")
+    load_script
+    3.times { type("printf foo") }
+    output = type("printf foo")
+    assert_match(/foo\e\]133;D;0\a\+\++ /, output)
+    assert_equal 2, output.scan("133;D").size, "in the mark, and by the hook"
+  end
+
+  data(SHELLS)
+  test "the prompts of continued lines are no part of a command" do |command|
+    start(command, "PS1='ready> '")
+    load_script
+    lines = [["echo 'a", "b'"], ["for i in 1 2; do", "echo $i", "done"], ["cat <<END", "rice", "END"]]
+    texts = texts_of(*lines)
+    assert_equal 5, @all.scan(/#{Regexp.escape(NEXT)}[^\e]*> #{Regexp.escape(B)}/).size
+    assert_equal lines.map { |parts| parts.join("\n") }, texts if marks_output?
+  end
+
+  data("RPROMPT" => "RPROMPT", "RPS1" => "RPS1")
+  test "the prompt at the right in zsh is no part of a command" do |name|
+    start(SHELLS["zsh"], "PS1='ready> '", "#{name}='[right]'")
+    load_script
+    long = "echo #{"rice " * 38}".strip # There is no room for the prompt beside it.
+    assert_equal ["echo hi", long, "echo 'a\nb'"], texts_of("echo hi", long, ["echo 'a", "b'"])
+    assert_include @all, "#{RIGHT}[right]#{B}"
+  end
+
+  data("RPROMPT2" => "RPROMPT2", "RPS2" => "RPS2")
+  test "the prompt at the right of continued lines in zsh is no part of a command" do |name|
+    start(SHELLS["zsh"], "PS1='ready> '", "#{name}='[%_]'")
+    load_script
+    assert_equal ["echo 'a\nb'"], texts_of(["echo 'a", "b'"])
+    assert_include @all, "#{RIGHT}[quote]#{B}"
+  end
+
+  test "zsh marks the prompts that a hook changes each time, once" do
+    start(SHELLS["zsh"], "PS1='ready> '", "precmd() { RPROMPT=\"[$?]\"; PS2=\"+$PS2\"; RPS2=\"-$RPS2\" }")
+    load_script
+    assert_equal ["(exit 3)", "echo hi", "echo 'a\nb'"], texts_of("(exit 3)", "echo hi", ["echo 'a", "b'"])
+    assert_include @all, "#{RIGHT}[3]#{B}"
+    { "RPROMPT" => "k=r", "PS2" => "k=s", "RPS2" => "k=r" }.each do |name, mark|
+      shown = type("print -r -- \"<<${(V)#{name}}>>\"")[/<<%.*>>/]
+      assert_equal [1, 1], [mark, "133;B"].map { |text| shown.scan(text).size }, name
+    end
+  end
+
+  data("not set" => ["unset RPS1 RPS2", "<0 0>"], "empty" => ["RPS1= RPS2=", "<1 1>"])
+  test "zsh gets no prompt at the right that the user does not have" do |(setting, state)|
+    start(SHELLS["zsh"], "PS1='ready> '", setting)
+    look = "echo \"<${+RPS1}$RPS1 ${+RPS2}$RPS2>\""
+    assert_include type(look), state
+    load_script
+    2.times { assert_include type(look), state }
+    assert_not_include @all, RIGHT
+  end
+
+  # As with PS1, the shell inside gets marks that do no harm.
+  test "a zsh gets usable prompts from the environment of another one" do
+    start(SHELLS["zsh"], "export PS1='ready> ' PS2='more> ' RPS1='[right]'")
+    load_script
+    type("zsh -f -i")
+    assert_equal ["ready> ", "more> ", "[right]"], prompts_without_marks("PS1", "PS2", "RPS1")
+    load_script
+    assert_equal ["echo hi", "echo 'a\nb'"], texts_of("echo hi", ["echo 'a", "b'"])
+  end
+
+  # The command that has started it still runs.
+  test "a zsh in a zsh does not end the command of the outer one" do
+    start(SHELLS["zsh"], "PS1='ready> '", "export PROMPT_EOL_MARK='<no end>'")
+    load_script
+    type("printf foo")
+    assert_not_match(/133;D/, type("zsh -f -i"))
+    assert_not_match(/133;D/, type("PS1='ready> '"))
+    assert_not_match(/133;D/, load_script)
+    assert_match(/foo\e\]133;D;0\a/, type("printf foo"))
+    assert_match(/133;D;6/, type("exit 6"))
   end
 
   test "bash keeps an array of commands" do
@@ -203,6 +312,32 @@ class ShellIntegrationTest < Test::Unit::TestCase
     output = read_until(/\n.*#{PROMPT}/mn)
     @all << output
     output
+  end
+
+  # Returns what a terminal knows of the commands: their output and their exit status.
+  def run_in_terminal(*lines)
+    finish(lines).map { |command| [@terminal.output_of(command), command.exit_status] }
+  end
+
+  # Returns what a terminal takes for the text of the commands, with its lines.
+  def texts_of(*commands)
+    finish(commands).map { |command| @terminal.text_of(command, lines: true) }
+  end
+
+  # Runs commands, each of which can have several lines, and returns those that have ended.
+  def finish(commands)
+    @terminal = Obentou::Terminal.new(cols: 200, rows: 24, history_limit: 100)
+    @terminal.feed(@all)
+    finished = []
+    @terminal.on_event { |name, command| finished << command if name == :command_finished }
+    commands.flatten.each { |line| @terminal.feed(type(line)) }
+    finished
+  end
+
+  def prompts_without_marks(*names)
+    names.map do |name|
+      type("print -r -- \"<<${(V)#{name}}>>\"")[/<<(.*)>>\r/, 1].gsub(/%\{\^\[\]133;[^^]*\^G%\}/, "")
+    end
   end
 
   # Reads until there is a prompt, and nothing after it for a moment.

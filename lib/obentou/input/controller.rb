@@ -89,10 +89,12 @@ module Obentou
 
       # What the user pastes: a dialog comes before the program.
       def paste
-        return @app.api.paste unless dialog
+        dialog ? paste_in_dialog(@app.clipboard) : @app.api.paste
+      end
 
-        dialog.paste(@app.clipboard)
-        @app.redraw
+      # A file that the user drops on the window.
+      def drop(path)
+        dialog ? paste_in_dialog(path) : @app.api.paste_path(path)
       end
 
       # -- Dialogs ---------------------------------------------------------
@@ -187,6 +189,11 @@ module Obentou
 
       def type_in_dialog(text)
         dialog.text(text)
+        @app.redraw
+      end
+
+      def paste_in_dialog(text)
+        dialog.paste(text)
         @app.redraw
       end
 

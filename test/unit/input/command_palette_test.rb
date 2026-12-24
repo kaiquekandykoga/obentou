@@ -58,7 +58,7 @@ class CommandPaletteTest < Test::Unit::TestCase
     looks = 0
     limit = Obentou::Input::CommandPalette::LOOKS
     @terminal.define_singleton_method(:commands) { Array.new(limit * 2, &:itself) }
-    @terminal.define_singleton_method(:text_of) { |command| "run #{command}".tap { looks += 1 } }
+    @terminal.define_singleton_method(:text_of) { |command, **| "run #{command}".tap { looks += 1 } }
     assert_equal ["run #{(limit * 2) - 1}", limit], [entries[-limit].text, looks]
   end
 
@@ -80,6 +80,41 @@ class CommandPaletteTest < Test::Unit::TestCase
     type("rm -r")
     press("return", "\r")
     assert_equal [[[:paste, "rm -r /tmp/x"]], [], ""], [@app.api.calls, @app.bound, @app.sent]
+  end
+
+  LOOP = "for i in 1 2\r\n\e]133;A;k=s\a> \e]133;B\ado echo $i\r\n\e]133;A;k=s\a> \e]133;B\adone"
+
+  # Returns what is pasted.
+  def choose(text)
+    type(text)
+    press("return", "\r")
+    @app.api.calls
+  end
+
+  # A line break would run what is before it, and any program can write commands.
+  test "a command of several lines keeps them where they cannot run" do
+    run_command(LOOP)
+    @terminal.feed("\e[?2004h")
+    @input.command_palette
+    assert_include texts, "for i in 1 2 do echo $i done"
+    assert_equal [[:paste, "for i in 1 2\ndo echo $i\ndone"]], choose("for i")
+  end
+
+  test "a command of several lines is pasted as one without the mode for pasting" do
+    run_command(LOOP)
+    @terminal.feed("\e[?2004h")
+    @input.command_palette
+    @terminal.feed("\e[?2004l")
+    assert_equal [[:paste, "for i in 1 2 do echo $i done"]], choose("for i")
+  end
+
+  data("gone" => "\e[H\e[2J", "replaced" => "\e[Hrm -r x")
+  test "a command whose text is not there any more is pasted as it was shown" do |change|
+    run_command(LOOP)
+    @terminal.feed("\e[?2004h")
+    @input.command_palette
+    @terminal.feed(change)
+    assert_equal [[:paste, "for i in 1 2 do echo $i done"]], choose("for i")
   end
 
   test "its key closes it, and it says what it is" do

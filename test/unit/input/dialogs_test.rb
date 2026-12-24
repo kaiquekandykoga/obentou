@@ -144,6 +144,20 @@ class DialogsTest < Test::Unit::TestCase
     assert_empty @app.sent
   end
 
+  test "a file that is dropped goes to the dialog, which shows it at once" do
+    search
+    frames = []
+    input = @input
+    @app.define_singleton_method(:redraw) { frames << input.dialog&.bar&.first }
+    @input.drop("/tmp/a b.png")
+    assert_equal 1, frames.size
+    assert_match(%r{\AFind: /tmp/a b\.png\b}, frames.last)
+    assert_empty @app.api.calls
+    press("escape")
+    @input.drop("/tmp/a b.png")
+    assert_equal [[:paste_path, "/tmp/a b.png"]], @app.api.calls
+  end
+
   test "an input method writes into the search" do
     terminal("弁当")
     search

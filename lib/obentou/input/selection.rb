@@ -3,7 +3,8 @@
 module Obentou
   module Input
     # Text that the user marked with the mouse. Rows are kept as absolute line
-    # numbers, so the selection stays on its text while the screen scrolls.
+    # numbers, so the selection stays on its text while the screen scrolls. While
+    # it follows the screen, it also goes with rows that get other numbers.
     class Selection
       WORD = %r{[[:word:]\-./~:@%+?=&\#]}
 
@@ -14,6 +15,7 @@ module Obentou
         @anchor = @head = position(x, y)
         @bounds = nil
         @extended = mode != :cell
+        @lost = false
       end
 
       # Selects from one position, as [absolute row, column], up to another one.
@@ -27,8 +29,24 @@ module Obentou
         @extended = true
       end
 
-      def empty? = !@extended
-      def on?(screen) = @screen.equal?(screen)
+      def follow = @screen.follower = self
+      def unfollow = @screen.follower = nil
+
+      # Called by the screen, see Screen::Following. When the ends do not stay as they
+      # are to each other, there would be other text between them.
+      def move(&)
+        return if @lost
+
+        ends = empty? ? [@anchor, @head] : bounds
+        counts = ends.zip(ends.map(&)).map { |before, after| after && (after[0] - before[0]) }
+        return @lost = true unless counts.uniq.one? && counts.first
+
+        shift(counts.first) unless counts.first.zero?
+      end
+
+      def empty? = !@extended || @lost
+      # A selection whose text is gone is nowhere.
+      def on?(screen) = !@lost && @screen.equal?(screen)
 
       def text
         return "" if empty?
@@ -61,6 +79,15 @@ module Obentou
         @head = to[1].zero? ? [to[0] - 1, @screen.cols - 1] : [to[0], to[1] - 1]
         @bounds = nil
         @extended = true
+      end
+
+      # The whole of a word or a line is moved too: looking for it again takes long
+      # when it fills the history, and a program can scroll many times.
+      def shift(count)
+        moved = ->((row, column)) { [row + count, column] }
+        @anchor = moved.call(@anchor)
+        @head = moved.call(@head)
+        @bounds = @bounds&.map(&moved)
       end
 
       def position(x, y)

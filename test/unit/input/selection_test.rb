@@ -110,6 +110,47 @@ class SelectionTest < Test::Unit::TestCase
     assert_equal [[0, 0, 6]], selection.visible_ranges
   end
 
+  # A follower of the screen: the test tells which rows move, and how far.
+  def move(selection, moves, rows = 0..3)
+    selection.move { |row, column| (rows.cover?(row) ? moves : 0)&.then { |count| [row + count, column] } }
+    selection
+  end
+
+  data("cells" => [:cell, "ello"], "a word" => [:word, "hello"], "a line" => [:line, "hello world"])
+  test "goes with its text" do |(mode, text)|
+    selection = select([1, 0], [4, 0], mode:)
+    assert_equal text, selection.text
+    @terminal.feed("\e[1;3r\e[H\eM")
+    assert_equal text, move(selection, 1).text
+    assert_equal [1], selection.visible_ranges.map(&:first)
+  end
+
+  test "goes with the whole of a word, or with none of it" do
+    @screen = screen("one\r\necho helloworld x\r\ntwo")
+    selection = select([6, 1], [6, 1], mode: :word)
+    move(selection, 1, 2..3)
+    assert_true selection.empty?
+    selection = select([6, 1], [6, 1])
+    move(selection, 1, 2..3)
+    assert_equal "e", selection.text
+  end
+
+  data("one end is gone" => [nil, 0..0], "the ends move apart" => [1, 2..3], "all is gone" => [nil, 0..3])
+  test "nothing is selected any more when" do |(moves, rows)|
+    selection = move(select([0, 0], [3, 2]), moves, rows)
+    assert_equal [true, "", [], false], [selection.empty?, selection.text, selection.visible_ranges,
+                                         selection.on?(@screen)]
+    assert_nothing_raised { move(selection, 1) }
+  end
+
+  test "its beginning goes with the text before it is extended" do
+    selection = Obentou::Input::Selection.new(@screen, 2, 0)
+    move(selection, 1)
+    selection.extend_to(3, 1)
+    assert_equal [[1, 2, 2]], selection.visible_ranges
+    assert_false move(Obentou::Input::Selection.new(@screen, 2, 0), nil).on?(@screen)
+  end
+
   test "is empty until it is extended" do
     selection = Obentou::Input::Selection.new(@screen, 2, 0)
     assert_true selection.empty?

@@ -6,6 +6,8 @@
 if [[ -o interactive && ${TERM_PROGRAM-} == obentou && -z ${_obentou_loaded-} ]]; then
   typeset -g _obentou_loaded=1 _obentou_prompted=
   typeset -g _obentou_prompt_start=$'%{\e]133;A;cl=line\a%}' _obentou_prompt_end=$'%{\e]133;B\a%}'
+  typeset -g _obentou_next_start=$'%{\e]133;A;k=s\a%}' _obentou_right_start=$'%{\e]133;A;k=r\a%}'
+  typeset -g _obentou_output_end=$'%{\e]133;D;%?\a%}'
   typeset -ga precmd_functions preexec_functions
 
   # Runs before the other hooks, whose output does not belong to the command.
@@ -32,9 +34,35 @@ if [[ -o interactive && ${TERM_PROGRAM-} == obentou && -z ${_obentou_loaded-} ]]
     emulate -L zsh
     PS1=${PS1//$_obentou_prompt_start}
     PS1=$_obentou_prompt_start${PS1//$_obentou_prompt_end}$_obentou_prompt_end
+    _obentou_mark_other_prompt PS2 $_obentou_next_start
+    # Two names have one text, but the one that nobody has set looks empty.
+    local name
+    for name in RPS1 RPROMPT RPS2 RPROMPT2; do
+      _obentou_mark_other_prompt $name $_obentou_right_start
+    done
     # A hook that was added later runs before this one from the next time on.
     [[ $precmd_functions[-1] == _obentou_mark_prompt ]] ||
       precmd_functions=(${precmd_functions:#_obentou_mark_prompt} _obentou_mark_prompt)
+    _obentou_mark_output_end
+  }
+
+  # Marks the prompt in the variable $1 as no part of what the user types. One that
+  # does not exist must not get marks: zsh would draw it.
+  _obentou_mark_other_prompt() {
+    local text=${(P)1}
+    [[ -n $text ]] || return 0
+    text=${text//$2}
+    text=${text//$_obentou_prompt_end}
+    typeset -g $1=${text:+$2$text$_obentou_prompt_end}
+  }
+
+  # When the output has no line break at its end, zsh shows a mark after it, before
+  # any hook runs. So the end of the output is told in that mark, which zsh
+  # prints for every prompt. Another zsh must not get it from the environment:
+  # its first prompt would end the command that has started it.
+  _obentou_mark_output_end() {
+    local mark=${PROMPT_EOL_MARK-%B%S%#%s%b}
+    typeset -g +x PROMPT_EOL_MARK=$_obentou_output_end${mark//$_obentou_output_end}
   }
 
   _obentou_start() {

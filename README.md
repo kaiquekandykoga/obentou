@@ -117,12 +117,14 @@ regular expressions on and off. `escape` closes the search, the hints, every lis
 
 In the command palette, type a few letters of what you look for, in their order. `up` and `down`, or `ctrl+p` and
 `ctrl+n`, choose another entry, and `return` runs it. A command that you ran before is only put at the prompt, so that
-you can look at it first.
+you can look at it first. One of several lines keeps them if the shell knows what is pasted, as zsh, fish and new
+versions of bash do, and becomes one line otherwise.
 
 ### Shell integration
 
-Prompts, exit statuses and notifications about commands need a shell that marks them. fish 4 does so by itself. For the
-others, add a line at the end of the file; it does nothing in other terminals.
+Prompts, exit statuses and notifications about commands need a shell that marks them. fish does so by itself from 4.1
+on; 4.0 tells neither the text of a command nor what to do with a click. For the others, add a line at the end of the
+file; it does nothing in other terminals.
 
 ```sh
 eval "$(obentou shell-integration zsh)"     # in ~/.zshrc

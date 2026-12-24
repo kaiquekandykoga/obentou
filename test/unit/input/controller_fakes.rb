@@ -7,6 +7,7 @@ module ControllerFakes
 
     def initialize = @calls = []
     def paste(text = nil) = @calls << (text ? [:paste, text] : :paste)
+    def paste_path(path) = @calls << [:paste_path, path]
     def copy(text = nil) = @calls << (text ? [:copy, text] : :copy)
     def open_link(link) = @calls << link
   end

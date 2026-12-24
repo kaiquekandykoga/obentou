@@ -18,7 +18,9 @@ module Obentou
       IP = /(?<![\w.])(?:(?:#{OCTET})\.){3}(?:#{OCTET})(?::\d{1,5})?(?!\w|\.\w)/
       HASH = /(?<![\p{Alnum}_-])(?:[0-9a-f]{64}|[0-9a-f]{7,40})(?![\p{Alnum}_-])/
       NAME = '[\p{L}\p{M}\p{N}_.@%+~\-/]'
-      PATH = /#{NAME}++(?::\d+(?::\d+)?)?/
+      # Of a shell. A path that begins without it would be another one.
+      VARIABLE = /\$(?:[A-Za-z_]\w*+|\{[A-Za-z_]\w*+\})/
+      PATH = /(?:#{NAME}|#{VARIABLE})++(?::\d+(?::\d+)?)?/
       FILE_NAME = /[^.]\.\p{L}[\p{L}\p{N}]*\z/
 
       # Labels for so many hints, the short ones first. None is the beginning of

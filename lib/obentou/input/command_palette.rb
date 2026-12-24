@@ -39,10 +39,19 @@ module Obentou
       # at the prompt, and the user decides.
       def history
         terminal = @app.terminal
-        texts = terminal.commands.last(LOOKS).reverse.filter_map { |command| terminal.text_of(command) }
-        texts.reject(&:empty?).uniq.map do |text|
-          ListDialog::Entry.new(text:, note: RUN_BEFORE, value: -> { @app.api.paste(text) })
+        known = terminal.commands.last(LOOKS).reverse.to_h { |command| [command, terminal.text_of(command)] }
+        known.reject { |_, text| text.nil? || text.empty? }.uniq(&:last).map do |command, text|
+          ListDialog::Entry.new(text:, note: RUN_BEFORE, value: -> { @app.api.paste(with_lines(command, text)) })
         end
+      end
+
+      # The command as it was typed. But a line break would run what is before it,
+      # unless the program knows what is pasted. And other text can be there by now.
+      def with_lines(command, text)
+        return text unless @app.terminal.mode?(:bracketed_paste)
+
+        lines = @app.terminal.text_of(command, lines: true)
+        lines&.split == text.split ? lines : text
       end
     end
   end

@@ -7,6 +7,7 @@ if [[ $- == *i* && ${TERM_PROGRAM-} == obentou && -z ${_obentou_loaded-} ]]; the
   _obentou_loaded=1
   _obentou_prompted=
   _obentou_prompt_start='\[\e]133;A;cl=line\a\]'
+  _obentou_next_start='\[\e]133;A;k=s\a\]'
   _obentou_prompt_end='\[\e]133;B\a\]'
 
   # Runs before the commands of the user, which get the same exit status.
@@ -41,6 +42,11 @@ if [[ $- == *i* && ${TERM_PROGRAM-} == obentou && -z ${_obentou_loaded-} ]]; the
   _obentou_mark_prompt() {
     PS1=${PS1//"$_obentou_prompt_start"/}
     PS1=$_obentou_prompt_start${PS1//"$_obentou_prompt_end"/}$_obentou_prompt_end
+    # The prompt of continued lines is no part of what the user types.
+    PS2=${PS2-}
+    PS2=${PS2//"$_obentou_next_start"/}
+    PS2=${PS2//"$_obentou_prompt_end"/}
+    PS2=${PS2:+$_obentou_next_start$PS2$_obentou_prompt_end}
   }
 
   if [[ $(builtin declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then

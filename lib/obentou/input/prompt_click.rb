@@ -16,10 +16,12 @@ module Obentou
       # Returns nil when the shell cannot, or does not want to, move there.
       def bytes(encoder)
         command = @screen.commands.last
-        return unless command&.at_prompt? && command.click
+        return if command.nil? || command.click.nil? || command.output || command.finish
 
-        @input = command.input
-        return unless (@target <=> @input) >= 0
+        # A shell that wants the click itself does not have to tell where the input begins.
+        @input = command.input || (command.prompt if command.click == :events)
+        return if @input.nil? || (@target <=> @input).negative?
+
         if command.click == :events
           return MouseEncoder.encode(:down, :left, @target[1], @target[0] - @screen.base, tracking: :mouse_click,
                                                                                           sgr: true)
@@ -49,8 +51,18 @@ module Obentou
 
         line = @screen.line_at(row)
         first = row == @input[0] ? @input[1] : 0
-        !line.nil? && column <= [line.wrapped ? line.size : line.length, first, cursor_column(row)].max
+        !line.nil? && column <= [line.wrapped ? line.size : typed_length(line), first, cursor_column(row)].max
       end
+
+      # The number of cells up to the last one that shows something typed, and not a
+      # prompt at the right.
+      def typed_length(line)
+        length = line.length
+        length -= 1 while length.positive? && (line.styles[length - 1].prompt? || blank?(line, length - 1))
+        length
+      end
+
+      def blank?(line, x) = line.chars[x] == Line::BLANK && line.styles[x].equal?(Style::DEFAULT)
 
       # Blanks before the cursor can be typed too.
       def cursor_column(row) = row == @screen.base + @screen.y ? @screen.position[0] : 0

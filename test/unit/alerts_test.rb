@@ -56,4 +56,18 @@ class AlertsTest < Test::Unit::TestCase
     assert_equal "#{"x" * 79}…", title
     assert_equal ["A command", "finished in 20.0s"], run_command("", 20).first
   end
+
+  # Half of a command would mislead.
+  test "a command whose beginning was deleted has no text" do
+    @app.terminal.feed("\e]133;A\a$ \e]133;B\arm -r /tmp/x \r\n  /tmp/y\r\n\e]133;C\a\e[H\e[M")
+    @time += 20
+    @app.terminal.feed("\e]133;D;0\a")
+    assert_equal [["A command", "finished in 20.0s"]], @shown
+  end
+
+  # Reading it takes long, and the terminal waits meanwhile.
+  test "does not read an input of very many rows" do
+    @app.terminal.define_singleton_method(:text_of) { |_| raise "read" }
+    assert_equal ["A command", "finished in 20.0s"], run_command("x\r\n" * 501, 20).first
+  end
 end

@@ -18,7 +18,7 @@ Obentou.configure do |config|
   # -- Behaviour -----------------------------------------------------------
   config.scrollback 20_000
   config.copy_on_select false
-  config.option_as_alt true
+  config.option_as_alt true                        # Option starts no accents on macOS
   config.env "EDITOR" => "vim"
   config.performance max_fps: 120, vsync: false
   config.notifications when: :unfocused, after: 10 # or :always, :never; seconds of a command, or nil

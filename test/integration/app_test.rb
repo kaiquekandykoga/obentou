@@ -18,6 +18,25 @@ class AppTest < Test::Unit::TestCase
     assert_equal "hello bento", text.strip
   end
 
+  # As vim does, which puts back the title that was there before.
+  test "a window without a title has the name of the terminal" do
+    shown = []
+    titles = []
+    run_app("/bin/cat") do |config|
+      config.on(:title) { |terminal, title| titles << [title, terminal.title] }
+      config.on(:start) do |terminal|
+        window.define_singleton_method(:title=) { |title| shown << title }
+        output_at(0, "\e[22;0t\e]2;vim\a")
+        output_at(1, "\e[23;0t")
+        output_at(2, "\e]2;lunch\a\e]2;\a")
+      ensure
+        terminal.quit
+      end
+    end
+    assert_equal %w[vim obentou lunch obentou], shown
+    assert_equal [%w[vim vim], ["", ""], %w[lunch lunch], ["", ""]], titles
+  end
+
   test "scripts drive the program" do
     text = nil
     run_app("/bin/cat") do |config|
@@ -359,6 +378,25 @@ class AppChangesTest < Test::Unit::TestCase
     assert_equal 60_000, timeout
   end
 
+  test "Option composes characters unless it is Alt, also after a reload" do
+    seen = []
+    window_class = Obentou::Window
+    window_class.define_singleton_method(:new) do |**options|
+      super(**options).tap { |window| window.define_singleton_method(:option_composes=) { |value| seen << value } }
+    end
+    changed = Obentou::Config.new.tap { |config| config.option_as_alt(false) }
+    run_app("/bin/cat", load_config: -> { changed }) do |config|
+      config.option_as_alt(true)
+      config.on(:start) do |terminal|
+        terminal.reload_config
+        terminal.quit
+      end
+    end
+    assert_equal [false, true], seen
+  ensure
+    window_class.singleton_class.remove_method(:new)
+  end
+
   test "a reload applies vsync, unless it fails" do
     applied = []
     bad = true
@@ -694,6 +732,27 @@ class AppDialogsTest < Test::Unit::TestCase
     assert_equal [[0, 0, "a", :hint]], labels
     assert_equal ["lib/a.rb:12"], copied
     assert_equal [[], "lib/a.rb:12 ready"], left
+  end
+
+  test "a file that is dropped is in the open bar with the next frame" do
+    bars = []
+    before = nil
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        terminal.choose(%w[apple], title: "Fruits") { flunk }
+        output_at(0, "")
+        @app.instance_variable_get(:@renderer).define_singleton_method(:draw) { |_, view| bars << view.bar&.first }
+        @time = @start + 1
+        @app.send(:step)
+        before = bars.dup
+        @app.send(:handle_event, [:drop, "/tmp/lunch"])
+        @app.send(:step)
+      ensure
+        terminal.quit
+      end
+    end
+    assert_empty before
+    assert_match(%r{\AFruits: /tmp/lunch\b}, bars.first.to_s)
   end
 
   test "asks before it pastes lines" do

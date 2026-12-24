@@ -15,6 +15,8 @@ module Obentou
     # How long output is processed before the window gets a turn.
     OUTPUT_BUDGET = 0.006
     BLINK_INTERVAL = 0.53
+    # Of the window, until a program gives it another one.
+    TITLE = "obentou"
     # A program that forgets to end a synchronized update must not freeze us.
     SYNCHRONIZED_LIMIT = 0.15
     SYNCHRONIZED_END = "\e[?2026l".b.freeze
@@ -141,7 +143,7 @@ module Obentou
     # -- Start and end -----------------------------------------------------
 
     def open_window
-      @window = Window.new(width: 800, height: 500, title: "obentou", hidden: @hidden, vsync: @config.vsync)
+      @window = Window.new(width: 800, height: 500, title: TITLE, hidden: @hidden, vsync: @config.vsync)
       @renderer = Gpu::Renderer.new
       @terminal = Terminal.new(cols: @config.columns, rows: @config.rows, history_limit: @config.history_limit)
       @alerts = Alerts.new(self)
@@ -159,6 +161,7 @@ module Obentou
       @themes.use(@config)
       @terminal.history_limit = @config.history_limit
       @terminal.set_default_cursor(@config.cursor_shape, blink: @config.cursor_blink)
+      @window.option_composes = !@config.alt_sends_escape
       @input ||= Input::Controller.new(self)
       @status_bar.use(@config.status_block)
       redraw
@@ -229,15 +232,13 @@ module Obentou
       in [:mouse_up, button, x, y, _] then @input.mouse_up(button, *to_grid(x, y), @window.modifiers)
       in [:mouse_move, x, y] then @input.mouse_move(*to_grid(x, y), @window.modifiers)
       in [:wheel, steps] then @input.wheel(steps, @window.modifiers)
-      in [:drop, path] then drop(path)
+      in [:drop, path] then @input.drop(path)
       in [:resize] then fit_grid
       in [:redraw] then redraw
       in [:focus, focused] then change_focus(focused)
       in [:quit] then request_quit
       end
     end
-
-    def drop(path) = @input.dialog ? @input.dialog.paste(path) : @api.paste_path(path)
 
     # The user wants to quit. Asking twice is an answer.
     def request_quit
@@ -287,7 +288,7 @@ module Obentou
 
     def terminal_event(name, *arguments)
       case name
-      when :title then @window.title = arguments.first
+      when :title then show_title(arguments.first)
       when :clipboard then return self.clipboard = arguments.first
       when :notification then @alerts.program(*arguments)
       when :command_finished then @alerts.command_finished(*arguments)
@@ -297,6 +298,9 @@ module Obentou
       arguments.map! { |argument| argument.is_a?(Command) ? Api::Command.new(@terminal, argument) : argument }
       run_hooks(name, *arguments)
     end
+
+    # Programs like vim put the empty title back that was there before them.
+    def show_title(title) = @window.title = title.empty? ? TITLE : title
 
     # -- Drawing -----------------------------------------------------------
 

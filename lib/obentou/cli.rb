@@ -17,7 +17,7 @@ module Obentou
 
     SHELLS = %w[zsh bash fish].freeze
     # The output is evaluated by the shell.
-    FISH = "# fish 4 and newer mark their prompts themselves: there is nothing to do."
+    FISH = "# fish 4.1 and newer mark their prompts and commands themselves: there is nothing to do."
 
     REMOTE_HELP = <<~'TEXT'
       Usage: obentou @ COMMAND    control the terminal from a program inside it
@@ -45,6 +45,9 @@ module Obentou
     }.freeze
     ESCAPES = { '\n' => "\n", '\r' => "\r", '\t' => "\t", '\e' => "\e", "\\\\" => "\\" }.freeze
 
+    # Ruby reads more than people write, as 0x10 and 1_0.
+    NUMBER = /\A[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?\z/i
+
     # Without +app+ and +remote+, the application and the client of a running
     # one are loaded when they are needed.
     def initialize(arguments, output: $stdout, errors: $stderr, environment: ENV, app: nil, remote: nil)
@@ -58,16 +61,12 @@ module Obentou
 
     # Returns the exit status.
     def run
-      case @arguments.first
-      when "icat" then show_images(@arguments.drop(1))
-      when "shell-integration" then print_shell_integration(@arguments.drop(1))
-      when "@" then control_terminal(@arguments.drop(1))
-      when "doctor" then run_doctor(@arguments.drop(1))
-      else run_terminal
-      end
+      answer || run_terminal
     rescue OptionParser::ParseError, Error => e
       @errors.puts "obentou: #{e.message}"
       e.is_a?(OptionParser::ParseError) ? 2 : 1
+    rescue Interrupt
+      130
     end
 
     # The configuration file with the options of the command line applied.
@@ -78,10 +77,28 @@ module Obentou
 
     private
 
-    def run_terminal
-      parse_options
-      return 0 if @finished
+    # Does what needs no window, and returns the exit status. Without one, the
+    # terminal has to run: its broken pipes are not those of our output.
+    def answer
+      status = case @arguments.first
+               when "icat" then show_images(@arguments.drop(1))
+               when "shell-integration" then print_shell_integration(@arguments.drop(1))
+               when "@" then control_terminal(@arguments.drop(1))
+               when "doctor" then run_doctor(@arguments.drop(1))
+               else read_options
+               end
+      @output.flush # What is kept until the program ends would fail there.
+      status
+    rescue Errno::EPIPE
+      0 # Nobody wants to read the rest.
+    end
 
+    def read_options
+      parse_options
+      0 if @finished
+    end
+
+    def run_terminal
       config, problem = first_config
       (@app || App).new(config, config_path:, problem:, command_required: !@command.nil?) { load_config }.run
     end
@@ -239,8 +256,9 @@ module Obentou
     def check_text(word) = word.nil? || word.valid_encoding? ? word : reject(word, "not UTF-8")
 
     def number(word)
-      number = Integer(word, 10, exception: false) || Float(word, exception: false)
-      number&.finite? ? number : reject(word, "not a number")
+      reject(word, "not a number") unless word.match?(NUMBER)
+      number = Integer(word, 10, exception: false) || Float(word)
+      number.finite? ? number : reject(word, "not a number")
     end
 
     def reject(word, reason) = raise(OptionParser::InvalidArgument.new(word, "(#{reason})"))
@@ -251,9 +269,6 @@ module Obentou
       when Array then result.each { |line| @output.puts RemoteControl::Protocol.write(line) }
       when String then @output.puts result
       end
-      @output.flush
-    rescue Errno::EPIPE
-      nil # Nobody wants to read the rest.
     end
 
     def run_doctor(arguments)

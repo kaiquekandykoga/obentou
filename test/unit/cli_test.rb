@@ -314,7 +314,7 @@ class CliTest < Test::Unit::TestCase
   # The output is meant for the shell, which has to ignore this.
   test "says that fish needs no integration" do
     assert_equal 0, run_cli("shell-integration", "fish")
-    assert_match(/\A# fish 4 .*\n\z/, @output.string)
+    assert_match(/\A# fish 4\.1 .*\n\z/, @output.string)
   end
 
   data("another shell" => %w[tcsh], "a path" => %w[../cli], "nothing" => [], "two" => %w[zsh bash])

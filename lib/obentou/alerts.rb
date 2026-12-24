@@ -3,9 +3,10 @@
 module Obentou
   # Decides what is worth a notification of the desktop.
   class Alerts
-    # Characters of a command, and rows of the screen that they are looked for in.
+    # Characters of a command.
     COMMAND_LIMIT = 80
-    COMMAND_ROWS = 4
+    # Rows of a command that is read: more, for example after pasting, take too long.
+    COMMAND_ROWS = 500
 
     def initialize(app, notifier: Notifier.new)
       @app = app
@@ -41,15 +42,13 @@ module Obentou
       command.failed? ? "failed with status #{command.exit_status} after #{time}" : "finished in #{time}"
     end
 
-    # The input can be much longer, for example after pasting.
     def text_of(command)
-      return "A command" unless command.input && command.output
-
-      stop = [command.output, [command.input[0] + COMMAND_ROWS, 0]].min
-      text = @app.terminal.screen.text_between(command.input, stop).to_s.gsub(/[[:cntrl:][:space:]]+/, " ").strip
-      return "A command" if text.empty?
+      text = @app.terminal.text_of(command) unless long?(command)
+      return "A command" if text.nil? || text.empty?
 
       text.length > COMMAND_LIMIT ? "#{text[0, COMMAND_LIMIT - 1]}…" : text
     end
+
+    def long?(command) = command.input && command.output && command.output[0] - command.input[0] > COMMAND_ROWS
   end
 end

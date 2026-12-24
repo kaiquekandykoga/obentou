@@ -9,8 +9,6 @@ module Obentou
       CLICK_MODES = { 1 => :cell, 2 => :word, 0 => :line }.freeze
       WHEEL_LINES = 3
 
-      attr_writer :selection
-
       def initialize(app, controller)
         @app = app
         @controller = controller
@@ -21,6 +19,13 @@ module Obentou
 
       # A program can switch to another screen, or start again with a new one.
       def selection = (@selection if @selection&.on?(terminal.screen))
+
+      # Only this one follows its screen.
+      def selection=(selection)
+        @selection&.unfollow
+        @selection = selection
+        selection&.follow
+      end
 
       def down(button, x, y, clicks, modifiers)
         @presses.delete(button) # Its release can get lost.
@@ -37,9 +42,11 @@ module Obentou
         use = :program if button.nil? && program_wants_mouse?(modifiers)
         return if before == @last_cell && (use != :program || !pixels? || place == @place)
         return report(:move, button, modifiers) if use == :program
-        return unless %i[selection click].include?(use) && selection
+        return unless %i[selection click].include?(use)
 
         @presses[button] = :selection
+        return unless selection
+
         selection.extend_to(*@last_cell)
         @app.redraw
       end
@@ -143,7 +150,7 @@ module Obentou
       end
 
       def start_selection(clicks)
-        @selection = Selection.new(terminal.screen, *@last_cell, mode: CLICK_MODES.fetch(clicks % 3))
+        self.selection = Selection.new(terminal.screen, *@last_cell, mode: CLICK_MODES.fetch(clicks % 3))
         @app.redraw
       end
 
@@ -152,7 +159,7 @@ module Obentou
         return if terminal.mouse_tracking || terminal.screen.scroll_offset.positive? || @controller.dialog
 
         bytes = PromptClick.new(terminal, *@last_cell).bytes(encoder) or return
-        @selection = nil
+        self.selection = nil
         @app.send_bytes(bytes)
         @app.redraw
       end

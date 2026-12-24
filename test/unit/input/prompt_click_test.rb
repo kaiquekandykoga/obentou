@@ -73,9 +73,44 @@ class PromptClickTest < Test::Unit::TestCase
     assert_empty click(2, 1)
   end
 
+  # As zsh prints it: after the input, with the cursor back at the input.
+  test "a prompt at the right is no part of the input" do
+    prompt("hello\e[5C\e]133;A;k=r\a[right]\e]133;B\a\e[2;8H", cols: 20)
+    assert_equal "$ hello     [right]", @terminal.screen.lines[1].text.rstrip
+    [8, 11, 12, 15, 19].each { |column| assert_empty click(column, 1), column }
+    assert_equal LEFT * 2, click(5, 1)
+    @terminal.feed("\e[2;4H")
+    assert_equal RIGHT * 4, click(7, 1)
+    assert_empty click(8, 1)
+    @terminal.feed("\e[2;11H") # After three typed blanks.
+    assert_equal LEFT, click(9, 1)
+    assert_empty click(11, 1)
+  end
+
   test "a shell can ask for the click itself" do
     prompt("hello", ";click_events=1")
     assert_equal "\e[<0;4;2M", click(3, 1)
     assert_empty click(0, 1)
+  end
+
+  # fish 4.1 and 4.2 do not tell where the input begins.
+  test "a shell gets the clicks from its prompt on when the input is unknown" do
+    prompt("", "")
+    @terminal.feed("\r\n\e]133;A;click_events=1\a> ls")
+    assert_equal "\e[<0;1;3M", click(0, 2)
+    assert_equal "\e[<0;8;4M", click(7, 3)
+    assert_empty click(3, 1)
+    @terminal.feed("\r\n\e]133;C\a")
+    assert_empty click(3, 2)
+    @terminal.feed("\e]133;D\a")
+    assert_empty click(3, 2)
+    @terminal.feed("\e]133;A;click_events=1\a> \e]133;D\a")
+    assert_empty click(3, 3)
+  end
+
+  test "the keys of the cursor need to know where the input begins" do
+    prompt("")
+    @terminal.feed("\r\n\e]133;A;cl=line\a> ls")
+    assert_empty click(2, 2)
   end
 end

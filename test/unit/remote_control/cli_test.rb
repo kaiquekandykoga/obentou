@@ -41,6 +41,11 @@ class RemoteControlCliTest < Test::Unit::TestCase
     "a theme" => [%w[set-theme gruvbox], "set-theme", { name: "gruvbox" }],
     "a size" => [%w[set-font-size 14], "set-font-size", { size: 14 }],
     "a size with a fraction" => [["set-font-size", "13.5"], "set-font-size", { size: 13.5 }],
+    "a size with only a fraction" => [["set-font-size", ".5"], "set-font-size", { size: 0.5 }],
+    "a size with an exponent" => [%w[set-font-size 1e1], "set-font-size", { size: 10.0 }],
+    "a size with a sign" => [["set-font-size", "+3"], "set-font-size", { size: 3 }],
+    "a negative size" => [["set-font-size", "--", "-3"], "set-font-size", { size: -3 }],
+    "a size with a zero" => [%w[set-font-size 010], "set-font-size", { size: 10 }],
     "a notification" => [["notify", 'a\nb'], "notify", { text: 'a\nb' }],
     "a notification with a title" => [["notify", "done", "--title", "make"], "notify", { text: "done", title: "make" }],
     "clear" => [["clear"], "clear", {}],
@@ -79,6 +84,10 @@ class RemoteControlCliTest < Test::Unit::TestCase
     "two sources" => [%w[get-text --last-output --selection], "needless argument: --selection"],
     "a size that is none" => [%w[set-font-size big], "invalid argument: big (not a number)"],
     "a size without an end" => [%w[set-font-size 1e999], "invalid argument: 1e999 (not a number)"],
+    "a size in hexadecimal" => [%w[set-font-size 0x10], "invalid argument: 0x10 (not a number)"],
+    "a size with an underscore" => [%w[set-font-size 1_0], "invalid argument: 1_0 (not a number)"],
+    "a size with a blank" => [["set-font-size", " 13"], "invalid argument:  13 (not a number)"],
+    "a size with a line break" => [%W[set-font-size 13\n], "invalid argument: 13\n (not a number)"],
     "no UTF-8" => [["send-text", "caf\xE9"], "invalid argument: caf\xE9 (not UTF-8)"],
     "a title that is no UTF-8" => [["notify", "a", "--title", "\xE9"], "invalid argument: --title \xE9 (not UTF-8)"]
   )
@@ -110,6 +119,11 @@ class RemoteControlCliTest < Test::Unit::TestCase
     assert_equal known.sort, @output.string.scan(/^  ([a-z]+(?:-[a-z]+)*) /).flatten.sort
     assert_match(/\\n, \\r, \\t, \\e and \\\\/, @output.string)
     assert_empty FakeRemote.calls
+  end
+
+  test "@ ends quietly when the user stops waiting" do
+    assert_equal 130, run_remote("clear", result: Interrupt.new)
+    assert_empty @output.string + @errors.string
   end
 
   # As with obentou @ get-text | head -1.
