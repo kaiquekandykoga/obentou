@@ -69,16 +69,19 @@ module RendererHelpers
 
   def solid(*color) = picture(1, 1, channels: 3) { color }
 
-  # Uses an atlas with room for only a few glyphs.
-  def with_small_atlas(size: 20, atlas_size: 64)
+  # Runs the block with other fonts.
+  def with_fonts(**)
     fonts = @fonts
-    @fonts = Obentou::Font::Collection.new(size:, atlas_size:)
+    @fonts = Obentou::Font::Collection.new(**)
     yield
   ensure
     @fonts.close
     @fonts = fonts
-    @fonts.start_over # The small atlas has replaced its glyphs on the texture.
+    @fonts.start_over # The other fonts have replaced its glyphs on the texture.
   end
+
+  # Uses an atlas with room for only a few glyphs.
+  def with_small_atlas(size: 20, atlas_size: 64, &) = with_fonts(size:, atlas_size:, &)
 
   # How many calls draw a frame.
   def draw_calls(**)
@@ -592,6 +595,52 @@ class RendererImageTest < Test::Unit::TestCase
     draw
     expected = (0...16).to_a.product((0...16).to_a).map { |x, y| Obentou::Color.rgb(x * 16, y * 16, (x + y) % 2 * 255) }
     assert_equal(expected, (0...16).to_a.product((0...16).to_a).map { |x, y| pixel(x, y) })
+  end
+
+  # The first column and the first row with a pixel of a blue image, and the numbers of such columns and rows.
+  def blue_area
+    blue = (0...WIDTH).to_a.product((0...HEIGHT).to_a).select { |x, y| pixel(x, y) == 0x0000ff }
+    columns, rows = blue.transpose.map(&:uniq)
+    [columns.min, rows.min, columns.size, rows.size]
+  end
+
+  data("larger" => 40, "smaller" => 10)
+  test "an image with an offset stays in its place when the size of the fonts changes" do |size|
+    width = @fonts.cell_width
+    height = @fonts.cell_height
+    offset_x = width / 2
+    offset_y = height / 3
+    @terminal.feed("\e[2;3H")
+    @terminal.place_image(solid(0, 0, 255), width: width * 2, height:, offset_x:, offset_y:)
+    draw
+    assert_equal [(width * 2) + offset_x, height + offset_y, width * 2, height], blue_area
+    with_fonts(size:) do
+      @terminal.set_cell_size(@fonts.cell_width, @fonts.cell_height)
+      draw
+      expected = [(2 + offset_x.fdiv(width)) * @fonts.cell_width, (1 + offset_y.fdiv(height)) * @fonts.cell_height,
+                  @fonts.cell_width * 2, @fonts.cell_height]
+      expected.zip(blue_area) { |length, drawn| assert_in_delta length, drawn, 1 }
+    end
+  end
+
+  data([13, 20, 27, 31].to_h { |size| ["size #{size}", size] })
+  test "an image with an offset keeps its pixels" do |size|
+    colors = ->(x, y) { [x * 16, y * 16, (x + y).odd? ? 255 : 0] }
+    image = picture(16, 16, channels: 3, &colors)
+    expected = (0...16).to_a.product((0...16).to_a).map { |x, y| Obentou::Color.rgb(*colors.call(x, y)) }
+    with_fonts(size:) do
+      @terminal.set_cell_size(@fonts.cell_width, @fonts.cell_height)
+      (0...@fonts.cell_height).each do |offset_y|
+        offset_x = offset_y % @fonts.cell_width
+        @terminal.feed("\e[2J\e[2;4H")
+        @terminal.place_image(image, width: 16, height: 16, offset_x:, offset_y:)
+        draw
+        left = (@fonts.cell_width * 3) + offset_x
+        top = @fonts.cell_height + offset_y
+        drawn = (0...16).to_a.product((0...16).to_a).map { |x, y| pixel(left + x, top + y) }
+        assert_equal expected, drawn, "offset #{offset_x}, #{offset_y}"
+      end
+    end
   end
 
   test "images stay inside the grid" do

@@ -286,8 +286,8 @@ module Obentou
 
       def draw_placement(placement, screen, view)
         image = placement.image
-        left = view.padding + (placement.col * @fonts.cell_width) + placement.offset_x
-        top = view.padding + ((placement.row - screen.viewport_top) * @fonts.cell_height) + placement.offset_y
+        left = view.padding + ((placement.col + placement.inset_x) * @fonts.cell_width)
+        top = view.padding + ((placement.row - screen.viewport_top + placement.inset_y) * @fonts.cell_height)
         @pictures.set(:rectangle, left.to_f, top.to_f, placement.width.to_f * @fonts.cell_width,
                       placement.height.to_f * @fonts.cell_height)
         source = placement.source || [0, 0, image.width, image.height]
