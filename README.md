@@ -115,10 +115,10 @@ obentou @ --help             # control the terminal, inside it
 While you search, `return` and `up` go to older matches, `shift+return` and `down` to newer ones, and `ctrl+r` turns
 regular expressions on and off. `escape` closes the search, the hints, every list and every question.
 
-In the command palette, type a few letters of what you look for, in their order. `up` and `down`, or `ctrl+p` and
-`ctrl+n`, choose another entry, and `return` runs it. A command that you ran before is only put at the prompt, so that
-you can look at it first. One of several lines keeps them if the shell knows what is pasted, as zsh, fish and new
-versions of bash do, and becomes one line otherwise.
+In the command palette, type a few letters of what you look for, in their order. `up` and `down`, `ctrl+p` and `ctrl+n`,
+or the wheel over the list, choose another entry, and `return` runs it. A command that you ran before is only put at the
+prompt, so that you can look at it first. One of several lines keeps them if the shell knows what is pasted, as zsh,
+fish and new versions of bash do, and becomes one line otherwise.
 
 ### Shell integration
 

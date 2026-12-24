@@ -14,6 +14,7 @@ module Obentou
   autoload :ConfigWatch, "#{__dir__}/obentou/config_watch"
   autoload :Doctor, "#{__dir__}/obentou/doctor"
   autoload :Font, "#{__dir__}/obentou/font"
+  autoload :LocalHost, "#{__dir__}/obentou/local_host"
   autoload :Notifier, "#{__dir__}/obentou/notifier"
   autoload :RemoteControl, "#{__dir__}/obentou/remote_control"
   autoload :Session, "#{__dir__}/obentou/session"

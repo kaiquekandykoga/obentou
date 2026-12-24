@@ -104,9 +104,20 @@ module Obentou
         letters = regexp ? query.gsub(NO_LETTERS, "") : query
         exact = letters.match?(/[[:upper:]]/) || (regexp && query.match?(LETTER_CASE))
         options = exact ? 0 : Regexp::IGNORECASE
-        Regexp.new(regexp ? query : Regexp.escape(query), options, timeout: PATTERN_LIMIT)
+        Regexp.new(regexp ? query : plain(query), options, timeout: PATTERN_LIMIT)
       rescue RegexpError => e
         fail_with(e.message[%r{\A(.*?): /}m, 1] || e.message)
+      end
+
+      # A character with an accent can be one codepoint, or two: both are the same
+      # to a reader.
+      def plain(query)
+        return Regexp.escape(query) if query.ascii_only? || !query.valid_encoding?
+
+        query.each_grapheme_cluster.map do |cluster|
+          forms = [cluster, cluster.unicode_normalize(:nfc), cluster.unicode_normalize(:nfd)].uniq
+          forms.one? ? Regexp.escape(cluster) : Regexp.union(forms).source.then { |source| "(?:#{source})" }
+        end.join
       end
 
       def fail_with(message)

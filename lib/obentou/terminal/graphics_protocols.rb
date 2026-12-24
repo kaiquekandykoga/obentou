@@ -31,6 +31,8 @@ module Obentou
           width: width.fdiv(@cell_width), height: height.fdiv(@cell_height),
           offset_x:, offset_y:, inset_x: offset_x.fdiv(@cell_width), inset_y: offset_y.fdiv(@cell_height), **
         )
+        return place_like_text(placement, move) if placement.erasable && move != :stay
+
         add_placement(placement)
         move_past(placement, move)
         placement
@@ -40,6 +42,27 @@ module Obentou
 
       # Rounding errors of the length must not add another cell.
       def count_cells(length, cell) = [(length.fdiv(cell) - Graphics::SMALLEST_PIECE).ceil, 1].max
+
+      # The rows of an erasable image scroll as rows of text would. It is added
+      # after the line feeds, where it belongs then.
+      def place_like_text(placement, move)
+        start = @screen.y
+        move_past(placement, move)
+        scrolled = start > @screen.bottom ? 0 : placement.rows - 1 - (@screen.y - start)
+        parts_after_scrolling(placement, scrolled).each { |part| add_placement(part) }
+        placement
+      end
+
+      # The rows that leave a region below the first row of the screen are lost.
+      def parts_after_scrolling(placement, count)
+        last = @screen.base + @screen.rows - 1
+        return [placement.part_on(placement.row, last)].compact if count.zero? || @screen.top.zero?
+
+        margin = @screen.base + @screen.top
+        above = placement.part_on(placement.row, margin - 1)
+        placement.row -= count
+        [above, placement.part_on(margin, last)].compact
+      end
 
       def add_placement(placement)
         placements = @screen.placements

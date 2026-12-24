@@ -466,6 +466,49 @@ class CoveredRowsTest < Test::Unit::TestCase
     assert_equal "two\nthree\nhttps", selected
   end
 
+  def offset = @terminal.screen.scroll_offset
+  def chosen = @input.list.find { |_, _, kind| kind == :chosen }.first
+
+  test "the wheel moves the list under the mouse, and not the history" do
+    @terminal.feed("\r\n" * 20)
+    open_list(9) # In the rows 0 to 4.
+    move(4)
+    redraws = 0
+    @app.define_singleton_method(:redraw) { redraws += 1 }
+    places = [-1, -0.5, -0.25, 0.25, -5, 2, 5].map do |up|
+      @input.wheel(up, 0)
+      [chosen, redraws, offset]
+    end
+    assert_equal [["entry 3", 1, 0], ["entry 4", 2, 0], ["entry 5", 3, 0], ["entry 5", 3, 0], ["entry 8", 4, 0],
+                  ["entry 2", 5, 0], ["entry 0", 6, 0]], places
+  end
+
+  test "elsewhere the wheel scrolls the history while a list is open" do
+    @terminal.feed("\r\n" * 20)
+    open_list
+    @input.wheel(1, 0) # The mouse has never moved.
+    [2, 5].each do |row|
+      move(row)
+      @input.wheel(1, 0)
+    end
+    assert_equal ["entry 0", 9], [chosen, offset]
+    move(4)
+    @input.wheel(-1, 0)
+    assert_equal ["entry 1", 9], [chosen, offset]
+    @input.ask(:quit, "Quit?") { nil }
+    @input.wheel(-1, 0)
+    assert_equal 6, offset
+  end
+
+  test "the wheel over a list without entries scrolls the history" do
+    @terminal.feed("\r\n" * 20)
+    open_list
+    @input.text("x")
+    move(4)
+    @input.wheel(1, 0)
+    assert_equal 3, offset
+  end
+
   test "labels cover nothing" do
     @input.hints
     down(5, modifiers: LINK_MODIFIER)

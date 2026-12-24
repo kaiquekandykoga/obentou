@@ -28,6 +28,13 @@ class KeyEncoderTest < Test::Unit::TestCase
     assert_equal expected, encode(data_label)
   end
 
+  data("a digit" => [89, 0x101, "\e1"], "a sign with a control character" => [84, 0x41, "\x1F"],
+       "a digit with Ctrl" => [89, 0x41, "1"])
+  test "shift gives a key of the keypad no other sign" do |(scancode, state, sent)|
+    press = Obentou::Input::KeyPress.from_sdl((1 << 30) | scancode, state, scancode, platform: :macos)
+    assert_equal sent, Obentou::Input::KeyEncoder.new.encode(press)
+  end
+
   data("f20" => "\e[34~", "f21" => "\e[42~", "f22" => "\e[43~", "f23" => "\e[44~", "shift+f24" => "\e[45;2~")
   test "encodes the function keys of large keyboards" do |expected|
     assert_equal expected, encode(data_label)

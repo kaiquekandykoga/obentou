@@ -10,10 +10,12 @@ module Obentou
       # Japanese. Other characters can be a part of an address.
       ENDINGS = "\u2500-\u259F\u3000-\u3002\u3008-\u3011\u3014-\u301B\u301D-\u301F" \
                 "\uFF08\uFF09\uFF0C\uFF3B\uFF3D\uFF5B\uFF5D\uFF5F-\uFF64"
-      ADDRESS = %r{(?:https?|ftp)://[^[:space:]<>"'`\\#{ENDINGS}]+}i
+      START = %r{(?:https?|ftp)://}i
+      ADDRESS = /#{START}[^[:space:]<>"'`\\#{ENDINGS}]+/
       # Quotes are here too, as some languages end with what others begin with.
       PUNCTUATION = ".,;:!?*|\u2026\uFF01\uFF0E\uFF1A\uFF1B\uFF1F\u00AB\u00BB\u2018\u2019\u201C\u201D\u2039\u203A"
       BRACKETS = { ")" => "(", "]" => "[", "}" => "{" }.freeze
+      OPENING = /[(\[{]/
       # In each direction: a program can write one line without an end.
       JOINED_ROWS = 32
       # The beginning of an address, and something after it.
@@ -34,9 +36,40 @@ module Obentou
       def self.each_address(text)
         text.scan(ADDRESS) do
           match = Regexp.last_match
-          address = without_trailing(match[0])
-          yield address, match.byteoffset(0)[0] if address.match?(COMPLETE)
+          each_part(match[0]) do |from, to|
+            address = without_trailing(match[0].byteslice(from...to))
+            yield address, match.byteoffset(0)[0] + from if address.match?(COMPLETE)
+          end
         end
+      end
+
+      # Yields where the addresses begin and end that stand in a text without a
+      # space, as in "[![a](https://b.c/d.png)](https://e.f)". A bracket that was not
+      # opened ends one, if another bracket and another address follow. Reads the text
+      # once: it can be long, and have a lot of them.
+      def self.each_part(text)
+        from = to = 0
+        opened = Hash.new(0)
+        limit = last_opening(text)
+        text.each_char do |char|
+          to += char.bytesize
+          break if to > limit
+          next if to <= from
+
+          if BRACKETS.value?(char) then opened[char] += 1
+          elsif (opening = BRACKETS[char]) && (opened[opening] -= 1).negative?
+            yield from, to - 1
+            from = text.byteindex(START, to)
+            opened.clear
+          end
+        end
+        yield from, text.bytesize
+      end
+
+      # Where the last bracket opens that has an address after it, or 0.
+      def self.last_opening(text)
+        address = text.byterindex(START)
+        address.positive? ? text.byterindex(OPENING, address) || 0 : 0
       end
 
       def self.address_at(text, index)
@@ -81,7 +114,8 @@ module Obentou
                         .filter_map { |distance| screen.line_at(row + distance) }.map { |line| text_of(line) }.to_a.join
       end
 
-      private_class_method :address_at, :without_trailing, :text_of, :text_before, :text_after
+      private_class_method :address_at, :each_part, :last_opening, :without_trailing, :text_of, :text_before,
+                           :text_after
     end
   end
 end

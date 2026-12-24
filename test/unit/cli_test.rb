@@ -126,7 +126,12 @@ class CliTest < Test::Unit::TestCase
     end
   end
 
-  data("text" => "hello", "nothing" => "")
+  data("text" => "hello", "nothing" => "", "other XML" => "<?xml version=\"1.0\"?>\n<rss></rss>",
+       "XML that has a picture in it" => "<?xml version=\"1.0\"?><page><a:svg/></page>",
+       "a name that begins as the one of a picture" => "<svgs></svgs>", "a page" => "<!DOCTYPE html><html></html>",
+       "a comment without an end" => "<!-- <svg>", "text with a P" => "P1 is a report", "P and a word" => "P6\nwidth 5",
+       "P and an ordinal" => "P3 2nd draft", "P and a number without a space" => "P41 5", "P7" => "P7 the last\nWIDTH",
+       "P and only a comment" => "P2\n# 5 5\n")
   test "icat reports a file that is no picture" do |content|
     Dir.mktmpdir do |directory|
       path = File.join(directory, "notes.txt")
@@ -138,13 +143,33 @@ class CliTest < Test::Unit::TestCase
   end
 
   # Another computer can show formats that this one cannot read.
-  data("JPEG" => "\xFF\xD8\xFF\xE0", "WebP" => "RIFF\n\0\0\0WEBPVP8 ", "BMP" => "BM", "GIF" => "GIF89a")
+  data("JPEG" => "\xFF\xD8\xFF\xE0", "WebP" => "RIFF\n\0\0\0WEBPVP8 ", "BMP" => "BM", "GIF" => "GIF89a",
+       "SVG" => "\n<svg xmlns='http://a.b/svg'/>", "SVG and its declaration" => "<?xml version='1.0'?><svg>",
+       "SVG with a mark of its encoding" => "\uFEFF<?xml version='1.0'?>\r\n<svg\n>",
+       "SVG with a prefix" => "<?xml version='1.0'?><svg:svg xmlns:svg='x'>",
+       "SVG after comments" => "<?xml version='1.0'?><!-- a > b --><!-- <rss> -->\n<?style x?><svg/>",
+       "SVG after its type" => "<!-- x --><!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\"\n\"http://a.b/c.dtd\">\n<svg>",
+       "SVG after a type with entities" => "<!DOCTYPE svg [\n<!ENTITY a \"b\">\n]>\n<svg>",
+       "PBM" => "P1 3 3\n", "PPM after comments" => "P6\n# by hand\n#\n 12 5\n255\n", "PAM" => "P7\nWIDTH 5\n",
+       "PAM after a comment" => "P7\n# by hand\nWIDTH 5\n")
   test "icat knows other pictures by their first bytes" do |content|
     Dir.mktmpdir do |directory|
       path = File.join(directory, "picture")
       File.binwrite(path, content)
       assert_equal 0, run_cli("icat", path)
       assert_include @output.string, [content].pack("m0")
+    end
+  end
+
+  test "icat decides quickly about a long file" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "long.xml")
+      ["<!-- -->", "<!--", "<!DOCTYPE [] ", "<?x", " ", "<!DOCTYPE", "P1 # "].each do |part|
+        File.write(path, part * 1_000_000)
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        assert_equal 1, run_cli("icat", path), part
+        assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1, part
+      end
     end
   end
 

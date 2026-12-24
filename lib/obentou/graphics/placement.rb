@@ -50,6 +50,14 @@ module Obentou
          piece(0, y + 1, cols, rows - y - 1)].compact
       end
 
+      # The part on the absolute lines from +first+ to +last+, or nil.
+      def part_on(first, last)
+        return self if row >= first && last_row <= last
+
+        top = [first - row, 0].max
+        piece(0, top, cols, [last - row + 1, rows].min - top)
+      end
+
       private
 
       # The part that starts at the cell +x+, +y+ of this placement, or nil

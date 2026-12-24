@@ -465,6 +465,15 @@ end
 
 # Settings for what is shown and asked while programs run.
 class ConfigBehaviourTest < Test::Unit::TestCase
+  def config_of(name)
+    platform = Obentou::Platform
+    current = platform.current
+    platform.instance_variable_set(:@current, name)
+    Obentou::Config.new
+  ensure
+    platform.instance_variable_set(:@current, current)
+  end
+
   test "a theme can follow the system" do
     config = Obentou::Config.new
     assert_nil config.theme_pair
@@ -502,6 +511,39 @@ class ConfigBehaviourTest < Test::Unit::TestCase
     assert_equal(%i[copy paste], pressed.map { |press| config.binding_for(press) })
     config.unbind("ctrl++")
     assert_nil config.binding_for(pressed.first)
+  end
+
+  # On many keyboards, "+" needs Shift.
+  data("alone" => ["ctrl+alt+plus", "ctrl+alt+shift+="], "with Shift" => ["ctrl+alt+shift+plus", "ctrl+alt+shift+="],
+       "without other modifiers" => ["alt+plus", "alt+shift+="], "another sign" => ["ctrl+alt+?", "ctrl+alt+shift+/"])
+  test "a binding with a sign runs when Shift gives it" do |(chord, pressed)|
+    config = Obentou::Config.new
+    config.bind(chord, :copy)
+    assert_equal :copy, config.binding_for(Obentou::Input::KeyPress.parse(pressed))
+    config.unbind(chord)
+    assert_nil config.binding_for(Obentou::Input::KeyPress.parse(pressed))
+  end
+
+  data("a Mac" => [:macos, "cmd", "ctrl"], "another system" => [:linux, "ctrl", "cmd"])
+  test "each default binding for a larger font can be removed on its own" do |(platform, modifier, other)|
+    chords = ["#{modifier}+=", "#{modifier}+shift+=", "#{modifier}+plus"]
+    presses = chords.map { |chord| Obentou::Input::KeyPress.parse(chord) }
+    chords.each_with_index do |chord, index|
+      config = config_of(platform)
+      config.unbind(chord)
+      expected = Array.new(3) { |place| place == index ? nil : :increase_font_size }
+      assert_equal expected, presses.map { |press| config.binding_for(press) }, chord
+    end
+    config = config_of(platform)
+    config.bind("#{other}+plus", :copy)
+    assert_equal :copy, config.binding_for(Obentou::Input::KeyPress.parse("#{other}+shift+="))
+  end
+
+  test "a sign that the user binds runs in the place of a default that was removed" do
+    config = config_of(:linux)
+    config.unbind("ctrl+shift+=")
+    config.bind("ctrl+plus", :copy)
+    assert_equal :copy, config.binding_for(Obentou::Input::KeyPress.parse("ctrl+shift+="))
   end
 
   test "keeps patterns for hints" do

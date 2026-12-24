@@ -23,13 +23,13 @@ module Obentou
       Word = Data.define(:text, :marked, :letters, :first)
 
       def initialize(texts)
-        @texts = texts.map(&:downcase)
+        @texts = texts.map { |text| comparable(text) }
         @marked = @texts.map { |text| mark(text) }
       end
 
       # The places of the texts that have all words of the query, the best first.
       def search(query)
-        words = query.downcase.split.uniq.map { |text| word(text) }
+        words = comparable(query).split.uniq.map { |text| word(text) }
         return [*0...@texts.size] if words.empty?
 
         places = @texts.each_index.group_by { |index| penalty(index, words) }
@@ -38,6 +38,13 @@ module Obentou
       end
 
       private
+
+      # A character with an accent can be one codepoint, or a letter and its accent.
+      # In the longer form, the letter alone finds it too.
+      def comparable(text)
+        text = text.downcase
+        text.ascii_only? ? text : text.unicode_normalize(:nfd)
+      end
 
       def mark(text) = START + text.tr(SIGNS, " ").gsub(" ", " #{START}")
       def word(text) = Word.new(text:, marked: mark(text), letters: text.chars, first: START + text[0])

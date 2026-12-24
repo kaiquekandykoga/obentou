@@ -22,6 +22,8 @@ module Obentou
       LINK_LIMIT = 2083
       # Bytes of a path. Systems allow at most 4096 in a call.
       PATH_LIMIT = 4096
+      # Bytes of the name of a computer, as in DNS.
+      HOST_LIMIT = 255
 
       def osc(body)
         @tail = @last_char = nil
@@ -91,14 +93,23 @@ module Obentou
 
       # Scripts use the path. A name can have any bytes, but those that are no
       # text, or that a script could pass on to a shell or a terminal, are rare
-      # in honest ones and make trouble.
+      # in honest ones and make trouble. The path of another computer, which a
+      # shell over ssh sends, means nothing here.
       def change_cwd(text)
-        path = text[%r{\Afile://[^/]*(/.*)\z}m, 1] or return
+        host, path = text.match(%r{\Afile://([^/]*)(/.*)\z}m)&.captures
+        return unless path
+
         path = decode_uri(path)
-        return if path.nil? || path.bytesize > PATH_LIMIT || path.match?(/\p{Cc}/)
+        return if path.nil? || path.bytesize > PATH_LIMIT || path.match?(/\p{Cc}/) || !local?(host)
 
         @cwd = path
         emit(:cwd, @cwd)
+      end
+
+      def local?(host)
+        return true if @local_host.nil? || host.empty? || host.downcase(:ascii) == "localhost"
+
+        host.bytesize <= HOST_LIMIT && @local_host.call(host)
       end
 
       # nil when the text is malformed.

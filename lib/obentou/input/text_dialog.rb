@@ -22,7 +22,7 @@ module Obentou
       def key(press, repeated: false)
         super
         if press.key == :backspace then change(@offered ? "" : without_last(@query))
-        elsif press.key == "u" && press.ctrl? then change("")
+        elsif press.key == "u" && control?(press) then change("")
         end
         !press.key.is_a?(String) || press.ctrl? || press.super?
       end
@@ -47,6 +47,9 @@ module Obentou
       def label = raise(NotImplementedError)
       # What stands after it, or nil.
       def status = nil
+
+      # With Shift, the letters are other chords.
+      def control?(press) = press.ctrl? && !press.shift?
 
       def change(query)
         @offered = false

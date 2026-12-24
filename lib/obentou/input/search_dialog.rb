@@ -26,7 +26,7 @@ module Obentou
         when :return then press.shift? ? go(:next) : go(:previous)
         when :up then go(:previous)
         when :down then go(:next)
-        when "r" then toggle_regexp if press.ctrl? && !repeated
+        when "r" then toggle_regexp if control?(press) && !repeated
         end
         super
       end

@@ -57,6 +57,28 @@ class FuzzyTest < Test::Unit::TestCase
     assert_equal ["弁当 屋"], search(["弁当 屋", "当弁"], "弁屋")
   end
 
+  # The names of files have both forms on macOS.
+  test "both forms that Unicode has for a character are the same" do
+    ["caf\u00E9 \u304C", "cafe\u0301 \u304B\u3099"].repeated_permutation(2) do |text, query|
+      assert_equal [text], search([text, "cafe"], query)
+      assert_equal [text], search([text, "cafe"], query.upcase)
+    end
+  end
+
+  # Nobody has to type the accent, but who does means it.
+  test "a letter finds the ones with an accent in both forms, but not the other way round" do
+    texts = %W[caf\u00E9 cafe\u0301 cafe]
+    assert_equal texts, search(texts, "cafe")
+    %W[caf\u00E9 cafe\u0301 CAF\u00C9 CAFE\u0301].each do |query|
+      assert_equal texts.first(2), search(texts, query), query.dump
+      assert_equal texts.first(2).map(&:upcase), search(texts.map(&:upcase), query), query.dump
+    end
+  end
+
+  test "a capital that becomes two characters is found in both forms" do
+    %W[\u0130zmir I\u0307zmir].repeated_permutation(2) { |text, query| assert_equal [text], search([text], query) }
+  end
+
   # The time limit is far above what it needs, for slow computers.
   test "is quick with many long entries, whatever the query is" do
     texts = Array.new(10_000) { |index| "#{"a" * 90} #{index}" }

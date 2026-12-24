@@ -122,6 +122,52 @@ class TerminalOscTest < Test::Unit::TestCase
     assert_equal "/#{"a" * (limit - 1)}", @terminal.cwd
   end
 
+  # -- The computer of the working directory ---------------------------------
+
+  def build_local_terminal
+    @asked = []
+    @terminal = build_terminal(local_host: lambda { |host|
+      @asked << host
+      host == "bento"
+    })
+  end
+
+  test "ignores a working directory on another computer" do
+    ["\e]7;file://remote.example/srv/x\a".chars, ["\e]7;file://remote.example/srv/x\e\\"]].each do |chunks|
+      build_local_terminal
+      feed("\e]7;file://bento/tmp\a")
+      chunks.each { |chunk| feed(chunk) }
+      assert_equal ["/tmp", [[:cwd, "/tmp"]]], [@terminal.cwd, @events]
+      assert_equal %w[bento remote.example], @asked
+    end
+  end
+
+  data("no name" => "", "localhost" => "localhost", "localhost in capitals" => "LocalHost")
+  test "a working directory is always local with" do |host|
+    build_local_terminal
+    feed("\e]7;file://#{host}/tmp\a")
+    assert_equal ["/tmp", []], [@terminal.cwd, @asked]
+  end
+
+  test "does not ask about a working directory that is invalid" do
+    build_local_terminal
+    feed("\e]7;file://bento\a\e]7;file://bento/%00\a\e]7;bento/tmp\a")
+    assert_equal [nil, []], [@terminal.cwd, @asked]
+  end
+
+  test "a computer whose name is too long is another one" do
+    build_local_terminal
+    limit = Obentou::Terminal::Osc::HOST_LIMIT
+    feed("\e]7;file://#{"a" * limit}/x\a\e]7;file://#{"a" * (limit + 1)}/x\a\e]7;file://#{"弁" * 100}/x\a")
+    assert_equal ["a" * limit], @asked
+    assert_empty @events
+  end
+
+  test "without a way to ask, every computer is this one" do
+    feed("\e]7;file://remote.example/srv/x\a")
+    assert_equal [[:cwd, "/srv/x"]], @events
+  end
+
   # -- Lists of colors -----------------------------------------------------
 
   test "sets all colors in one command" do

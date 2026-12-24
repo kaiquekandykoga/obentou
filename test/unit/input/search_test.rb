@@ -52,6 +52,43 @@ class SearchTest < Test::Unit::TestCase
     assert_equal [0, 4], search("a.c", regexp: true)
   end
 
+  # Files of macOS often have an accent as a character of its own. The cells are the same.
+  data("a letter" => ["caf\u00E9", "cafe\u0301", 4], "a kana" => ["\u304C", "\u304B\u3099", 2],
+       "two marks" => ["\u1EBF.", "e\u0302\u0301.", 2], "a capital" => ["\u00C9t", "E\u0301t", 2])
+  test "finds a character in both forms that Unicode has for it:" do |(composed, decomposed, count)|
+    [composed, decomposed].product([composed, decomposed]).each do |text, query|
+      terminal("x #{text} x")
+      assert_equal [0, 2], search(query), query.dump
+      assert_equal [[0, 2, count, :current]], @search.highlights, query.dump
+    end
+  end
+
+  test "letter case counts as for other text in both forms" do
+    terminal("CAF\u00C9 cafE\u0301")
+    %W[caf\u00E9 cafe\u0301].each do |query|
+      assert_equal [[0, 5], [0, 0]], [search(query), go(:previous)]
+      @search.update("")
+    end
+    assert_equal [[0, 5], [0, 0]], [search("cafE\u0301"), search("CAF\u00C9")]
+  end
+
+  # An "e" with a mark of its own is still an "e", and one character is not.
+  test "a letter without a mark is found as before, and so is a regular expression" do
+    terminal("x\u00E9 e\u0301")
+    assert_equal [0, 3], search("e")
+    assert_equal [0, 3], go(:previous)
+    assert_equal [0, 1], search("\u00E9", regexp: true)
+    assert_equal [0, 3], search("e\u0301", regexp: true)
+  end
+
+  test "the pattern of a plain query stays as simple as it is" do
+    { "a.b" => /a\.b/i, "Ab" => /Ab/, "弁当(" => /弁当\(/i }.each do |query, pattern|
+      search(query)
+      used = @search.instance_variable_get(:@pattern)
+      assert_equal [pattern.source, pattern.casefold?], [used.source, used.casefold?]
+    end
+  end
+
   data("a class" => ["\\S+", [4, 0]], "a property" => ["\\p{Lu}ento", [1, 4]], "a capital" => ["B\\w+", [1, 4]],
        "an end" => ["bento$", [3, 5]])
   test "searches for regular expressions" do |(pattern, position)|

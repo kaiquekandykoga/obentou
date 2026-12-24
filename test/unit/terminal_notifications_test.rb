@@ -13,6 +13,11 @@ class TerminalNotificationsTest < Test::Unit::TestCase
   data(
     "OSC 9" => ["9;Hello; you", "", "Hello; you"],
     "OSC 9 with a number in the text" => ["9;5 files", "", "5 files"],
+    "OSC 9 with only a number" => ["9;137", "", "137"],
+    "OSC 9 that begins with a number" => ["9;2024;done", "", "2024;done"],
+    "OSC 9 with the number after the last ConEmu command" => ["9;13;x", "", "13;x"],
+    "OSC 9 with a zero" => ["9;0;x", "", "0;x"],
+    "OSC 9 with a leading zero" => ["9;04;1;50", "", "04;1;50"],
     "OSC 777" => ["777;notify;Title;a;b", "Title", "a;b"],
     "OSC 777 with only a title" => ["777;notify;Title", "Title", ""],
     "OSC 777 with only a body" => ["777;notify;;body", "", "body"],
@@ -24,8 +29,11 @@ class TerminalNotificationsTest < Test::Unit::TestCase
     "damaged text in Base64" => ["99;e=1;#{["a\xFF"].pack("m0")}", "a\uFFFD", ""]
   )
   test "notifies with" do |(command, title, body)|
-    feed("\e]#{command}\a")
-    assert_equal [[:notification, title, body]], @events
+    [["\e]#{command}\a"], "\e]#{command}\a".b.each_char].each do |chunks|
+      @terminal = build_terminal
+      chunks.each { |chunk| feed(chunk) }
+      assert_equal [[:notification, title, body]], @events
+    end
   end
 
   data("nothing" => "9;", "no text" => "9", "spaces" => "9; \n ", "a ConEmu command" => "9;1;100",
@@ -35,6 +43,11 @@ class TerminalNotificationsTest < Test::Unit::TestCase
        "OSC 99 that closes one" => "99;i=1:p=close;x", "OSC 99 with an icon" => "99;i=1:p=icon;AAAA")
   test "does not notify with" do |command|
     feed("\e]#{command}\a")
+    assert_empty @events
+  end
+
+  test "does not notify with any command of ConEmu" do
+    (1..12).each { |number| feed("\e]9;#{number}\a\e]9;#{number};\a\e]9;#{number};text\a") }
     assert_empty @events
   end
 

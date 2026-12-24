@@ -41,7 +41,9 @@ module Obentou
                 :progress
 
     # +clock+ returns seconds and never goes back, +calendar+ the time of day.
-    def initialize(cols:, rows:, history_limit: 10_000, palette: Palette.new,
+    # +local_host+ is called with the name of a computer, which any program can
+    # send, and returns whether it is this one. Without it, every name is.
+    def initialize(cols:, rows:, history_limit: 10_000, palette: Palette.new, local_host: nil,
                    clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }, calendar: -> { Time.now })
       cols = [cols, MIN_COLS].max
       rows = [rows, 1].max
@@ -51,6 +53,7 @@ module Obentou
       @palette = palette
       @clock = clock
       @calendar = calendar
+      @local_host = local_host
       @parser = @active_parser = Parser.new(self)
       @images = Graphics::Store.new
       @cell_width = 8

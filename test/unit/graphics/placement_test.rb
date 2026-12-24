@@ -278,3 +278,123 @@ class OffsetPlacementTest < Test::Unit::TestCase
     assert_same_pixels(whole, placements, moved: count) { |row, _| region.cover?(row) }
   end
 end
+
+# Images that scroll a region while they are placed, on a screen of 10x6 cells.
+class ScrollingPlacementTest < Test::Unit::TestCase
+  include TerminalHelpers
+
+  PROTOCOLS = { "sixel" => :sixel, "iTerm2" => :iterm }.freeze
+  LETTERS = "a\r\nb\r\nc\r\nd\r\ne\r\nf"
+
+  setup do
+    @terminal = build_terminal(cols: 10, rows: 6, history_limit: 20)
+    @terminal.set_cell_size(10, 20)
+    @terminal.feed(LETTERS)
+  end
+
+  def screen = @terminal.screen
+
+  # Shows an image of one column that covers so many rows. Rows count from 1, as in the sequences.
+  def show(protocol, rows, at:, col: 5)
+    height = rows * 20
+    @terminal.feed("\e[#{at};#{col + 1}H")
+    case protocol
+    when :sixel then @terminal.feed("\ePq\"1;1;10;#{height}#1~\e\\")
+    when :iterm
+      file = [Obentou::Graphics::Png.encode(10, height, "\0" * (10 * height * 4))].pack("m0")
+      @terminal.feed("\e]1337;File=inline=1:#{file}\a")
+    end
+  end
+
+  # Which row of an image each row of the screen and the history shows, by the
+  # number of the row. Images over each other fail.
+  def shown(col: 5)
+    pieces = screen.placements.select { |piece| piece.col == col }
+    rows = pieces.flat_map do |piece|
+      first = ((piece.source || [0, 0])[1] / 20.0).round
+      Array.new(piece.rows) { |index| [piece.row - screen.base + index + 1, first + index] }
+    end
+    assert_equal rows.map(&:first).uniq, rows.map(&:first), "images over each other"
+    rows.sort.to_h
+  end
+
+  def text = screen_text(@terminal).map { |row| row[0].to_s }.join(",")
+  def history = screen.history.map { |line| line.text.rstrip }
+
+  # The region, the row of the cursor, the rows of the image, where they are
+  # afterwards, the text and the history.
+  regions = {
+    "at the top" => ["1;3", 3, 2, { 2 => 0, 3 => 1 }, "b,c,,d,e,f", %w[a]],
+    "in the middle" => ["2;4", 4, 2, { 3 => 0, 4 => 1 }, "a,c,d,,e,f", []],
+    "at the bottom" => ["4;6", 6, 2, { 5 => 0, 6 => 1 }, "a,b,c,e,f,", []],
+    "at the top, taller" => ["1;3", 2, 5, { -1 => 0, 0 => 1, 1 => 2, 2 => 3, 3 => 4 }, ",,,d,e,f", %w[a b c]],
+    "in the middle, taller" => ["2;4", 3, 5, { 2 => 2, 3 => 3, 4 => 4 }, "a,,,,e,f", []],
+    "at the bottom, taller" => ["4;6", 6, 5, { 4 => 2, 5 => 3, 6 => 4 }, "a,b,c,,,", []],
+    "in the middle, from above it" => ["3;4", 1, 5, { 1 => 0, 2 => 1, 3 => 3, 4 => 4 }, "a,b,d,,e,f", []],
+    "without scrolling, from above it" => ["3;4", 1, 4, { 1 => 0, 2 => 1, 3 => 2, 4 => 3 }, "a,b,c,d,e,f", []]
+  }.freeze
+
+  data(PROTOCOLS.to_a.product(regions.to_a).to_h do |(name, protocol), (place, values)|
+    ["#{name} #{place}", [protocol, *values]]
+  end)
+  test "an image scrolls a region as text does" do |(protocol, region, row, rows, expected, letters, lost)|
+    @terminal.feed("\e[#{region}r")
+    show(protocol, rows, at: row)
+    assert_equal [expected, letters, lost], [shown, text, history]
+    assert_equal region[-1].to_i, screen.y + 1
+  end
+
+  data(PROTOCOLS)
+  test "older images scroll with their text" do |protocol|
+    show(protocol, 2, at: 3, col: 7)
+    @terminal.feed("\e[2;5r")
+    show(protocol, 3, at: 5)
+    assert_equal [{ 2 => 1 }, { 3 => 0, 4 => 1, 5 => 2 }, "a,d,e,,,f"], [shown(col: 7), shown, text]
+  end
+
+  data(PROTOCOLS)
+  test "an image does not replace those below the region that it scrolls" do |protocol|
+    show(protocol, 1, at: 5)
+    @terminal.feed("\e[2;4r")
+    show(protocol, 3, at: 4)
+    assert_equal({ 2 => 0, 3 => 1, 4 => 2, 5 => 0 }, shown)
+  end
+
+  # There is no line feed that scrolls there.
+  data(PROTOCOLS)
+  test "an image below the region ends with the screen" do |protocol|
+    @terminal.feed("\e[1;3r")
+    show(protocol, 4, at: 5)
+    assert_equal [{ 5 => 0, 6 => 1 }, "a,b,c,d,e,f", 5], [shown, text, screen.y]
+    @terminal.feed("\e[r\e[6;1H\n\n")
+    assert_equal({ 3 => 0, 4 => 1 }, shown)
+  end
+
+  videos = { "as tall as the region" => ["2;4", 4, 3], "taller than the region" => ["2;4", 4, 8],
+             "at the bottom of the screen" => ["4;6", 6, 5], "from above the region" => ["3;4", 1, 6] }.freeze
+
+  # Each picture scrolls the one before it, and covers what is left of that.
+  data(PROTOCOLS.to_a.product(videos.to_a).to_h do |(name, protocol), (place, values)|
+    ["#{name} #{place}", [protocol, *values]]
+  end)
+  test "a picture of a video replaces the one before it" do |(protocol, region, row, rows)|
+    @terminal.feed("\e[#{region}r")
+    show(protocol, rows, at: row)
+    first = shown
+    5.times do
+      show(protocol, rows, at: row)
+      assert_equal first, shown
+    end
+  end
+
+  data(PROTOCOLS)
+  test "the pictures of a video on the last row do not pile up" do |protocol|
+    @terminal = build_terminal(cols: 10, rows: 6, history_limit: 0)
+    @terminal.set_cell_size(10, 20)
+    counts = Array.new(8) do
+      show(protocol, 3, at: 6)
+      screen.placements.size
+    end
+    assert_equal [1, 2, 3], counts.uniq
+  end
+end

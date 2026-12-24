@@ -48,7 +48,7 @@ module Obentou
       @font_size = config.font_size
       @focused = true
       @blink = true
-      @blinking = true
+      @blinking = false # What begins to blink is visible first.
       @dirty = true
       @changes = 0
       @next_frame = @next_blink = 0
@@ -149,7 +149,8 @@ module Obentou
     def open_window
       @window = Window.new(width: 800, height: 500, title: TITLE, hidden: @hidden, vsync: @config.vsync)
       @renderer = Gpu::Renderer.new
-      @terminal = Terminal.new(cols: @config.columns, rows: @config.rows, history_limit: @config.history_limit)
+      @terminal = Terminal.new(cols: @config.columns, rows: @config.rows, history_limit: @config.history_limit,
+                               local_host: LocalHost.new)
       @alerts = Alerts.new(self)
       @themes = ThemeSwitch.new(@terminal) { colors_changed }
       Graphics::Decoder.fallback = Native::SdlImage.method(:decode) if Native::SdlImage.load

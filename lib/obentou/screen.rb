@@ -372,11 +372,8 @@ module Obentou
     end
 
     def scroll_into_history(count)
-      unless @placements.empty?
-        below = @base + @bottom
-        @placements.each { |placement| placement.row += count if placement.row > below }
-      end
       if @bottom < @rows - 1
+        keep_placements_below_region(count) unless @placements.empty?
         push_commands(count) if @last_command
         push_follower(count) if @follower
       end

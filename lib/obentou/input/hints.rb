@@ -15,12 +15,22 @@ module Obentou
       PATTERN_LIMIT = 0.02
 
       OCTET = /25[0-5]|2[0-4]\d|1\d\d|\d?\d/
-      IP = /(?<![\w.])(?:(?:#{OCTET})\.){3}(?:#{OCTET})(?::\d{1,5})?(?!\w|\.\w)/
+      IPV4 = /(?:(?:#{OCTET})\.){3}(?:#{OCTET})/
+      IP = /(?<![\w.])#{IPV4}(?::\d{1,5})?(?!\w|\.\w)/
+      # Of version 6. Whether it is one shows only when its parts are counted. The
+      # brackets are for the port: without one, they are around the address.
+      IPV6_PARTS = /(?=\h{0,4}:\h{0,4}:)[\h:.]++(?:%[\w-]++(?:\.[\w-]++)*+)?/
+      IPV6 = /(?<![\p{Alnum}_:.])(?:\[#{IPV6_PARTS}\]:\d{1,5}|#{IPV6_PARTS})(?![\p{Alnum}_])/
+      # What a sentence puts after an address, but not the "::" at its end.
+      IPV6_END = /(?<!\.)\.+\z|(?<!:):\z/
+      IPV6_LENGTH = 45
       HASH = /(?<![\p{Alnum}_-])(?:[0-9a-f]{64}|[0-9a-f]{7,40})(?![\p{Alnum}_-])/
       NAME = '[\p{L}\p{M}\p{N}_.@%+~\-/]'
       # Of a shell. A path that begins without it would be another one.
       VARIABLE = /\$(?:[A-Za-z_]\w*+|\{[A-Za-z_]\w*+\})/
       PATH = /(?:#{NAME}|#{VARIABLE})++(?::\d+(?::\d+)?)?/
+      # What a compiler has before a directory, as in "-I/usr/include".
+      OPTION = %r{\A-[A-Za-z](?=(?:~|\.{0,2}|#{VARIABLE})/)}
       FILE_NAME = /[^.]\.\p{L}[\p{L}\p{N}]*\z/
 
       # Labels for so many hints, the short ones first. None is the beginning of
@@ -103,13 +113,36 @@ module Obentou
           next if taken[from...to].any?
 
           taken.fill(true, from...to)
+          next unless text
+
           row, column = passage.cells(from, to).find { |cells| visible.cover?(cells[0]) }
           hints << Hint.new(label: "", kind:, text:, row:, column:, pattern:) if row
         end
       end
 
-      def candidates(passage)
+      # Yields what a hint needs, and the part of the text that it is about. A
+      # part without a hint, which has nil as its text, is not for the others.
+      def candidates(passage, &)
         passage.each_link { |from, to, link| yield :link, link, from, to if link.match?(LinkFinder::SAFE) }
+        own_candidates(passage, &)
+        LinkFinder.each_address(passage.text) { |text, from| yield :link, text, from, from + text.bytesize }
+        passage.each_match(FileAddress::PATTERN) do |from, to|
+          yield :path, FileAddress.path(passage.part(from, to)), from, to
+        end
+        computers(passage, &)
+        passage.each_match(PATH) do |from, to|
+          text = passage.part(from, to)
+          from += text.slice!(OPTION).to_s.bytesize
+          text = path(text)
+          yield :path, text, from, from + text.bytesize if text
+        end
+        passage.each_match(HASH) do |from, to|
+          text = passage.part(from, to)
+          yield :hash, text, from, to if text.match?(/\d/) && text.match?(/[a-f]/)
+        end
+      end
+
+      def own_candidates(passage)
         @patterns.select! do |pattern, limited|
           passage.each_match(limited, limit: PATTERN_LIMIT) do |from, to|
             yield :pattern, passage.part(from, to), from, to, pattern
@@ -118,16 +151,27 @@ module Obentou
         rescue Regexp::TimeoutError, EncodingError
           false # It would be as slow with the next line.
         end
-        LinkFinder.each_address(passage.text) { |text, from| yield :link, text, from, from + text.bytesize }
+      end
+
+      # An address of version 6 can have one of version 4 in it.
+      def computers(passage)
+        passage.each_match(IPV6) do |from, to|
+          text = passage.part(from, to).sub(IPV6_END, "")
+          yield :ip, text, from, from + text.bytesize if ipv6?(text)
+        end
         passage.each_match(IP) { |from, to| yield :ip, passage.part(from, to), from, to }
-        passage.each_match(PATH) do |from, to|
-          text = path(passage.part(from, to))
-          yield :path, text, from, from + text.bytesize if text
-        end
-        passage.each_match(HASH) do |from, to|
-          text = passage.part(from, to)
-          yield :hash, text, from, to if text.match?(/\d/) && text.match?(/[a-f]/)
-        end
+      end
+
+      # Eight groups of digits, or fewer with a "::". Names in programs have "::"
+      # too, but seldom a digit.
+      def ipv6?(text)
+        address = text[/[\h:.]+/]
+        return false if address.length > IPV6_LENGTH || !address.match?(/\d/)
+
+        # The last two groups can be written as an address of version 4.
+        first, last, more = address.sub(/(?<=:)#{IPV4}\z/o, "0:0").split("::", -1)
+        groups = [first, *last].flat_map { |part| part.split(":", -1) }
+        groups.all?(/\A\h{1,4}\z/) && more.nil? && (last ? groups.size < 8 : groups.size == 8)
       end
 
       # A word is a path when it has a slash, or the number of a line.

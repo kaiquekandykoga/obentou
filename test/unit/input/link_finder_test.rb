@@ -76,6 +76,41 @@ class LinkFinderTest < Test::Unit::TestCase
     assert_equal "http://[::1]:80/", link_at("see http://[::1]:80/.", 6)
   end
 
+  data(
+    "a picture that is a link" => ["[![img](https://a.b/i.png)](https://c.d/e)", %w[https://a.b/i.png https://c.d/e]],
+    "a list" => ["[a](https://a.b/c_(d)),[b](ftp://c.d/é),{https://e.f}", %w[https://a.b/c_(d) ftp://c.d/é https://e.f]],
+    "without a second address" => ["https://a.b/c)](d)", ["https://a.b/c)](d)"]],
+    "without an opening bracket" => ["https://a.b/c)https://d.e", %w[https://a.b/c)https://d.e]],
+    "an address in another one" => ["https://web.archive.org/web/2020/https://a.b/c",
+                                    %w[https://web.archive.org/web/2020/https://a.b/c]],
+    "one in brackets" => ["(https://a.b/?u=(https://c.d))", %w[https://a.b/?u=(https://c.d)]],
+    "a bracket after one in another one" => ["https://a.b/https://c.d)", %w[https://a.b/https://c.d]]
+  )
+  test "tells addresses without a space between them apart" do |(text, addresses)|
+    found = []
+    Obentou::Input::LinkFinder.each_address(text) do |address, from|
+      assert_equal address, text.byteslice(from, address.bytesize)
+      found << address
+    end
+    assert_equal addresses, found
+  end
+
+  test "a click finds the one of two addresses that is under the mouse" do
+    text = "[![img](https://a.b/i.png)](https://c.d/e)"
+    found = [24, 26, 29].map { |x| link_at(text, x) }
+    assert_equal ["https://a.b/i.png", nil, "https://c.d/e"], found
+  end
+
+  # The time limit is far above what it needs, for slow computers.
+  test "a long line of addresses takes no long time" do
+    ["https://a)(", "https://é)(", "https://a", ")(", "https://a)", "(https://a"].each do |part|
+      text = "https://a#{part * 20_000}(https://b"
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      Obentou::Input::LinkFinder.each_address(text) { nil }
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2, part
+    end
+  end
+
   test "ignores hyperlinks that would do more than open a page" do
     assert_nil link_at("\e]8;;file:///bin/sh\alink\e]8;;\a", 1)
     assert_nil link_at("\e]8;;javascript:x\alink\e]8;;\a", 1)

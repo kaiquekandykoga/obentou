@@ -67,7 +67,7 @@ class AppTest < Test::Unit::TestCase
   test "saves a screenshot" do
     Dir.mktmpdir do |directory|
       path = File.join(directory, "shot.png")
-      run_app("/bin/sh", "-c", "printf '\\033[41m\\033[2J'; sleep 0.5") do |config|
+      run_app("/bin/sh", "-c", "printf '\\033[?25l\\033[41m\\033[2J'; sleep 0.5") do |config|
         config.on(:start) do |terminal|
           terminal.after(0.3) { terminal.screenshot(path) }
         end
@@ -357,6 +357,18 @@ class AppInputTest < Test::Unit::TestCase
       end
     end
     assert_equal [true] * 4, cursors
+  end
+
+  test "the cursor is there at the start" do
+    cursors = []
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        record_cursors(cursors)
+        [0, 0.4, 0.6].each { |time| output_at(time, "x") }
+        terminal.quit
+      end
+    end
+    assert_equal [true, true, false], cursors
   end
 
   test "a key that waits for its text is sent without one" do
@@ -1037,6 +1049,20 @@ class AppListsTest < Test::Unit::TestCase
     assert_equal [1, ["lunch time"] * 2], [before, after]
   end
 
+  # A shell on another computer tells its directory too, through ssh.
+  test "takes the directory of this computer only" do
+    seen = []
+    run_app("/bin/cat") do |config|
+      config.on(:cwd) { |terminal, _| seen << terminal.cwd }
+      config.on(:start) do |terminal|
+        names = ["", "no-such-computer-of-obentou", Etc.uname[:nodename]]
+        names.each_with_index { |name, index| output_at(index, "\e]7;file://#{name}/lunch#{index}\a") }
+        terminal.quit
+      end
+    end
+    assert_equal %w[/lunch0 /lunch2], seen
+  end
+
   test "hooks get the commands that start and end" do
     seen = []
     alerts = []
@@ -1193,7 +1219,7 @@ class AppStatusBarTest < Test::Unit::TestCase
         round_at(0)
         time = 0
         {
-          nothing: "", text: "x" * 100, title: "\e]2;lunch\a", cwd: "\e]7;file://h/tmp\a",
+          nothing: "", text: "x" * 100, title: "\e]2;lunch\a", cwd: "\e]7;file:///tmp\a",
           start: "\e]133;A\a$ \e]133;B\ax\r\n\e]133;C\a", finish: "\e]133;D;0\a", many: "\e]2;a\a\e]2;b\a\e]2;c\a",
           focus: [[:focus, false]], size: -> { terminal.font_size += 20 }, theme: -> { terminal.theme = :gruvbox }
         }.each do |name, change|

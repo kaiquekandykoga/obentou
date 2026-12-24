@@ -172,6 +172,22 @@ class ListDialogTest < Test::Unit::TestCase
     assert_equal [:quit], @app.bound
   end
 
+  # Ctrl+Shift+R reloads the configuration on Linux.
+  test "keys with Ctrl and Shift are other chords than those with Ctrl alone, in the search too" do
+    choose(%w[apple banana])
+    type("an")
+    press("ctrl+shift+u")
+    assert_equal "Fruits: an   1 of 2", bar.first
+    @input.search
+    type("an")
+    press("ctrl+shift+r")
+    press("ctrl+shift+u")
+    assert_match(/\AFind: an\b/, bar.first)
+    press("ctrl+r")
+    press("ctrl+u")
+    assert_equal ["Find regexp: ", 13], bar
+  end
+
   test "a long or dirty text is cut and cleaned" do
     choose(["a\e[31m\nb", "x" * 5000, "\xFFz"], title: "A\nB")
     assert_equal ["a [31m b", 300, "\uFFFDz"], [shown[0], shown[1].length, shown[2]]

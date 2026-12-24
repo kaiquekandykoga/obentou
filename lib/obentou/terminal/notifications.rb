@@ -14,8 +14,9 @@ module Obentou
       # Bytes of a part that count: enough for the longest body in Base64.
       PART_LIMIT = 8192
 
-      # OSC 9 also has the commands of ConEmu, which begin with a number.
-      CONEMU_COMMAND = /\A\d+(?:;|\z)/
+      # OSC 9 also has the commands of ConEmu, which begin with a number. It only
+      # documents 1 to 12, so any other number is the text of a notification.
+      CONEMU_COMMAND = /\A(?:[1-9]|1[0-2])(?:;|\z)/
       PROGRESS = /\A4;([0-4])(?:;(\d*))?\z/
       PROGRESS_STATES = { "1" => :normal, "2" => :error, "3" => :indeterminate, "4" => :paused }.freeze
       MAX_DIGITS = 9

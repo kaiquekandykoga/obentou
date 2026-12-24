@@ -46,7 +46,7 @@ module Obentou
       @app.ask(:paste, "#{question}  return: paste   escape: cancel") { send_paste(text) }
     end
 
-    def paste_path(path) = paste("#{path.valid_encoding? ? Shellwords.escape(path) : quote_bytes(path.b)} ")
+    def paste_path(path) = paste("#{quote_path(path)} ")
 
     # -- The screen --------------------------------------------------------
 
@@ -245,7 +245,23 @@ module Obentou
     end
 
     # Shellwords only knows valid text, but the name of a file can be any bytes.
-    def quote_bytes(bytes) = "'#{bytes.gsub("'", "'\\\\''")}'"
+    def quote_path(path)
+      return quote_controls(path) if path.scrub.match?(/[[:cntrl:]]/)
+
+      path.valid_encoding? ? Shellwords.escape(path) : "'#{path.b.gsub("'", "'\\\\''")}'"
+    end
+
+    # A control character in the name of a file would do something, and pasting
+    # removes it. zsh, bash and ksh read codes instead. They also know "!" as a
+    # command, in some kinds of quotes.
+    def quote_controls(path)
+      quoted = path.each_char.map do |char|
+        next char.sub(/[\\']/) { |sign| "\\#{sign}" } if char.valid_encoding? && !char.match?(/[[:cntrl:]!]/)
+
+        char.bytes.map { |byte| format("\\%03o", byte) }.join
+      end
+      "$'#{quoted.join}'"
+    end
 
     def screen = @app.terminal.screen
 

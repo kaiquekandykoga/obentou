@@ -163,8 +163,9 @@ module Obentou
       @timers = []
       @hints = {}
       @commands = {}
-      @bindings = {}
-      COMMON_BINDINGS.merge(Platform.macos? ? MACOS_BINDINGS : OTHER_BINDINGS).each { |chord, name| bind(chord, name) }
+      @bindings = COMMON_BINDINGS.merge(Platform.macos? ? MACOS_BINDINGS : OTHER_BINDINGS)
+                                 .transform_keys { |chord| Input::KeyPress.parse(chord) }
+      @own_chords = {} # The ones that the user has bound.
     end
 
     # -- Settings ----------------------------------------------------------
@@ -300,20 +301,29 @@ module Obentou
     # Runs an action of Api::ACTIONS, or a block, when a chord is pressed.
     def bind(chord, action = nil, &block)
       action ||= block or raise ArgumentError, "bind needs an action or a block"
-      @bindings[Input::KeyPress.parse(chord)] = action.respond_to?(:call) ? action : named_action(action)
+      press = Input::KeyPress.parse(chord)
+      @bindings[press] = action.respond_to?(:call) ? action : named_action(action)
+      @own_chords[press] = true
     end
 
-    def unbind(chord) = @bindings.delete(Input::KeyPress.parse(chord))
+    def unbind(chord)
+      press = Input::KeyPress.parse(chord)
+      @own_chords.delete(press)
+      @bindings.delete(press)
+    end
 
-    # A chord can have the sign that Shift gives, as "ctrl+?" does. "+" has
-    # bindings of its own for both keys, so that each can be removed.
+    # A chord can have the sign that Shift gives, as "ctrl+?" does. The default
+    # bindings have "+" and the keys that give it on their own, so that each can
+    # be removed: only a "+" that the user has bound stands for the others too.
     def binding_for(press)
       press = press.with(right_alt: false)
       sign = press.character
-      return @bindings[press] if @bindings.key?(press) || [press.key, "+"].include?(sign)
+      return @bindings[press] if @bindings.key?(press) || sign == press.key
 
       with_sign = press.with(key: sign)
-      @bindings[with_sign] || @bindings[with_sign.with(modifiers: press.modifiers ^ Input::KeyPress::SHIFT)]
+      chords = [with_sign, with_sign.with(modifiers: press.modifiers ^ Input::KeyPress::SHIFT)]
+      known = sign == "+" ? @own_chords : @bindings
+      @bindings[chords.find { |chord| known.key?(chord) }]
     end
 
     # Finds more on the screen for the hints. The block gets the terminal and the

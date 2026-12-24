@@ -141,6 +141,14 @@ class KeyPressTest < Test::Unit::TestCase
     assert_equal [64, 128], [KeyPress::CAPS_LOCK, KeyPress::NUM_LOCK]
   end
 
+  # Its keys have one sign each: Shift gives no other one.
+  test "shift gives a key of the keypad no other character" do
+    press = ->(scancode, state) { KeyPress.from_sdl((1 << 30) | scancode, state, platform: :macos) }
+    keypad = [89, 84, 103].map { |scancode| press.call(scancode, 1).character }
+    assert_equal ["1", "/", "="], keypad
+    assert_equal ["!", "?"], [KeyPress.parse("shift+1"), KeyPress.parse("shift+/")].map(&:character)
+  end
+
   test "tells the keypad from the other keys" do
     assert_true KeyPress.from_sdl((1 << 30) | 88, 0).keypad
     assert_true KeyPress.from_sdl((1 << 30) | 92, 0, platform: :linux).keypad

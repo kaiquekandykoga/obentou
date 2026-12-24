@@ -43,6 +43,11 @@ module Obentou
         super
       end
 
+      # Chooses another entry, but does not go around at the ends.
+      def move(distance)
+        @chosen = (@chosen + distance).clamp(0, [@matches.size - 1, 0].max)
+      end
+
       # The visible entries as in Gpu::View.
       def list
         scroll
@@ -59,9 +64,6 @@ module Obentou
       # The bar needs a row too.
       def rows = [ROWS, @terminal.rows - 1].min
 
-      # With Shift, these are other chords.
-      def control?(press) = press.ctrl? && !press.shift?
-
       def change(query)
         super
         show_matches
@@ -77,9 +79,7 @@ module Obentou
         @chosen = (@chosen + step) % @matches.size if @matches.any?
       end
 
-      def turn_page(direction)
-        @chosen = (@chosen + (direction * [rows, 1].max)).clamp(0, [@matches.size - 1, 0].max)
-      end
+      def turn_page(direction) = move(direction * [rows, 1].max)
 
       # The chosen entry is always visible, and no row stays empty that could show one.
       def scroll

@@ -131,17 +131,6 @@ class ApiTest < Test::Unit::TestCase
     assert_empty @app.sent
   end
 
-  test "pastes the path of a file for a shell" do
-    @api.paste_path("/tmp/my café.txt")
-    assert_equal "/tmp/my\\ caf\\é.txt ", @app.sent
-  end
-
-  test "pastes the path of a file whose name is not UTF-8" do
-    path = "/tmp/it's caf\xE9 $HOME é.txt"
-    @api.paste_path(path)
-    assert_equal path.b, IO.popen(["/bin/sh", "-c", "printf %s #{@app.sent}".b], &:read).b
-  end
-
   test "pastes text that is not UTF-8" do
     @api.paste("caf\xE9\n\e")
     assert_equal "caf\xE9\r".b, @app.sent.b
@@ -544,5 +533,43 @@ class ApiCommandsTest < Test::Unit::TestCase
     @terminal.feed("\e]133;A\a$ \e]133;B\aa\r\n\e]133;C\aa1\r\na2\r\na3\r\n\e]133;D;0\a")
     @terminal.feed("\e]133;A\a$ \e]133;B\ab\r\n\e]133;C\ab1\r\nb2 long line that wraps\r\n\e]133;D;1\a")
     @terminal.feed("\e]133;A\a$ \e]133;B\a")
+  end
+end
+
+# The name of a file can have any character, and the shell has to read it as it is.
+class ApiPathTest < Test::Unit::TestCase
+  setup do
+    @app = ApiTest::FakeApp.new(Obentou::Terminal.new(cols: 20, rows: 3))
+    @api = Obentou::Api.new(@app)
+  end
+
+  test "pastes the path of a file for a shell" do
+    @api.paste_path("/tmp/my café.txt")
+    assert_equal "/tmp/my\\ caf\\é.txt ", @app.sent
+  end
+
+  test "pastes the path of a file whose name is not UTF-8" do
+    path = "/tmp/it's caf\xE9 $HOME é.txt"
+    [path, path.b].each do |name|
+      @app.sent.clear
+      @api.paste_path(name)
+      assert_equal path.b, IO.popen(["/bin/sh", "-c", "printf %s #{@app.sent}".b], &:read).b
+    end
+  end
+
+  data("a return" => ["/tmp/Icon\r", "$'/tmp/Icon\\015' "], "an escape" => ["a\eb", "$'a\\033b' "],
+       "the second kind" => ["é\u0085b", "$'é\\302\\205b' "], "white space" => ["a\t1\nb", "$'a\\0111\\012b' "],
+       "a delete and quotes" => ["it's \\ \"$HOME\"\x7F", "$'it\\'s \\\\ \"$HOME\"\\177' "],
+       "the sign of the history" => ["a!b\r", "$'a\\041b\\015' "],
+       "bytes that are no text too" => ["caf\xE9 é\r\u0085\x85", "$'caf\\351 é\\015\\302\\205\\205' "])
+  test "pastes the path of a file with control characters as codes:" do |(path, pasted)|
+    @api.paste_path(path)
+    assert_equal pasted, @app.sent
+    %w[bash zsh ksh].each do |shell|
+      written = IO.popen([shell, "-c", "printf %s #{@app.sent}"], &:read)
+      assert_equal path.b, written.b, shell
+    rescue Errno::ENOENT
+      next # Not every system has all of them.
+    end
   end
 end

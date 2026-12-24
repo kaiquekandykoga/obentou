@@ -166,11 +166,96 @@ class TerminalImageTextTest < Test::Unit::TestCase
     assert_equal ["", "", *WHOLE, ""], covered
   end
 
+  # 16 x 24 pixels: 4 columns and 4 rows.
+  TALL_SIXEL = "\ePq#1;2;100;0;0#{["#1!16~"] * 4 * "-"}\e\\".freeze
+  TALL_KITTY = KITTY_STAYS.sub("r=2", "r=4").freeze
+
+  # Which row of an image each row of the screen shows.
+  def shown_rows
+    placements.each_with_object(Array.new(@terminal.rows)) do |placement, shown|
+      first = placement.source ? (placement.source[1] / CELL_HEIGHT).round : 0
+      placement.rows.times do |index|
+        row = placement.row - @terminal.screen.base + index
+        next unless row.between?(0, shown.size - 1)
+
+        assert_nil shown[row], "images over each other"
+        shown[row] = first + index
+      end
+    end
+  end
+
+  # The image is on the rows 2 to 5 of 6.
+  data(
+    "a line feed at the top" => ["\e[1;3r\e[3;1H\n", [0, 1, nil, 2, 3, nil]],
+    "a scroll at the top" => ["\e[1;3r\e[S", [0, 1, nil, 2, 3, nil]],
+    "a longer scroll at the top" => ["\e[1;3r\e[2S", [1, nil, nil, 2, 3, nil]],
+    "deleted lines at the top" => ["\e[1;3r\e[1;1H\e[M", [0, 1, nil, 2, 3, nil]],
+    "a scroll at the top over all its rows" => ["\e[1;5r\e[S", [0, 1, 2, 3, nil, nil]],
+    "a scroll at the top over its first row" => ["\e[1;2r\e[S", [0, nil, 1, 2, 3, nil]],
+    "a line feed in the middle" => ["\e[3;4r\e[4;1H\n", [nil, 0, 2, nil, 3, nil]],
+    "a scroll in the middle" => ["\e[3;4r\e[S", [nil, 0, 2, nil, 3, nil]],
+    "a scroll in the middle of all lines" => ["\e[3;4r\e[99S", [nil, 0, nil, nil, 3, nil]],
+    "deleted lines in the middle" => ["\e[3;4r\e[3;1H\e[M", [nil, 0, 2, nil, 3, nil]],
+    "a scroll over the lower margin" => ["\e[2;3r\e[S", [nil, 1, nil, 2, 3, nil]],
+    "a line feed at the bottom" => ["\e[4;6r\e[6;1H\n", [nil, 0, 1, 3, nil, nil]],
+    "a scroll at the bottom" => ["\e[4;6r\e[S", [nil, 0, 1, 3, nil, nil]],
+    "deleted lines at the bottom" => ["\e[4;6r\e[4;1H\e[M", [nil, 0, 1, 3, nil, nil]],
+    "a scroll down at the top" => ["\e[1;3r\e[T", [nil, nil, 0, 2, 3, nil]],
+    "inserted lines at the top" => ["\e[1;3r\e[1;1H\e[L", [nil, nil, 0, 2, 3, nil]],
+    "a scroll down in the middle" => ["\e[3;4r\e[T", [nil, 0, nil, 1, 3, nil]],
+    "inserted lines in the middle" => ["\e[3;4r\e[3;1H\e[L", [nil, 0, nil, 1, 3, nil]],
+    "a scroll down at the bottom" => ["\e[4;6r\e[T", [nil, 0, 1, nil, 2, 3]]
+  )
+  test "the rows of an image stay or move like text with" do |(text, expected)|
+    [[text], text.chars].each do |chunks|
+      @terminal = build_image_terminal(rows: 6)
+      feed("\e[2;1H#{TALL_SIXEL}")
+      chunks.each { |chunk| feed(chunk) }
+      assert_equal expected, shown_rows
+    end
+  end
+
+  test "the rows of an image that leave a region at the top go to the history" do
+    @terminal = build_image_terminal(rows: 6)
+    feed("\e[2;1H#{TALL_SIXEL}\e[1;3r\e[2S")
+    pieces = placements.map { |placement| [placement.row - @terminal.screen.base, placement.rows] }
+    assert_equal [[-1, 2], [3, 2]], pieces.sort
+  end
+
+  data("at the top" => ["1;3", ["####"] * 4], "in the middle" => ["3;4", ["", *["####"] * 4]],
+       "over its lower rows" => ["1;5", ["####"] * 4])
+  test "a kitty image stays whole when a region scrolls" do |(region, expected)|
+    @terminal = build_image_terminal(rows: 6)
+    feed("\e[2;1H#{TALL_KITTY}\e[#{region}r\e[S")
+    assert_equal expected, covered.first(expected.size)
+    assert_equal([4], placements.map(&:rows))
+  end
+
+  test "a region at the top cannot cut images into too many pieces" do
+    @terminal = build_image_terminal(cols: 600, rows: 4)
+    600.times { |x| feed("\e[2;#{x + 1}H\ePq#1~-~\e\\") }
+    assert_equal 600, placements.size
+    feed("\e[1;2r\e[S")
+    assert_equal Obentou::Screen::PLACEMENT_COUNT_LIMIT, placements.size
+  end
+
   test "text that is inserted takes only its own cells" do
     feed("abc\e[H#{SIXEL}\e[4h\e[1;2Hx")
     assert_equal ["# ##", "####"], covered.first(2)
     feed("\e[1;3H弁")
     assert_equal ["#", "####"], covered.first(2)
+  end
+
+  # As in xterm, only what draws or clears cells cuts an image. Inserting and
+  # deleting characters moves the text, but never the image: this is no bug.
+  data("sixel" => SIXEL, "iTerm2" => ITERM)
+  test "an image stays where it is when characters are inserted and deleted" do |image|
+    ["\e[1;1H\e[3@", "\e[1;1H\e[3P", "\e[1;5H\e[2@", "\e[1;5H\e[99P"].each do |edit|
+      @terminal = build_image_terminal
+      feed("\e[1;4H#{image}#{edit}")
+      assert_equal ["   ####", "   ####"], covered.first(2), edit.inspect
+      assert_equal 1, placements.size
+    end
   end
 
   data("long text" => "abcdefgh", "one character" => "a", "wide character" => "弁")

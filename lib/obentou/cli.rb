@@ -5,12 +5,22 @@ require "optparse"
 module Obentou
   # The command line.
   class Cli
+    # XML can be anything: its first element has to be a picture. Each part that
+    # can come before it is read once, whatever follows.
+    SVG = %r{(?:\xEF\xBB\xBF)?(?>
+      \s+ | <\?.*?\?> | <!--.*?--> | <!DOCTYPE\s[^\[>]*+(?:\[.*?\]\s*+)?>
+    )*+<(?:[\w.-]++:)?svg[\s/>]}mnx
+    # Text can begin with "P1" too, but after it a picture has its width, or the
+    # name of a value.
+    NETPBM = /P[1-6]\s(?:\s|\#[^\r\n]*+[\r\n])*+\d++\s | P7\r?\n\s*+(?:\#|WIDTH|HEIGHT|DEPTH|MAXVAL|TUPLTYPE)/nx
     # What pictures begin with. The terminal can be on another computer, and
     # show more of them than this one can read.
     PICTURE = /\A(?:
       \x89PNG | GIF8[79]a | \xFF\xD8\xFF | BM | RIFF.{4}WEBP | II\*\x00 | MM\x00\* | .{4}ftyp(?:avi[fs]|hei[cx]|mif1) |
-      \xFF\x0A | \x00{3}\x0CJXL | P[1-7]\s | qoif | \x00\x00\x01\x00 | \s*<(?:\?xml|!DOCTYPE\ssvg|svg)
+      \xFF\x0A | \x00{3}\x0CJXL | qoif | \x00\x00\x01\x00 | #{NETPBM} | #{SVG}
     )/mnx
+    # So many bytes are enough to know a picture.
+    BEGINNING = 64 * 1024
     # The terminal ignores longer sequences. Base64 needs four bytes for three,
     # and there is something before it.
     IMAGE_LIMIT = (Parser::STRING_LIMIT - 1024) / 4 * 3
@@ -313,7 +323,7 @@ module Obentou
     end
 
     def picture?(data)
-      data.match?(PICTURE) || (Native::SdlImage.load && !Native::SdlImage.decode(data).nil?)
+      data.byteslice(0, BEGINNING).match?(PICTURE) || (Native::SdlImage.load && !Native::SdlImage.decode(data).nil?)
     rescue Graphics::DecodeError
       false
     end

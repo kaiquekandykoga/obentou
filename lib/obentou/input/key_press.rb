@@ -164,8 +164,8 @@ module Obentou
       def silent? = SILENT_KEYS.include?(key)
 
       # What the key types on a US keyboard, if it is no named key. The capital
-      # of "ß" would be two letters.
-      def character = shift? && key.is_a?(String) ? self.class.shifted(key) : key
+      # of "ß" would be two letters, and the keypad has no other signs.
+      def character = shift? && !keypad && key.is_a?(String) ? self.class.shifted(key) : key
 
       def shift? = modifiers.anybits?(SHIFT)
       def alt? = modifiers.anybits?(ALT)

@@ -76,7 +76,10 @@ module Obentou
         return if lines.zero?
 
         @wheel -= lines.fdiv(WHEEL_LINES)
-        follow_viewport { scroll(lines) }
+        return follow_viewport { scroll(lines) } unless over_list?
+
+        @controller.dialog.move(-lines)
+        @app.redraw
       end
 
       # Another text is under the mouse after the block scrolled.
@@ -123,6 +126,14 @@ module Obentou
         dialog = @controller.dialog or return false
         rows = dialog.list.size + (dialog.bar ? 1 : 0)
         @last_cell[1] >= terminal.rows - rows
+      end
+
+      # Whether the list of a dialog is under the mouse, which can have been still
+      # since the start. The bar is below it.
+      def over_list?
+        size = @controller.list.size
+        bar = terminal.rows - 1
+        !@last_cell.nil? && @last_cell[1].between?(bar - size, bar - 1)
       end
 
       # Shift keeps the mouse for the terminal, as in other terminals. So does

@@ -32,7 +32,7 @@ module Obentou
         last = @base + rows.max
         @placements = @placements.flat_map do |placement|
           next placement unless placement.covers?(first..last)
-          next [rows_of(placement, 0, first - 1), rows_of(placement, last + 1)].compact if placement.erasable
+          next beside(placement, first, last) if placement.erasable
 
           kitty && !shown_beside?(placement, first, last) ? [] : placement
         end
@@ -54,9 +54,10 @@ module Obentou
         @placements = @placements.flat_map do |placement|
           next placement unless placement.covers?(first..last)
 
-          # An image that is placed at the lower margin reaches over it until it
-          # has scrolled the region.
-          move_rows(placement, first, count.negative? ? Float::INFINITY : last, count)
+          # A kitty image that is placed at the lower margin reaches over it until
+          # it has scrolled the region. Erasable ones are placed after that.
+          reaching = count.negative? && !placement.erasable
+          move_rows(placement, first, reaching ? Float::INFINITY : last, count)
         end
         limit_pieces
       end
@@ -64,23 +65,38 @@ module Obentou
       # As kitty says, only an image that is completely between the margins moves.
       # An erasable one is like text: each of its rows moves or stays.
       def move_rows(placement, first, last, count)
-        moving = rows_of(placement, first, last)
+        moving = placement.part_on(first, last)
         return placement unless placement.erasable || moving.equal?(placement)
 
-        staying = [rows_of(placement, 0, first - 1), rows_of(placement, last + 1)]
-        if moving
-          moving.row += count
-          moving = rows_of(moving, first, last)
-        end
-        [staying[0], moving, staying[1]].compact
+        staying = beside(placement, first, last)
+        return staying unless moving
+
+        moving.row += count
+        [*staying, moving.part_on(first, last)].compact
       end
 
-      # The part of an image on the absolute lines from +first+ to +last+, or nil.
-      def rows_of(placement, first, last = Float::INFINITY)
-        [first - 1, last + 1].reduce(placement) do |part, line|
-          part&.without(line, part.col, part.cols)&.find { |piece| piece.row.between?(first, last) }
-        end
+      # The parts of an image above and below some absolute lines.
+      def beside(placement, first, last)
+        [placement.part_on(0, first - 1), placement.part_on(last + 1, Float::INFINITY)].compact
       end
+
+      # Moves what is below a region at the top of the screen down by +count+
+      # lines, before the region goes into the history and the screen follows it:
+      # so it stays where it is shown. Kitty images are not cut.
+      def keep_placements_below_region(count)
+        below = @base + @bottom + 1
+        if @placements.any? { |placement| crosses?(placement, below) }
+          @placements = @placements.flat_map do |placement|
+            next placement unless crosses?(placement, below)
+
+            [placement.part_on(0, below - 1), placement.part_on(below, Float::INFINITY)].compact
+          end
+          limit_pieces
+        end
+        @placements.each { |placement| placement.row += count if placement.row >= below }
+      end
+
+      def crosses?(placement, line) = placement.erasable && placement.row < line && placement.last_row >= line
 
       def limit_pieces
         drop_lost_placements
