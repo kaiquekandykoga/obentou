@@ -114,3 +114,84 @@ class PointerTest < Test::Unit::TestCase
     assert_true @input.selection.empty?
   end
 end
+
+# A wheel that goes to the sides, and one that the system turns there.
+class SidewaysWheelTest < Test::Unit::TestCase
+  SHIFT = Obentou::Input::KeyPress::SHIFT
+
+  setup do
+    @terminal = Obentou::Terminal.new(cols: 20, rows: 4)
+    @app = ControllerFakes::FakeApp.new(@terminal, Obentou::Config.new)
+    @input = Obentou::Input::Controller.new(@app)
+    @terminal.feed((1..30).to_a.join("\r\n"))
+  end
+
+  def offset = @terminal.screen.scroll_offset
+  def take_sent = @app.sent.dup.tap { @app.sent.clear }
+
+  def on_platform(name)
+    platform = Obentou::Platform
+    current = platform.current
+    platform.instance_variable_set(:@current, name)
+    yield
+  ensure
+    platform.instance_variable_set(:@current, current)
+  end
+
+  test "a program that wants the mouse hears of it, a step at a time" do
+    @terminal.feed("\e[?1000h\e[?1006h")
+    @input.wheel(0.0, 0, 1.0)
+    @input.wheel(0.0, 0, -2.0)
+    assert_equal "\e[<67;1;1M#{"\e[<66;1;1M" * 2}", take_sent
+    @input.wheel(0.0, 0, 0.5)
+    assert_empty take_sent
+    @input.wheel(0.0, 0, 0.5)
+    assert_equal "\e[<67;1;1M", take_sent
+    @input.wheel(0.0, 0, 0.75)
+    @input.wheel(0.0, 0, -0.5)
+    @input.wheel(0.0, 0, -0.5)
+    assert_equal "\e[<66;1;1M", take_sent
+  end
+
+  test "only the larger distance of an event counts, and each direction has its own rest" do
+    @terminal.feed("\e[?1000h\e[?1006h")
+    @input.wheel(0.5, 0, 0.25)
+    @input.wheel(-0.25, 0, 0.5)
+    assert_empty take_sent
+    @input.wheel(0.5, 0, -0.25)
+    assert_equal "\e[<64;1;1M", take_sent
+    @input.wheel(0.25, 0, 0.5)
+    assert_equal "\e[<67;1;1M", take_sent
+    @input.wheel(1.0, 0, 1.0)
+    assert_equal "\e[<64;1;1M", take_sent
+  end
+
+  test "it does nothing when no program wants it" do
+    { macos: [0], linux: [0, SHIFT] }.each do |platform, states|
+      states.each do |modifiers|
+        on_platform(platform) { 3.times { @input.wheel(0.0, modifiers, -1.0) } }
+        assert_equal [0, ""], [offset, @app.sent], "#{platform} #{modifiers}"
+      end
+    end
+  end
+
+  test "it leaves the rest of the vertical one alone" do
+    @input.wheel(0.2, 0)
+    @input.wheel(-0.1, 0, -1.0)
+    @input.wheel(0.2, 0)
+    assert_equal 1, offset
+  end
+
+  # There, Shift turns the wheel of a mouse sideways.
+  test "on a Mac, the wheel scrolls with Shift too" do
+    on_platform(:macos) do
+      ["", "\e[?1000h\e[?1006h"].each do |mode|
+        @terminal.feed(mode)
+        @input.wheel(0.0, SHIFT, -1.0)
+        assert_equal 3, offset
+        @input.wheel(0.0, SHIFT, 1.0)
+        assert_equal [0, ""], [offset, @app.sent]
+      end
+    end
+  end
+end

@@ -21,7 +21,7 @@ module Obentou
 
       def key(press, repeated: false)
         super
-        if press.key == :backspace then change(@offered ? "" : @query.sub(/\X\z/, ""))
+        if press.key == :backspace then change(@offered ? "" : without_last(@query))
         elsif press.key == "u" && press.ctrl? then change("")
         end
         !press.key.is_a?(String) || press.ctrl? || press.super?
@@ -29,7 +29,7 @@ module Obentou
 
       def text(text)
         text = clean(text)
-        change((@offered ? text : @query + text)[0, LIMIT]) unless text.empty?
+        change(shorten(@offered ? text : @query + text)) unless text.empty?
       end
 
       def paste(text) = text(text.dup.force_encoding(Encoding::UTF_8).scrub.strip)
@@ -52,6 +52,12 @@ module Obentou
         @offered = false
         @query = query
       end
+
+      # The first character that is too much can belong to the ones before it.
+      def shorten(text) = text.length > LIMIT ? without_last(text[0, LIMIT + 1]) : text
+
+      # Clusters are counted from the start: two letters of three can be a flag.
+      def without_last(text) = text.delete_suffix(text.grapheme_clusters.last.to_s)
 
       def clean(text) = text.scrub("").gsub(/[[:cntrl:]]+/, " ")
     end

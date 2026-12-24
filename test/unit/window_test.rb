@@ -13,8 +13,8 @@ class WindowEventTest < Test::Unit::TestCase
   FLIPPED = 1
 
   # An SDL_MouseWheelEvent.
-  def wheel(steps, precise, direction)
-    event = [Obentou::Window::MOUSE_WHEEL, 0, 1, 0, 0, steps, direction, 0.0, precise].pack("L4l2Lf2")
+  def wheel(steps, precise, direction, right: 0, precise_right: 0.0)
+    event = [Obentou::Window::MOUSE_WHEEL, 0, 1, 0, right, steps, direction, precise_right, precise].pack("L4l2Lf2")
     Translator.new.translate(event.ljust(Obentou::Window::EVENT_SIZE, "\0"))
   end
 
@@ -22,6 +22,16 @@ class WindowEventTest < Test::Unit::TestCase
   test "reports the wheel in the direction that the user chose" do |(steps, precise, expected)|
     assert_equal [:wheel, expected], wheel(steps, precise, NORMAL)
     assert_equal [:wheel, expected], wheel(steps, precise, FLIPPED)
+  end
+
+  data("only to the right" => [0, 0.0, 1, 0.5, [:wheel, 0.0, 0.5]],
+       "only to the left" => [0, 0.0, -1, -0.25, [:wheel, 0.0, -0.25]],
+       "less than a step" => [0, 0.0, 0, 0.25, [:wheel, 0.0, 0.25]],
+       "both" => [-1, -0.5, 2, 1.5, [:wheel, -0.5, 1.5]],
+       "whole steps" => [3, 0.0, -2, 0.0, [:wheel, 3.0, -2.0]])
+  test "reports the horizontal wheel" do |(steps, precise, right, precise_right, expected)|
+    assert_equal expected, wheel(steps, precise, NORMAL, right:, precise_right:)
+    assert_equal expected, wheel(steps, precise, FLIPPED, right:, precise_right:)
   end
 
   # Runs the block with other functions in the place of those of SDL.
@@ -70,6 +80,15 @@ class WindowEventTest < Test::Unit::TestCase
   data("without the field" => [[2, 0, 14], 3.0], "with the field" => [[2, 0, 18], 0.5], "newer" => [[2, 32, 0], 0.5])
   test "ignores the precise distance of the wheel in versions of SDL that do not have it" do |(version, expected)|
     with_sdl(version: -> { version }) { assert_equal [:wheel, expected], wheel(3, 0.5, NORMAL) }
+  end
+
+  data("without the field" => [[2, 0, 14], [:wheel, 0.0, 2.0], [:wheel, 3.0]],
+       "with the field" => [[2, 0, 18], [:wheel, 0.0, 0.5], [:wheel, 3.0, 0.5]])
+  test "ignores the precise horizontal distance in versions of SDL that do not have it" do |(version, only, stray)|
+    with_sdl(version: -> { version }) do
+      assert_equal only, wheel(0, 0.0, NORMAL, right: 2, precise_right: 0.5)
+      assert_equal stray, wheel(3, 0.0, NORMAL, precise_right: 0.5)
+    end
   end
 
   data("macOS" => :macos, "other systems" => :linux)

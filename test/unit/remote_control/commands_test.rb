@@ -103,6 +103,7 @@ class RemoteControlCommandsTest < Test::Unit::TestCase
   data(
     "missing" => ["send-text", {}, /send-text needs "text"/],
     "unknown" => ["clear", { "all" => true }, /clear does not know "all"/],
+    "without a name" => ["clear", { "" => 1 }, /\Aclear does not know ""\z/],
     "unknown and known" => ["send-text", { "text" => "a", "api" => 1 }, /send-text does not know "api"/],
     "no text" => ["send-text", { "text" => 1 }, /"text" has to be text/],
     "null" => ["notify", { "text" => "a", "title" => nil }, /"title" has to be text/],

@@ -11,18 +11,19 @@ module Obentou
       @on_change = on_change
     end
 
-    # Takes the theme, or the two of them, from a configuration.
+    # Takes the theme, or the two of them, from a configuration. The one of +show+
+    # stays when only other settings have changed.
     def use(config)
+      @shown = nil if config.theme_setting != @config&.theme_setting
       @config = config
       follow_system(!config.theme_pair.nil?)
-      show(theme_of_system || config.theme_pair&.fetch(:light))
+      apply
     end
 
     # Another theme than the one of the configuration, with its changed colors.
-    def show(theme = nil)
-      before = @terminal.palette.theme.dark?
-      @terminal.palette.apply(theme ? @config.color_theme(theme) : @config.color_theme)
-      @terminal.report_color_scheme if @terminal.palette.theme.dark? != before
+    def show(theme)
+      @shown = theme
+      apply
     end
 
     def poll = @appearance&.poll
@@ -35,6 +36,13 @@ module Obentou
 
     private
 
+    def apply
+      before = @terminal.palette.theme.dark?
+      theme = @shown || theme_of_system
+      @terminal.palette.apply(theme ? @config.color_theme(theme) : @config.color_theme)
+      @terminal.report_color_scheme if @terminal.palette.theme.dark? != before
+    end
+
     def follow_system(wanted)
       return close unless wanted
       return if @appearance
@@ -45,7 +53,8 @@ module Obentou
     def system_changed
       return unless @appearance
 
-      show(theme_of_system)
+      @shown = nil
+      apply
       @on_change&.call
     end
 

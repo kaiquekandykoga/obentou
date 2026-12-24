@@ -47,6 +47,11 @@ class DialogsTest < Test::Unit::TestCase
     finish
   end
 
+  def paste(text)
+    @app.clipboard = text
+    press("ctrl+shift+v")
+  end
+
   def bar = @input.dialog&.bar
 
   # -- Search
@@ -124,6 +129,27 @@ class DialogsTest < Test::Unit::TestCase
     assert_match(/\AFind: a\b/, bar[0])
     type("弁")
     assert_equal 9, bar[1]
+  end
+
+  # Two of these letters are a flag, counted from the start.
+  test "removes only the letter after a flag" do
+    search
+    paste("🇦🇧🇨")
+    press("backspace")
+    assert_equal "Find: 🇦🇧", bar[0][/\A\S+ \S+/]
+    press("backspace")
+    press("backspace")
+    assert_equal ["Find: ", 6], bar
+  end
+
+  data("a family" => ["👨\u200D👩\u200D👧", 5], "a flag" => ["🇦🇧", 2], "an accent" => ["e\u0301", 2])
+  test "long text ends with a whole character" do |(character, size)|
+    search
+    paste(("y" * (300 - size)) + character)
+    assert_equal character, bar[0][/y([^y ]+)/, 1]
+    press("ctrl+u")
+    paste("#{"y" * (301 - size)}#{character}y")
+    assert_match(/\AFind: y{#{301 - size}}(?: |\z)/, bar[0])
   end
 
   test "pasted text is one short line" do

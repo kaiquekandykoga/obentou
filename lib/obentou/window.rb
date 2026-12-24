@@ -241,11 +241,17 @@ module Obentou
 
     # Touchpads report parts of a step. The steps already have the direction
     # that the user chose: SDL_MOUSEWHEEL_FLIPPED only tells that it differs
-    # from the one of the device.
+    # from the one of the device. The distance to the right is left out when there
+    # is none.
     def wheel_event(event)
-      steps = event.unpack1("f", offset: 32) if precise_wheel?
-      steps = event.unpack1("l", offset: 20).to_f if steps.nil? || steps.zero?
-      [:wheel, steps]
+      right = wheel_steps(event, 16, 28)
+      up = wheel_steps(event, 20, 32)
+      right.zero? ? [:wheel, up] : [:wheel, up, right]
+    end
+
+    def wheel_steps(event, whole, precise)
+      steps = event.unpack1("f", offset: precise) if precise_wheel?
+      steps.nil? || steps.zero? ? event.unpack1("l", offset: whole).to_f : steps
     end
 
     def precise_wheel? = Sdl.version.nil? || (Sdl.version <=> PRECISE_WHEEL) >= 0

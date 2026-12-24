@@ -116,6 +116,29 @@ class ControllerKeysTest < Test::Unit::TestCase
     assert_equal 1, @terminal.screen.scroll_offset
   end
 
+  # Without Num Lock.
+  def middle(state = 0) = KeyPress.from_sdl((1 << 30) | 93, state, platform: :linux)
+
+  test "the 5 of the keypad goes to the program as the arrows do" do
+    @terminal.feed("1\r\n2\r\n3\r\n4\r\n5\r\n6")
+    @terminal.screen.scroll_viewport(1)
+    @input.mouse_down(:left, 5, 5, 2, 0)
+    assert_equal "\e[E\e[1;5E", batch([:key, middle], [:key, middle, :release], [:key, middle(0x40)])
+    assert_equal [nil, 0], [@input.selection, @terminal.screen.scroll_offset]
+    flags(31)
+    assert_equal "\e[E\e[1;1:2E\e[1;1:3E", batch([:key, middle], [:key, middle, :repeat], [:key, middle, :release])
+  end
+
+  test "the 5 of the keypad can be bound, and is not for the program while something is written" do
+    @config.bind("ctrl+begin", :copy)
+    assert_empty batch([:key, middle(0x40)])
+    assert_equal [:copy], @app.bound
+    assert_empty batch([:preedit, "か"], [:key, middle])
+    batch([:preedit, ""])
+    @input.search
+    assert_empty batch([:key, middle], [:key, middle, :release])
+  end
+
   test "keys that are held when the window loses the focus are released once" do
     flags(31)
     batch([:key, modifier(224, 0x40)], [:key, "ctrl+up"])

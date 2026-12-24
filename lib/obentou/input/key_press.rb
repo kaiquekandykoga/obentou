@@ -29,7 +29,8 @@ module Obentou
         "enter" => :return, "return" => :return, "esc" => :escape, "escape" => :escape, "tab" => :tab,
         "backspace" => :backspace, "delete" => :delete, "insert" => :insert, "home" => :home, "end" => :end,
         "pageup" => :page_up, "pagedown" => :page_down, "up" => :up, "down" => :down, "left" => :left,
-        "right" => :right, "space" => " ", "plus" => "+", "minus" => "-", **(1..24).to_h { |n| ["f#{n}", :"f#{n}"] }
+        "right" => :right, "begin" => :begin, "space" => " ", "plus" => "+", "minus" => "-",
+        **(1..24).to_h { |n| ["f#{n}", :"f#{n}"] }
       }.freeze
 
       # The names that a chord is written with.
@@ -45,7 +46,7 @@ module Obentou
       ].freeze
       # Keys that only programs with a use for every key want to know about.
       SILENT_KEYS = [
-        *MODIFIER_KEYS, :begin, :print_screen, :pause, :menu, :media_play, :media_stop, :media_next, :media_previous,
+        *MODIFIER_KEYS, :print_screen, :pause, :menu, :media_play, :media_stop, :media_next, :media_previous,
         :lower_volume, :raise_volume, :mute_volume
       ].freeze
 

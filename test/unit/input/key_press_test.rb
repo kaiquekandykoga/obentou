@@ -124,7 +124,7 @@ class KeyPressTest < Test::Unit::TestCase
   end
 
   test "other keys are not silent" do
-    %w[a return f13 left ctrl+shift+a].each { |chord| assert_false KeyPress.parse(chord).silent?, chord }
+    %w[a return f13 left begin ctrl+shift+a].each { |chord| assert_false KeyPress.parse(chord).silent?, chord }
   end
 
   test "knows which keys only change others" do

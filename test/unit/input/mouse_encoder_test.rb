@@ -20,6 +20,13 @@ class MouseEncoderTest < Test::Unit::TestCase
                                                                  modifiers: Obentou::Input::KeyPress::CTRL)
   end
 
+  test "encodes the wheel that goes sideways" do
+    assert_equal "\e[<66;1;1M", encode(:down, :wheel_left, 0, 0, tracking: :mouse_click)
+    assert_equal "\e[<83;1;1M", encode(:down, :wheel_right, 0, 0, tracking: :mouse_click,
+                                                                  modifiers: Obentou::Input::KeyPress::CTRL)
+    %i[wheel_left wheel_right].each { |button| assert_nil encode(:down, button, 0, 0, tracking: :mouse_press) }
+  end
+
   test "sends only the events that the program asked for" do
     assert_nil encode(:move, :left, 0, 0, tracking: :mouse_click)
     assert_equal "\e[<32;1;1M", encode(:move, :left, 0, 0, tracking: :mouse_drag)

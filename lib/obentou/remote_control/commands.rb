@@ -32,6 +32,8 @@ module Obentou
       }.freeze
       NAMES = [*QUESTIONS.keys, *ORDERS.keys].freeze
 
+      # As Ruby calls the parameters that are arguments of the client.
+      KEYWORDS = %i[key keyreq].freeze
       TEXT = ["text", ->(value) { value.is_a?(String) && value.valid_encoding? }].freeze
       # What an argument has to be.
       ARGUMENTS = {
@@ -59,7 +61,7 @@ module Obentou
         private
 
         def check(name, action, arguments)
-          known = action.parameters.filter_map { |kind, argument| [argument, kind] unless kind == :req }.to_h
+          known = action.parameters.filter_map { |kind, argument| [argument, kind] if KEYWORDS.include?(kind) }.to_h
           unknown = arguments.keys - known.keys.map(&:to_s)
           raise Error, "#{name} does not know #{unknown.first.inspect}" if unknown.any?
 

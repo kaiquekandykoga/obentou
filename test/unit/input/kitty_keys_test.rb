@@ -197,7 +197,7 @@ class KittyKeysTest < Test::Unit::TestCase
   end
 
   test "without a flag that tells them apart, the keypad is like the other keys" do
-    assert_equal(["\eOA", "\r", nil], [96, 88, 93].map { |scancode| encode(sdl(scancode), EVENTS, :app_cursor) })
+    assert_equal(["\eOA", "\r", "\eOE"], [96, 88, 93].map { |scancode| encode(sdl(scancode), EVENTS, :app_cursor) })
     assert_equal "\e[1;1:3A", encode(sdl(96), EVENTS, action: :release)
     assert_equal ["\e[E", "\e[1;5E"], [encode(sdl(93), 1), encode(sdl(93, 0x40), 1)]
   end

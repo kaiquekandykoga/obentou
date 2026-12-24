@@ -18,7 +18,8 @@ module Obentou
         @lost = false
       end
 
-      # Selects from one position, as [absolute row, column], up to another one.
+      # Selects from one position, as [absolute row, column], up to another one. The
+      # columns can be past the last one, as those of blanks that were not wrapped.
       def self.between(screen, from, to)
         new(screen, 0, 0).tap { |selection| selection.send(:select, from, to) }
       end
@@ -68,17 +69,18 @@ module Obentou
         first, last = bounds
         top = @screen.viewport_top
         rows = ([first[0], top].max..[last[0], top + @screen.rows - 1].min)
-        rows.map { |row| [row - top, *cells(row, first, last)] }
+        rows.map { |row| [row - top, *cells(row, first, last)] }.select { |_, _, count| count.positive? }
       end
 
       private
 
       def select(from, to)
-        @anchor = from
+        cols = @screen.cols
+        @anchor = [from[0], [from[1], cols].min]
         # Before the first column is the end of the row above.
-        @head = to[1].zero? ? [to[0] - 1, @screen.cols - 1] : [to[0], to[1] - 1]
+        @head = to[1].zero? ? [to[0] - 1, cols - 1] : [to[0], [to[1], cols].min - 1]
         @bounds = nil
-        @extended = true
+        @extended = !(@anchor <=> @head).positive?
       end
 
       # The whole of a word or a line is moved too: looking for it again takes long

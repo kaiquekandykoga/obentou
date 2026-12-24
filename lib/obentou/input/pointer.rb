@@ -12,7 +12,7 @@ module Obentou
       def initialize(app, controller)
         @app = app
         @controller = controller
-        @wheel = 0.0
+        @wheel = @sideways = 0.0
         @presses = {} # What the held buttons are for, the last one at the end.
         @place = [0, 0]
       end
@@ -60,11 +60,22 @@ module Obentou
         end
       end
 
-      # +steps+ can be a part of a step; positive values go up.
-      def wheel(steps, modifiers)
-        @wheel = 0.0 if (@wheel * steps).negative? # The direction changed.
-        @wheel += steps
-        return report_wheel(modifiers) if program_wants_mouse?(modifiers)
+      # The distances can be a part of a step. A touchpad reports a little of the
+      # other direction all the time: only the larger distance counts.
+      def wheel(up, modifiers, right = 0.0)
+        # macOS turns the wheel of a mouse sideways while Shift is held.
+        if up.zero? && Platform.macos? && modifiers.anybits?(KeyPress::SHIFT)
+          up = -right
+          right = 0.0
+        end
+        wanted = program_wants_mouse?(modifiers)
+        if right.abs > up.abs
+          @sideways = report_wheel(add(@sideways, right), :wheel_right, :wheel_left, modifiers) if wanted
+          return
+        end
+
+        @wheel = add(@wheel, up)
+        return @wheel = report_wheel(@wheel, :wheel_up, :wheel_down, modifiers) if wanted
 
         lines = (@wheel * WHEEL_LINES).truncate
         return if lines.zero?
@@ -164,12 +175,14 @@ module Obentou
         @app.redraw
       end
 
-      # Programs decide how far a step goes.
-      def report_wheel(modifiers)
-        steps = @wheel.truncate
-        @wheel -= steps
-        button = steps.positive? ? :wheel_up : :wheel_down
-        steps.abs.times { report(:down, button, modifiers) }
+      # What is left of the last step does not count in the other direction.
+      def add(rest, distance) = (rest * distance).negative? ? distance : rest + distance
+
+      # Programs decide how far a step goes. Returns the part of a step that is left.
+      def report_wheel(distance, forward, back, modifiers)
+        steps = distance.truncate
+        steps.abs.times { report(:down, steps.positive? ? forward : back, modifiers) }
+        distance - steps
       end
 
       def scroll(lines)

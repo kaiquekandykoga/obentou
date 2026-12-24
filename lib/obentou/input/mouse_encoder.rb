@@ -4,10 +4,12 @@ module Obentou
   module Input
     # Reports the mouse to programs that asked for it.
     module MouseEncoder
-      BUTTONS = { left: 0, middle: 1, right: 2, nil => 3, wheel_up: 64, wheel_down: 65 }.freeze
+      BUTTONS = {
+        left: 0, middle: 1, right: 2, nil => 3, wheel_up: 64, wheel_down: 65, wheel_left: 66, wheel_right: 67
+      }.freeze
       MOTION = 32
       RELEASE = 3
-      WHEEL = %i[wheel_up wheel_down].freeze
+      WHEEL = %i[wheel_up wheel_down wheel_left wheel_right].freeze
       # The old format has one byte per coordinate.
       OLD_FORMAT_LIMIT = 222
 

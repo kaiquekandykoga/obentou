@@ -174,6 +174,63 @@ class AppTest < Test::Unit::TestCase
     assert_equal [14, 21], sizes
   end
 
+  # Another setting was saved, or another font: the user still wants to read it.
+  test "a reload keeps the size that the user chose until the configuration has another one" do
+    sizes = []
+    fonts = [{}, { line_height: 1.5 }, { size: 21 }, { size: 21 }]
+    load_config = -> { Obentou::Config.new.tap { |config| config.font(nil, **fonts.shift) } }
+    run_app("/bin/cat", load_config:) do |config|
+      config.on(:start) do |terminal|
+        look = -> { sizes << [terminal.font_size, @app.terminal.cell_height] }
+        look.call
+        terminal.font_size = 18
+        look.call
+        3.times do
+          terminal.reload_config
+          look.call
+        end
+        terminal.font_size = 30
+        terminal.reload_config
+        terminal.reset_font_size
+        look.call
+        terminal.quit
+      end
+    end
+    assert_equal [14, 18, 18, 18, 21, 21], sizes.map(&:first)
+    heights = sizes.map(&:last)
+    assert_equal heights[1], heights[2]
+    assert_in_delta heights[2] * 1.5, heights[3], 2
+    assert_equal heights[4], heights[5]
+  end
+
+  test "a reload keeps the theme that a script chose" do
+    backgrounds = []
+    run_app("/bin/cat", load_config: -> { Obentou::Config.new }) do |config|
+      config.on(:start) do |terminal|
+        terminal.theme = :gruvbox
+        terminal.reload_config
+        backgrounds << @app.terminal.palette.background
+        terminal.quit
+      end
+    end
+    assert_equal [Obentou::Theme.fetch(:gruvbox).background], backgrounds
+  end
+
+  test "a wheel that goes sideways reaches the program" do
+    sent = []
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        window.define_singleton_method(:modifiers) { 0 }
+        @app.define_singleton_method(:send_bytes) { |bytes| sent << bytes }
+        output_at(0, "\e[?1000h\e[?1006h")
+        [[:wheel, 1.0], [:wheel, 0.0, 1.0]].each { |event| @app.send(:handle_event, event) }
+      ensure
+        terminal.quit
+      end
+    end
+    assert_equal ["\e[<64;1;1M", "\e[<67;1;1M"], sent
+  end
+
   test "the text of a key that reloads the configuration does not reach the program" do
     text = answered = nil
     run_app("/bin/cat") do |config|

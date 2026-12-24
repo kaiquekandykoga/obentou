@@ -10,6 +10,7 @@ class KeyEncoderTest < Test::Unit::TestCase
   data(
     "return" => "\r", "tab" => "\t", "shift+tab" => "\e[Z", "backspace" => "\x7F", "ctrl+backspace" => "\b",
     "alt+backspace" => "\e\x7F", "escape" => "\e", "up" => "\e[A", "ctrl+right" => "\e[1;5C", "home" => "\e[H",
+    "begin" => "\e[E", "ctrl+begin" => "\e[1;5E", "alt+shift+begin" => "\e[1;4E",
     "shift+end" => "\e[1;2F", "delete" => "\e[3~", "ctrl+delete" => "\e[3;5~", "pageup" => "\e[5~", "f1" => "\eOP",
     "shift+f1" => "\e[1;2P", "f5" => "\e[15~", "alt+f12" => "\e[24;3~", "ctrl+c" => "\x03", "ctrl+space" => "\0",
     "ctrl+[" => "\e", "ctrl+/" => "\x1F", "ctrl+alt+a" => "\e\x01", "alt+b" => "\eb", "alt+shift+b" => "\eB",
@@ -44,6 +45,7 @@ class KeyEncoderTest < Test::Unit::TestCase
   test "honours application cursor keys" do
     assert_equal "\eOA", encode("up", :app_cursor)
     assert_equal "\eOH", encode("home", :app_cursor)
+    assert_equal "\eOE", encode("begin", :app_cursor)
     assert_equal "\e[1;2A", encode("shift+up", :app_cursor)
   end
 

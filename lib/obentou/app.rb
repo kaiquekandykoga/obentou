@@ -119,12 +119,14 @@ module Obentou
 
     def capture = @renderer.capture(@terminal, view)
 
-    # Everything that can fail comes first: a mistake changes nothing.
+    # Everything that can fail comes first: a mistake changes nothing. The size
+    # that the user has chosen stays when only other settings have changed.
     def reload_config
       config = @watch ? @watch.reading(&@load_config) : @load_config.call
-      fonts = open_fonts(config, config.font_size)
+      size = config.font_size == @config.font_size ? @font_size : config.font_size
+      fonts = open_fonts(config, size)
       @config = config
-      @font_size = config.font_size
+      @font_size = size
       apply_config
       use_fonts(fonts)
       fit_grid
@@ -231,7 +233,7 @@ module Obentou
       in [:mouse_down, button, x, y, clicks] then @input.mouse_down(button, *to_grid(x, y), clicks, @window.modifiers)
       in [:mouse_up, button, x, y, _] then @input.mouse_up(button, *to_grid(x, y), @window.modifiers)
       in [:mouse_move, x, y] then @input.mouse_move(*to_grid(x, y), @window.modifiers)
-      in [:wheel, steps] then @input.wheel(steps, @window.modifiers)
+      in [:wheel, up, *right] then @input.wheel(up, @window.modifiers, *right)
       in [:drop, path] then @input.drop(path)
       in [:resize] then fit_grid
       in [:redraw] then redraw

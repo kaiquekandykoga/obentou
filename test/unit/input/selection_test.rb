@@ -110,6 +110,26 @@ class SelectionTest < Test::Unit::TestCase
     assert_equal [[0, 0, 6]], selection.visible_ranges
   end
 
+  data("the end" => [[0, 6], [1, 40], [[0, 6, 6], [1, 0, 12]], "world\nsecond line!"],
+       "the beginning" => [[0, 40], [1, 6], [[1, 0, 6]], "\nsecond"],
+       "both, in one row" => [[0, 20], [0, 40], [], ""], "nothing" => [[1, 3], [1, 3], [], ""])
+  test "positions from outside can be past the last column" do |(from, to, ranges, text)|
+    selection = Obentou::Input::Selection.between(@screen, from, to)
+    assert_equal [ranges, text], [selection.visible_ranges, selection.text]
+  end
+
+  # The blanks at the end of a line are not wrapped.
+  data("one row" => [4, [[1, 0, 4]]], "two rows" => [2, [[2, 0, 2], [3, 0, 2]]])
+  test "the output of a command stays on a screen that became narrower" do |(cols, ranges)|
+    terminal = build_terminal(cols: 20, rows: 4)
+    terminal.feed("\e]133;A\a$ \e]133;B\ax\r\n\e]133;C\aabc   \e]133;D;0\a")
+    terminal.resize(cols, 4)
+    command = terminal.commands.last
+    assert_operator command.finish[1], :>, cols
+    selection = Obentou::Input::Selection.between(terminal.screen, command.output, command.finish)
+    assert_equal [ranges, "abc"], [selection.visible_ranges, selection.text]
+  end
+
   # A follower of the screen: the test tells which rows move, and how far.
   def move(selection, moves, rows = 0..3)
     selection.move { |row, column| (rows.cover?(row) ? moves : 0)&.then { |count| [row + count, column] } }

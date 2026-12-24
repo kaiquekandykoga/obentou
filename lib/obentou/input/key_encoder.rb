@@ -5,7 +5,7 @@ module Obentou
     # Encodes keys the way xterm does, or the one of kitty when a program asked
     # for it with +flags+.
     class KeyEncoder
-      CURSOR_KEYS = { up: "A", down: "B", right: "C", left: "D", home: "H", end: "F" }.freeze
+      CURSOR_KEYS = { up: "A", down: "B", right: "C", left: "D", home: "H", end: "F", begin: "E" }.freeze
       FUNCTION_KEYS = { f1: "P", f2: "Q", f3: "R", f4: "S" }.freeze
       NUMBERED_KEYS = {
         insert: 2, delete: 3, page_up: 5, page_down: 6, f5: 15, f6: 17, f7: 18, f8: 19, f9: 20, f10: 21, f11: 23,

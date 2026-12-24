@@ -198,6 +198,9 @@ module Obentou
       @theme_pair = pair
     end
 
+    # What +theme+ has chosen: one theme, or a pair.
+    def theme_setting = @theme_pair || @theme
+
     # Changes colors of the theme by name: foreground, red, bright_red...
     def colors(**changes)
       changes.each do |name, color|
