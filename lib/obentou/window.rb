@@ -31,6 +31,8 @@ module Obentou
     PRECISE_WHEEL = [2, 0, 18].freeze
     # In milliseconds. While SDL waits, Ruby cannot handle a signal that should end the program.
     LONGEST_WAIT = 500
+    # Exceptions and Thread#kill, which is none, have to wait.
+    UNINTERRUPTED = { Object => :never }.freeze
 
     HINTS = {
       "SDL_IME_SHOW_UI" => "1", "SDL_IME_SUPPORT_EXTENDED_TEXT" => "1",
@@ -112,8 +114,10 @@ module Obentou
       @resized = block
     end
 
-    # Interrupts wait_events. Safe to call from any thread.
-    def wake_up = Sdl.push_event(@wake_up.dup)
+    # Interrupts wait_events. Safe to call from any thread, also from one that is
+    # killed meanwhile: it would leave from within the watch, which SDL calls with
+    # a lock that nobody would unlock any more.
+    def wake_up = Thread.handle_interrupt(UNINTERRUPTED) { Sdl.push_event(@wake_up.dup) }
 
     # Waits up to +timeout+ milliseconds (nil: no limit) and returns the events
     # that are there. Returns earlier, without any, when the wait is long.

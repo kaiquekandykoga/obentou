@@ -37,6 +37,34 @@ class WindowTest < Test::Unit::TestCase
     assert_equal "finished, resized: true", output.strip
   end
 
+  # SDL holds a lock while it calls the watch of the window, also on the thread
+  # that wakes it up. If that thread ends in there, nobody unlocks it.
+  KILLED = <<~'RUBY'
+    require "obentou"
+    begin
+      window = Obentou::Window.new(width: 100, height: 100, title: "test", hidden: true)
+    rescue Obentou::Error => e
+      puts "no display: #{e.message}"
+      exit
+    end
+    300.times do
+      sender = Thread.new { loop { window.wake_up } }
+      sleep 0.0005
+      sender.kill
+      window.wait_events(0)
+      sender.join
+    end
+    window.close
+    puts "finished"
+  RUBY
+
+  test "a thread that is killed while it wakes up the window does not block it" do
+    output, status = run_child(KILLED)
+    omit(output) if output.start_with?("no display") && !ENV["OBENTOU_REQUIRE_DISPLAY"]
+    assert_not_nil status, "the window froze"
+    assert_equal "finished", output.strip
+  end
+
   # Prints the interval of SDL after each way to choose it.
   VSYNC = <<~'RUBY'
     require "obentou"
