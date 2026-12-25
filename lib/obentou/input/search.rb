@@ -5,17 +5,19 @@ module Obentou
     # Looks for text on a screen and in its history. That can take seconds, so
     # +update+, +previous+ and +next+ only begin, and +step+ does a small part.
     class Search
-      # In seconds: how long a step takes, and how long a pattern can take for
-      # one line.
+      # In seconds: how long a step takes, and how long a regular expression can
+      # take for one line. A long one can have a match in every byte.
       BUDGET = 0.003
       PATTERN_LIMIT = 0.02
+      LIMIT_PER_BYTE = 0.000002
       # Parts of a pattern in which a capital is no letter to look for.
       NO_LETTERS = /\\[pP]\{[^{}]*\}|\\./
       # Parts that ask for capitals or small letters.
       LETTER_CASE = /\\[pP]\{\^?(?:Lu|Ll|Upper|Lower)|\[:\^?(?:upper|lower):/i
 
-      # Where a scan goes on. +origin+ is a position, as [row, column].
-      Scan = Struct.new(:direction, :origin, :row, :end, :wrapped)
+      # Where a scan goes on. +origin+ is a position, as [row, column]. No row
+      # above +settled+ has changed since the scan began.
+      Scan = Struct.new(:direction, :origin, :row, :end, :settled, :wrapped)
 
       # +error+ says what is wrong with a regular expression, and +around+ where
       # the search went on to find the current match: at the :start or the :end.
@@ -27,6 +29,7 @@ module Obentou
         @home = [bottom_row + 1, 0]
         @query = ""
         @regexp = false
+        @searched = 0
       end
 
       # The position of the match that was found. With another width, the text
@@ -40,11 +43,13 @@ module Obentou
       def update(query, regexp: false)
         return if query == @query && regexp == @regexp
 
+        forget_old_width
         keep = query.start_with?(@query) && current
         @query = query
         @regexp = regexp
         @error = nil
         @pattern = compile(query, regexp)
+        @searched = 0
         start(:previous, keep ? [keep[0], keep[1] + 1] : @home)
         @current = nil
       end
@@ -54,38 +59,38 @@ module Obentou
       def previous = go(:previous)
       def next = go(:next)
 
-      def searching? = !@scan.nil?
+      def searching? = !@scan.nil? || (!@pattern.nil? && @cols != @screen.cols)
 
       # Returns true when the search has ended: there is a new current match, or none.
       def step(budget: BUDGET)
+        forget_old_width
         return false unless @scan
 
-        forget_old_width
         deadline = now + budget
         nil until !@scan || scan_passage || now > deadline
         @scan.nil?
       end
 
-      # The visible matches as [row, column, count, kind]. The kind is :match or :current.
+      # The visible matches as [row, column, count, kind]. The kind is :match or
+      # :current. Programs change the text, so this also notices when the current
+      # match is gone, or when there is one at last.
       def highlights
-        return [] unless @pattern
-
-        forget_old_width
+        step if forget_old_width && !@asked
+        # A higher screen takes rows back from the history.
+        @searched = [@searched, settled_row].min
+        matches = visible_matches
+        look_again if !@scan && (current ? lost?(matches) : matches.any?)
         top = @screen.viewport_top
-        visible = (top..bottom_row)
-        ranges = []
-        row = top
-        while row <= bottom_row && (passage = Passage.at(@screen, row))
-          each_match(passage) { |from, to| add_highlight(ranges, passage, from, to, visible) }
-          row = passage.last + 1
+        matches.each_with_object([]) do |cells, ranges|
+          kind = current?(cells) ? :current : :match
+          cells.each { |row, column, count| ranges << [row - top, column, count, kind] if visible?(row) }
         end
-        ranges
       end
 
       # Scrolls to the current match, if it is not visible. Something can cover
-      # the last rows.
+      # the last rows. The view stays when the user has not asked for the match.
       def reveal(covered: 0)
-        return unless current
+        return unless current && @asked
 
         row = current[0] - @screen.viewport_top
         @screen.scroll_viewport((@screen.rows / 2) - row) unless row.between?(0, @screen.rows - 1 - covered)
@@ -94,9 +99,11 @@ module Obentou
       private
 
       def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      def first_row = @screen.base - @screen.history.size
+      # The rows of the history that are known to have no match are left out.
+      def first_row = [@screen.base - @screen.history.size, @searched].max
       def last_row = @screen.base + @screen.rows - 1
       def bottom_row = @screen.viewport_top + @screen.rows - 1
+      def visible?(row) = row.between?(@screen.viewport_top, bottom_row)
 
       def compile(query, regexp)
         return if query.empty?
@@ -104,7 +111,7 @@ module Obentou
         letters = regexp ? query.gsub(NO_LETTERS, "") : query
         exact = letters.match?(/[[:upper:]]/) || (regexp && query.match?(LETTER_CASE))
         options = exact ? 0 : Regexp::IGNORECASE
-        Regexp.new(regexp ? query : plain(query), options, timeout: PATTERN_LIMIT)
+        Regexp.new(regexp ? query : plain(query), options, timeout: (PATTERN_LIMIT if regexp))
       rescue RegexpError => e
         fail_with(e.message[%r{\A(.*?): /}m, 1] || e.message)
       end
@@ -125,26 +132,42 @@ module Obentou
         @current = @scan = @pattern = nil
       end
 
+      # The text is in other rows now, so the search begins again. Returns nil
+      # when it does not.
       def forget_old_width
         return if @cols == @screen.cols
 
         @cols = @screen.cols
-        @home = [last_row + 1, 0]
+        @home = [bottom_row + 1, 0]
         @current = nil
-        @scan = Scan.new(@scan.direction, @home, last_row, last_row) if @scan
+        @searched = 0
+        start(@scan&.direction || :previous, @home, asked: !@scan.nil? && @asked)
+      end
+
+      # Most often one step is enough, and nobody sees that it was looking.
+      def look_again
+        @current = nil
+        start(:previous, [bottom_row + 1, 0], asked: false)
+        step
       end
 
       def go(direction)
         forget_old_width
+        @asked = true
         return if @scan&.direction == direction
 
         start(direction, current || (direction == :next ? [@screen.viewport_top, -1] : [bottom_row + 1, 0]))
       end
 
-      def start(direction, origin)
+      def start(direction, origin, asked: true)
+        @asked = asked
         @around = nil
-        @scan = (Scan.new(direction, origin, origin[0].clamp(first_row, last_row), last_row) if @pattern)
+        row = origin[0].clamp(first_row, last_row)
+        @scan = (Scan.new(direction, origin, row, last_row, settled_row) if @pattern)
       end
+
+      # The history does not change, but a line can go on from there to the screen.
+      def settled_row = [@screen.base - Passage::OVERLAP, 0].max
 
       # Returns true when there is nothing left to do.
       def scan_passage
@@ -173,7 +196,8 @@ module Obentou
       # Without a match, the whole history has none.
       def finish(match = nil)
         @current = match
-        @around = (@scan.direction == :previous ? :end : :start) if match && @scan.wrapped
+        @searched = @scan.settled unless match
+        @around = (@scan.direction == :previous ? :end : :start) if match && @scan.wrapped && @asked
         @scan = nil
         true
       end
@@ -183,32 +207,51 @@ module Obentou
       def nearest(passage, backwards)
         offsets = []
         each_match(passage) { |from, _| offsets << from }
-        return unless @pattern
+        return if @pattern.nil? || offsets.empty?
 
-        offsets.reverse! if backwards
-        before = backwards ^ @scan.wrapped
-        offsets.each do |offset|
-          position = passage.position(offset)
-          order = position <=> @scan.origin
-          return position if @scan.wrapped && order.zero?
-          return position if before ? order.negative? : order.positive?
+        origin = @scan.origin
+        if @scan.wrapped
+          position = passage.position(backwards ? offsets.last : offsets.first)
+          order = position <=> origin
+          return (position if backwards ? order >= 0 : order <= 0)
         end
-        nil
+
+        beyond = offsets.bsearch_index { |offset| (passage.position(offset) <=> origin) >= (backwards ? 0 : 1) }
+        beyond = (beyond || offsets.size) - 1 if backwards
+        passage.position(offsets[beyond]) if beyond && !beyond.negative?
+      end
+
+      def current?(cells) = @current && cells[0][0] == @current[0] && cells[0][1] == @current[1]
+
+      # Whether the current match is gone. It can be outside of what is visible.
+      def lost?(matches)
+        return false if matches.any? { |cells| current?(cells) }
+
+        passage = Passage.at(@screen, @current[0]) or return true
+        each_match(passage) { |from, _| return false if passage.position(from) == @current }
+        true
+      end
+
+      # The cells of every match that is visible, or a part of it.
+      def visible_matches
+        matches = []
+        row = @screen.viewport_top
+        while @pattern && row <= bottom_row && (passage = Passage.at(@screen, row))
+          visible = passage.offsets(row, bottom_row)
+          offsets = []
+          each_match(passage) { |from, to| offsets << [from, to] if from < visible.end && to > visible.begin }
+          offsets.each { |from, to| matches << passage.cells(from, to) }
+          row = passage.last + 1
+        end
+        @pattern ? matches : []
       end
 
       # A pattern that is too slow is given up.
       def each_match(passage, &)
-        passage.each_match(@pattern, limit: PATTERN_LIMIT, &) if @pattern
+        limit = PATTERN_LIMIT + (passage.size * LIMIT_PER_BYTE) if @regexp
+        passage.each_match(@pattern, limit:, &) if @pattern
       rescue Regexp::TimeoutError
         fail_with("the pattern takes too long")
-      end
-
-      def add_highlight(ranges, passage, from, to, visible)
-        cells = passage.cells(from, to)
-        kind = current && cells.first.first(2) == current ? :current : :match
-        cells.each do |row, column, count|
-          ranges << [row - visible.first, column, count, kind] if visible.cover?(row)
-        end
       end
     end
   end

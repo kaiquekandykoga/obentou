@@ -45,14 +45,19 @@ module Obentou
       # They take some time on a dense screen, so they are kept as long as the
       # +version+ of the screen is the same.
       def highlights(version)
-        key = [version, @search.object_id, @query, @regexp, current, @terminal.screen.viewport_top]
-        return @highlights if key == @highlights_key
+        return @highlights if @highlights_key == highlights_key(version)
 
-        @highlights_key = key
         @highlights = @search.on?(@terminal.screen) ? @search.highlights : []
+        @highlights_key = highlights_key(version) # The search can have another current match now.
+        @highlights
       end
 
       private
+
+      # What the highlights depend on.
+      def highlights_key(version)
+        [version, @search.object_id, @query, @regexp, current, @terminal.screen.viewport_top]
+      end
 
       def label = @regexp ? "Find regexp" : "Find"
 

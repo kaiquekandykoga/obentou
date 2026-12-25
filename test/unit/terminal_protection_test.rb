@@ -166,6 +166,65 @@ class TerminalProtectionTest < Test::Unit::TestCase
     assert_equal(["ls"], screen.commands.map { |known| @terminal.text_of(known) })
   end
 
+  # -- Again and again --------------------------------------------------------
+
+  # A row remembers what is protected on it, until something changes there.
+  data("text" => "\e[1;2Hxyz弁", "protected text" => "\e[1;7H#{ON}xy#{OFF}", "text over protected text" => "\e[1;4Hx",
+       "a mark" => "\e[1;2H\u0301", "a mark on protected text" => "\e[1;5H\u0301",
+       "a character that becomes wide" => "\e[1;1H❤\uFE0F", "one at the end" => "\e[1;10H❤\uFE0Fx",
+       "repeated text" => "\e[Hx\e[2b", "inserted cells" => "\e[1;2H\e[2@", "deleted cells" => "\e[1;2H\e[2P",
+       "erased cells" => "\e[1;4H\e[2X", "an erased start" => "\e[1;4H\e[1K", "an erased end" => "\e[1;4H\e[K",
+       "an erased row" => "\e[1;4H\e[2K", "an erased color" => "\e[1;8H\e[44m\e[2X\e[m",
+       "a start erased selectively" => "\e[1;7H\e[45m\e[?1K\e[m",
+       "an end erased selectively" => "\e[1;2H\e[45m\e[?K\e[m",
+       "another color" => "\e[45m\e[?2J\e[m", "a deleted row" => "\e[H\e[M", "an inserted row" => "\e[H\e[L",
+       "the alignment test" => "\e#8", "a scrolled screen" => "\e[4;1H\n")
+  test "erasing again finds what is protected after" do |change|
+    text = "ab#{guarded("CD")}ef\r\n#{guarded("弁")}x#{guarded("弁")}"
+    ["\e[?2J", "\e[?2K", "\e[1;4H\e[?K", "\e[1;4H\e[?1K", "\e[44m\e[?2J\e[m"].each do |erase|
+      known, fresh = [erase, ""].map do |before|
+        build_terminal.tap { |terminal| terminal.feed("#{text}#{"\e[H#{before}" * 2}#{erase}#{change}") }
+      end
+      fresh.screen.lines.each { |line| line.replace(line.chars, line.styles) }
+      known.screen.lines.each(&:unwrap)
+      [known, fresh].each { |terminal| terminal.feed("\e[H\e[?2J") }
+      assert_equal state(fresh), state(known), erase.inspect
+    end
+  end
+
+  test "erasing again finds what is protected after another size" do
+    [6, 3, 14].each do |cols|
+      feed("\e[H\e[2Jab#{guarded("CD")}ef\e[?2J")
+      @terminal.resize(cols, 4)
+      feed("\e[Hxy\e[?2J")
+      assert_equal cols == 3 ? ["  C", "D", "", ""] : ["  CD", "", "", ""], screen_text(@terminal)
+    end
+  end
+
+  data("nothing" => "", "a cell in every row" => (1..60).map { |row| "\e[#{row};5H#{ON}X#{OFF}" }.join,
+       "every other cell" => (1..60).map { |row| "\e[#{row}H#{"#{ON}X#{OFF} " * 100}" }.join)
+  test "a program can erase selectively again and again when it protects" do |text|
+    ["\e[?2J", "\e[?J", "\e[?1J", "\e[?K"].each do |erase|
+      @terminal = build_terminal(cols: 200, rows: 60)
+      feed("#{text}\e[30;100H")
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      feed(erase * (16_384 / erase.bytesize))
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1, erase.inspect
+    end
+  end
+
+  test "images over protected cells do not make that slow" do
+    @terminal = build_terminal(cols: 100, rows: 60)
+    @terminal.set_cell_size(4, 6)
+    feed("#{(1..60).map { |row| "\e[#{row}H#{"#{ON}X#{OFF} " * 50}" }.join}\e[H\ePq\"1;1;400;360#1~\e\\\e[?2J")
+    assert_equal Obentou::Screen::PLACEMENT_COUNT_LIMIT, screen.placements.size
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    feed("\e[?2J" * 500)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1
+    feed("\e[1;2H\ePq\"1;1;4;6#1~\e\\\e[?2J")
+    assert_true(screen.placements.all? { |placement| placement.col.even? && placement.cols == 1 })
+  end
+
   # -- Without protected text --------------------------------------------------
 
   data(:mode, [0, 1, 2])

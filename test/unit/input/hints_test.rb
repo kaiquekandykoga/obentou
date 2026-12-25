@@ -168,7 +168,7 @@ class HintsTest < Test::Unit::TestCase
     "a line and a column" => ["src/a.ts(12,5): err", ["src/a.ts"]],
     "a line" => ["src/a.cs(12): err src/b.cs(3). a/c[4]", ["src/a.cs", "src/b.cs", "a/c"]],
     "nothing in them" => ["a/b() a/c[]", ["a/b", "a/c"]], "open ones" => ["a/b(c a/d[ e/f}", ["a/b", "a/d", "e/f"]],
-    "a command" => ["$(pwd)/bin", ["/bin"]], "the wrong ones" => ["a/(b]/c", ["a/", "/c"]]
+    "a command" => ["$(pwd)/bin", []], "the wrong ones" => ["a/(b]/c", ["a/", "/c"]]
   )
   test "brackets do not belong to a path:" do |(text, paths)|
     assert_equal paths.map { |path| [:path, path] }, found(text)

@@ -247,7 +247,11 @@ module Obentou
 
     # A variable that is nil is removed.
     def env(variables)
-      changes = variables.to_h { |name, value| [without_nul(name), value&.then { without_nul(value) }] }
+      example = 'env("EDITOR" => "vim")'
+      pairs = Hash.try_convert(variables) or # ENV is no Hash, but can be one.
+        raise ArgumentError, "env needs names and values, as in #{example}, not #{variables.inspect}"
+
+      changes = pairs.to_h { |name, value| [without_nul(name), value&.then { without_nul(value) }] }
       wrong = changes.keys.find { |name| name.empty? || name.include?("=") }
       raise ArgumentError, "a variable cannot have the name #{wrong.inspect}" if wrong
 

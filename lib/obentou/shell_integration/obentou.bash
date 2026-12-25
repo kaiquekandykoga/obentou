@@ -3,12 +3,14 @@
 #
 #   eval "$(obentou shell-integration bash)"
 
-if [[ $- == *i* && ${TERM_PROGRAM-} == obentou && -z ${_obentou_loaded-} ]]; then
-  _obentou_loaded=1
-  _obentou_prompted=
+# The settings can be loaded again and replace the prompt and its commands. So
+# this adds what is missing each time.
+if [[ $- == *i* && ${TERM_PROGRAM-} == obentou ]]; then
+  _obentou_prompted=${_obentou_prompted-}
   _obentou_prompt_start='\[\e]133;A;cl=line\a\]'
   _obentou_next_start='\[\e]133;A;k=s\a\]'
   _obentou_prompt_end='\[\e]133;B\a\]'
+  _obentou_output_start='\e]133;C\a'
 
   # Runs before the commands of the user, which get the same exit status.
   _obentou_finish() {
@@ -49,12 +51,16 @@ if [[ $- == *i* && ${TERM_PROGRAM-} == obentou && -z ${_obentou_loaded-} ]]; the
     PS2=${PS2:+$_obentou_next_start$PS2$_obentou_prompt_end}
   }
 
-  if [[ $(builtin declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
-    PROMPT_COMMAND=(_obentou_finish "${PROMPT_COMMAND[@]}" _obentou_mark_prompt)
+  # Versions before 5.1 run only the first element of an array.
+  if ((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1))) &&
+    [[ $(builtin declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
+    [[ ${PROMPT_COMMAND[*]-} == *_obentou_finish* ]] || PROMPT_COMMAND=(_obentou_finish "${PROMPT_COMMAND[@]}")
+    [[ ${PROMPT_COMMAND[*]} == *_obentou_mark_prompt* ]] || PROMPT_COMMAND+=(_obentou_mark_prompt)
   else
     # Lines, as the command can end with a semicolon or a comment.
-    PROMPT_COMMAND="_obentou_finish
-${PROMPT_COMMAND-}
+    [[ ${PROMPT_COMMAND-} == *_obentou_finish* ]] || PROMPT_COMMAND="_obentou_finish
+${PROMPT_COMMAND-}"
+    [[ $PROMPT_COMMAND == *_obentou_mark_prompt* ]] || PROMPT_COMMAND+="
 _obentou_mark_prompt"
   fi
   # Shells started from this one do not have the functions.
@@ -62,6 +68,6 @@ _obentou_mark_prompt"
 
   # Older versions, as the one of macOS, cannot tell when a command begins.
   if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))); then
-    PS0='\e]133;C\a'${PS0-}
+    [[ ${PS0-} == *"$_obentou_output_start"* ]] || PS0=$_obentou_output_start${PS0-}
   fi
 fi

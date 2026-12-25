@@ -49,4 +49,11 @@ class CommandTest < Test::Unit::TestCase
     new.cut(0..)
     assert_equal [false, false], [new.input_cut?, new.output_cut?]
   end
+
+  test "goes on at the top of an empty screen" do
+    running = command(prompt: [7, 0], input: [7, 2], output: [8, 3])
+    running.restart
+    assert_equal [[0, 0]] * 3, [running.prompt, running.input, running.output]
+    assert_equal [true, true, true], [running.running?, running.input_cut?, running.output_cut?]
+  end
 end

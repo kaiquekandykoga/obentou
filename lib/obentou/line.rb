@@ -11,7 +11,16 @@ module Obentou
     # program could grow a cell forever.
     CODEPOINT_LIMIT = 32
 
+    # What selective erasing has to know about a line, and what takes long to find:
+    # the +gaps+ between the protected cells, as [column, count], and the style in
+    # which all of them are +blank+ already, or nil.
+    Protection = Data.define(:gaps, :blank)
+    UNPROTECTED = Protection.new(gaps: [[0, Float::INFINITY]].freeze, blank: nil)
+    private_constant :Protection, :UNPROTECTED
+
     # +changed+ is false as long as the line is like a new one in the default style.
+    # Every change sets it to true. Until the next one, it can also be a Protection:
+    # so that is forgotten in time, and writing takes no longer.
     attr_reader :chars, :styles, :wrapped, :changed
     attr_accessor :cache
 
@@ -108,6 +117,36 @@ module Obentou
       @cache = nil
     end
 
+    # Does the same with the cells that are not protected. A program can ask for it
+    # thousands of times at once, so nothing is done again before the next change.
+    def erase_unprotected(x, count, style)
+      known = protection
+      return if known.blank == style
+
+      each_gap(x, count) { |first, size| erase(first, size, style) }
+      @changed = known.with(blank: count == size ? style : nil)
+    end
+
+    # The cells between protected ones, as [column, count]. The last count can be
+    # larger than the line.
+    def gaps = protection.gaps
+
+    # Yields those that are in a range, or their parts there.
+    def each_gap(x, count)
+      stop = x + count
+      gaps.each do |first, size|
+        from = [first, x].max
+        to = [first + size, stop].min
+        yield from, to - from if from < to
+      end
+    end
+
+    # Whether any of these cells is protected.
+    def protected_in?(x, count)
+      gap, size = gaps.bsearch { |first, width| first + width > x }
+      gap.nil? || gap > x || gap + size < x + count
+    end
+
     def insert(x, count, style)
       split_wide(x)
       split_wide(size - count)
@@ -162,6 +201,33 @@ module Obentou
     end
 
     private
+
+    def protection
+      return UNPROTECTED unless @changed
+
+      @changed = find_protection if @changed == true
+      @changed
+    end
+
+    # Neighbours mostly share their style.
+    def find_protection
+      gaps = []
+      start = 0 # Of a gap, or nil in protected cells.
+      previous = nil
+      @styles.each_with_index do |style, x|
+        next if style.equal?(previous)
+
+        previous = style
+        next if style.protected? == start.nil?
+
+        gaps << [start, x - start] if start&.<(x)
+        start = start ? nil : x
+      end
+      return UNPROTECTED if start&.zero?
+
+      gaps << [start, size - start] if start
+      Protection.new(gaps:, blank: nil)
+    end
 
     # Only the object counts, or an equal one of protected cells: see ReflowWithImages.
     def plain?(style) = style.equal?(Style::DEFAULT) || style == Style::PROTECTED_DEFAULT

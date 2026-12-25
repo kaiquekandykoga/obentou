@@ -7,6 +7,14 @@ require "tempfile"
 require "tmpdir"
 
 module ConfigHelpers
+  def load_config(source)
+    Tempfile.create(["config", ".rb"]) do |file|
+      file.write(source)
+      file.close
+      return Obentou::Config.load(file.path)
+    end
+  end
+
   private
 
   # A configuration that requires another file.
@@ -22,14 +30,6 @@ end
 
 class ConfigTest < Test::Unit::TestCase
   include ConfigHelpers
-
-  def load_config(source)
-    Tempfile.create(["config", ".rb"]) do |file|
-      file.write(source)
-      file.close
-      return Obentou::Config.load(file.path)
-    end
-  end
 
   test "has useful defaults" do
     config = Obentou::Config.new
@@ -219,7 +219,11 @@ class ConfigTest < Test::Unit::TestCase
     "a NUL byte in the command" => ['config.shell "htop\0"', "no NUL byte"],
     "a variable with an equals sign" => ['config.env "A=B" => 1', 'a variable cannot have the name "A=B"'],
     "a variable without a name" => ['config.env "" => 1', 'a variable cannot have the name ""'],
-    "a NUL byte in a variable" => ['config.env "A" => "\0"', "no NUL byte"]
+    "a NUL byte in a variable" => ['config.env "A" => "\0"', "no NUL byte"],
+    "a name alone" => ['config.env "A"', 'env needs names and values, as in env("EDITOR" => "vim"), not "A"'],
+    "a list of names" => ['config.env ["A"]', 'as in env("EDITOR" => "vim"), not ["A"]'],
+    "a list of pairs" => ['config.env [["A", "1"]]', 'as in env("EDITOR" => "vim"), not [["A", "1"]]'],
+    "no variables" => ["config.env nil", 'as in env("EDITOR" => "vim"), not nil']
   )
   test "explains what no program can be started with" do |(line, message)|
     error = assert_raise(Obentou::Config::Invalid) { load_config("Obentou.configure do |config|\n  #{line}\nend\n") }
@@ -608,5 +612,22 @@ class ConfigBehaviourTest < Test::Unit::TestCase
   test "explains a mistake in the new settings" do |(setting, message)|
     error = assert_raise(ArgumentError) { Obentou::Config.new.instance_eval(setting) }
     assert_match message, error.message
+  end
+end
+
+class ConfigEnvironmentTest < Test::Unit::TestCase
+  # A failure must not print the environment, which can have secrets.
+  test "takes the variables of the environment itself" do
+    ENV["OBENTOU_TEST"] = "lunch"
+    config = Obentou::Config.new
+    taken = begin
+      config.env(ENV)
+      config.environment["OBENTOU_TEST"]
+    rescue ArgumentError
+      "an error"
+    end
+    assert_equal "lunch", taken
+  ensure
+    ENV.delete("OBENTOU_TEST")
   end
 end

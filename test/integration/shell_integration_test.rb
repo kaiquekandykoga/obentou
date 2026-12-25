@@ -8,7 +8,7 @@ require "timeout"
 require "tmpdir"
 
 # Runs the real shells, with a home of their own and without the user's files.
-class ShellIntegrationTest < Test::Unit::TestCase
+module ShellHelpers
   SCRIPTS = File.expand_path("../../lib/obentou/shell_integration", __dir__)
   PATH = ENV.fetch("PATH", "").split(":")
   INSTALLED_BASH = ["/bin", *PATH].map { |path| File.join(path, "bash") }.uniq.select { |path| File.executable?(path) }
@@ -25,12 +25,107 @@ class ShellIntegrationTest < Test::Unit::TestCase
   NEXT = "\e]133;A;k=s\a"
   RIGHT = "\e]133;A;k=r\a"
 
-  setup { @home = File.realpath(Dir.mktmpdir) }
+  def setup = @home = File.realpath(Dir.mktmpdir)
 
-  teardown do
+  def teardown
     stop
     FileUtils.remove_entry(@home)
   end
+
+  private
+
+  def zsh?(command) = command.first == "zsh"
+  def script_of(command) = File.join(SCRIPTS, zsh?(command) ? "obentou.zsh" : "obentou.bash")
+  def version(bash) = Gem::Version.new(IO.popen([bash, "--version"], &:read)[/version ([\d.]+)/, 1])
+  def marks_output? = zsh?(@command) || version(@command.first) >= Gem::Version.new("4.4")
+
+  # Skips the test without this shell, or fails where all shells have to be there.
+  def need(command)
+    shell = command.first
+    return if PATH.any? { |path| File.executable?(File.expand_path(shell, path)) }
+
+    message = "#{shell} is not installed"
+    ENV["OBENTOU_REQUIRE_SHELLS"] == "1" ? flunk(message) : omit(message)
+  end
+
+  def bash_since(oldest)
+    commands = SHELLS.values.reject { |command| zsh?(command) }
+    need(commands.first)
+    commands.find { |command| version(command.first) >= Gem::Version.new(oldest) } || omit("there is no bash #{oldest}")
+  end
+
+  def start(command, *setup, program: "obentou")
+    need(command)
+    @command = command
+    environment = { "HOME" => @home, "ZDOTDIR" => @home, "TERM" => "xterm-256color", "TERM_PROGRAM" => program,
+                    "LC_ALL" => "en_US.UTF-8", "HISTFILE" => nil, "PROMPT_COMMAND" => nil, "PS1" => nil,
+                    "BASH_ENV" => nil, "BASH_SILENCE_DEPRECATION_WARNING" => "1", "INPUTRC" => "/dev/null" }
+    @reading, @writing, @pid = PTY.spawn(environment, *command, chdir: @home)
+    @reading.winsize = [24, 200]
+    @all = read_until(/#{PROMPT}/n)
+    type(setup.join("; "))
+  end
+
+  def loading = "eval \"$(cat '#{script_of(@command)}')\""
+  def load_script = type(loading)
+
+  # Runs a command and returns what the shell shows until it waits after it.
+  def type(line)
+    @writing.write("#{line}\n")
+    output = read_until(/\n.*#{PROMPT}/mn)
+    @all << output
+    output
+  end
+
+  # Returns what a terminal knows of the commands: their output and their exit status.
+  def run_in_terminal(*lines)
+    finish(lines).map { |command| [@terminal.output_of(command), command.exit_status] }
+  end
+
+  # Returns what a terminal takes for the text of the commands, with its lines.
+  def texts_of(*commands)
+    finish(commands).map { |command| @terminal.text_of(command, lines: true) }
+  end
+
+  # Runs commands, each of which can have several lines, and returns those that have ended.
+  def finish(commands)
+    @terminal = Obentou::Terminal.new(cols: 200, rows: 24, history_limit: 100)
+    @terminal.feed(@all)
+    finished = []
+    @terminal.on_event { |name, command| finished << command if name == :command_finished }
+    commands.flatten.each { |line| @terminal.feed(type(line)) }
+    finished
+  end
+
+  def prompts_without_marks(*names)
+    names.map do |name|
+      type("print -r -- \"<<${(V)#{name}}>>\"")[/<<(.*)>>\r/, 1].gsub(/%\{\^\[\]133;[^^]*\^G%\}/, "")
+    end
+  end
+
+  # Reads until there is a prompt, and nothing after it for a moment.
+  def read_until(pattern)
+    output = "".b
+    Timeout.timeout(20) do
+      output << @reading.readpartial(4096) until !@reading.wait_readable(0.05) && output.match?(pattern)
+    end
+    output.force_encoding(Encoding::UTF_8)
+  end
+
+  def stop
+    return unless @pid
+
+    Process.kill(:KILL, @pid)
+    Process.wait(@pid)
+  rescue SystemCallError
+    nil # It has ended.
+  ensure
+    [@reading, @writing].compact.each(&:close)
+  end
+end
+
+class ShellIntegrationTest < Test::Unit::TestCase
+  include ShellHelpers
 
   data(SHELLS)
   test "marks the prompt, the input and the output" do |command|
@@ -87,16 +182,6 @@ class ShellIntegrationTest < Test::Unit::TestCase
     start(command, "PS1='ready> '", program: "other")
     load_script
     assert_not_match(/\e\]/, type("echo lunch"))
-  end
-
-  data(SHELLS)
-  test "loading it twice changes nothing" do |command|
-    start(command, "PS1='ready> '")
-    3.times { load_script }
-    output = type("echo lunch")
-    # zsh tells the end in its mark for a missing line break, and again without it.
-    ends = zsh?(command) ? 2 : 1
-    assert_equal [ends, 1], [output.scan("133;D").size, output.scan("133;A").size]
   end
 
   data(SHELLS)
@@ -269,94 +354,60 @@ class ShellIntegrationTest < Test::Unit::TestCase
     environment = { "TERM_PROGRAM" => "obentou", "HOME" => @home }
     assert_equal "done\n", IO.popen(environment, [command.first, *options, "-c", script], err: %i[child out], &:read)
   end
+end
 
-  private
+# The files of the user can be loaded again in a shell that runs.
+class ShellReloadTest < Test::Unit::TestCase
+  include ShellHelpers
 
-  def zsh?(command) = command.first == "zsh"
-  def script_of(command) = File.join(SCRIPTS, zsh?(command) ? "obentou.zsh" : "obentou.bash")
-  def version(bash) = Gem::Version.new(IO.popen([bash, "--version"], &:read)[/version ([\d.]+)/, 1])
-  def marks_output? = zsh?(@command) || version(@command.first) >= Gem::Version.new("4.4")
-
-  # Skips the test without this shell, or fails where all shells have to be there.
-  def need(command)
-    shell = command.first
-    return if PATH.any? { |path| File.executable?(File.expand_path(shell, path)) }
-
-    message = "#{shell} is not installed"
-    ENV["OBENTOU_REQUIRE_SHELLS"] == "1" ? flunk(message) : omit(message)
+  data(SHELLS)
+  test "loading it twice changes nothing" do |command|
+    start(command, "PS1='ready> '")
+    3.times { load_script }
+    output = type("echo lunch")
+    # zsh tells the end in its mark for a missing line break, and again without it.
+    ends = zsh?(command) ? 2 : 1
+    assert_equal [ends, 1], [output.scan("133;D").size, output.scan("133;A").size]
   end
 
-  def bash_since(oldest)
-    commands = SHELLS.values.reject { |command| zsh?(command) }
-    need(commands.first)
-    commands.find { |command| version(command.first) >= Gem::Version.new(oldest) } || omit("there is no bash #{oldest}")
+  data(SHELLS)
+  test "loading the settings again brings back what they have replaced" do |command|
+    hooks = if zsh?(command) then "hook() { echo \"<hook $?>\" }; precmd_functions=(hook); preexec_functions=()"
+            else "PROMPT_COMMAND='echo \"<hook $?>\"'; PS0="
+            end
+    settings = File.join(@home, "settings")
+    File.write(settings, "PS1='ready> '; PS2='more> '\n#{hooks}\neval \"$(cat '#{script_of(command)}')\"\n(exit 6)\n")
+    start(command, "PS1='ready> '")
+    2.times { type("source #{settings}") }
+    output = type("source #{settings}")
+    assert_include output, "\e]133;D;6\a"
+    assert_include output, "<hook 6>"
+    output = type("(exit 4)")
+    assert_equal marks_output? ? 1 : 0, output.scan(C).size
+    assert_equal 1, output.scan(A).size
+    assert_equal 1, output.scan("\e]7;file:").size
+    assert_equal ["<hook 4>"], output.scan(/<hook \d+>/)
+    assert_include output, "\e]133;D;4\a"
+    assert_equal 1, type("echo 'a\nb'").scan("#{NEXT}more> #{B}").size
   end
 
-  def start(command, *setup, program: "obentou")
-    need(command)
-    @command = command
-    environment = { "HOME" => @home, "ZDOTDIR" => @home, "TERM" => "xterm-256color", "TERM_PROGRAM" => program,
-                    "LC_ALL" => "en_US.UTF-8", "HISTFILE" => nil, "PROMPT_COMMAND" => nil, "PS1" => nil,
-                    "BASH_ENV" => nil, "BASH_SILENCE_DEPRECATION_WARNING" => "1", "INPUTRC" => "/dev/null" }
-    @reading, @writing, @pid = PTY.spawn(environment, *command, chdir: @home)
-    @reading.winsize = [24, 200]
-    @all = read_until(/#{PROMPT}/n)
-    type(setup.join("; "))
-  end
-
-  def load_script = type("eval \"$(cat '#{script_of(@command)}')\"")
-
-  # Runs a command and returns what the shell shows until it waits after it.
-  def type(line)
-    @writing.write("#{line}\n")
-    output = read_until(/\n.*#{PROMPT}/mn)
-    @all << output
-    output
-  end
-
-  # Returns what a terminal knows of the commands: their output and their exit status.
-  def run_in_terminal(*lines)
-    finish(lines).map { |command| [@terminal.output_of(command), command.exit_status] }
-  end
-
-  # Returns what a terminal takes for the text of the commands, with its lines.
-  def texts_of(*commands)
-    finish(commands).map { |command| @terminal.text_of(command, lines: true) }
-  end
-
-  # Runs commands, each of which can have several lines, and returns those that have ended.
-  def finish(commands)
-    @terminal = Obentou::Terminal.new(cols: 200, rows: 24, history_limit: 100)
-    @terminal.feed(@all)
-    finished = []
-    @terminal.on_event { |name, command| finished << command if name == :command_finished }
-    commands.flatten.each { |line| @terminal.feed(type(line)) }
-    finished
-  end
-
-  def prompts_without_marks(*names)
-    names.map do |name|
-      type("print -r -- \"<<${(V)#{name}}>>\"")[/<<(.*)>>\r/, 1].gsub(/%\{\^\[\]133;[^^]*\^G%\}/, "")
+  { "with others around them" => ["PROMPT_COMMAND=\"true; $PROMPT_COMMAND; true\"", 0],
+    "in a list that was text" => ["PROMPT_COMMAND+=(true)", 4],
+    "in a new list" => ["PROMPT_COMMAND=(true true)", 4],
+    "in a list with one of them" => ["PROMPT_COMMAND=(true _obentou_mark_prompt)", 4],
+    "in new text" => ["unset PROMPT_COMMAND; PROMPT_COMMAND='true;'", 4],
+    "without any others" => ["unset PROMPT_COMMAND", 4] }.each do |name, (change, status)|
+    data(SHELLS.except("zsh"))
+    test "bash gets the commands that are missing, #{name}" do |command|
+      start(command, "PS1='ready> '", "set -u")
+      load_script
+      type(change)
+      2.times { load_script }
+      output = type("(exit 4)")
+      assert_equal [["133;D;#{status}"], 1, 1],
+                   [output.scan(/133;D;\d+/), output.scan("\e]7;file:").size, output.scan(A).size]
+      assert_not_match(/unbound|not found/, @all)
+      assert_not_match(/^PROMPT_COMMAND=/, type("export PROMPT_COMMAND; #{loading}; env"))
     end
-  end
-
-  # Reads until there is a prompt, and nothing after it for a moment.
-  def read_until(pattern)
-    output = "".b
-    Timeout.timeout(20) do
-      output << @reading.readpartial(4096) until !@reading.wait_readable(0.05) && output.match?(pattern)
-    end
-    output.force_encoding(Encoding::UTF_8)
-  end
-
-  def stop
-    return unless @pid
-
-    Process.kill(:KILL, @pid)
-    Process.wait(@pid)
-  rescue SystemCallError
-    nil # It has ended.
-  ensure
-    [@reading, @writing].compact.each(&:close)
   end
 end

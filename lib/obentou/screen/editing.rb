@@ -32,12 +32,12 @@ module Obentou
       def erase_line(mode, style, selective: false)
         from = mode.zero? ? @x : 0
         to = mode == 1 ? @x : @cols - 1
-        if selective && protected_cells?(@y, from, to)
+        if selective && @lines[@y].protected_in?(from, to - from + 1)
           erase_unprotected(@y, from, to, style, above: !mode.zero?)
           return @at_end = false
         end
         cut_images(from, to - from + 1) unless @placements.empty?
-        @lines[@y].erase(from, to - from + 1, style)
+        erase_cells(@lines[@y], from, to - from + 1, style, selective:)
         erase_commands(@y, @y) if @last_command && from.zero? && to == @cols - 1
         if to == @cols - 1
           @lines[@y].unwrap
@@ -58,11 +58,11 @@ module Obentou
         return if rows.none?
 
         kitty = mode.positive? || rows.size == @rows
-        return erase_rows(rows, style, kitty:) unless selective
+        return erase_rows(rows, style, kitty:, selective:) unless selective
 
-        rows.chunk { |row| protected_cells?(row, 0, @cols - 1) }.each do |kept, block|
+        rows.chunk { |row| @lines[row].protected_in?(0, @cols) }.each do |kept, block|
           if kept then block.each { |row| erase_unprotected(row, 0, @cols - 1, style) }
-          else erase_rows(block.first..block.last, style, kitty:)
+          else erase_rows(block.first..block.last, style, kitty:, selective:)
           end
         end
       end
@@ -91,15 +91,20 @@ module Obentou
         keep_command(rows)
         x, y = @saved_position
         @saved_position = [x, [y - rows.begin, 0].max]
-        @placements.clear
+        placements.clear
         clear_history
       end
 
       private
 
-      def erase_rows(rows, style, kitty:)
+      # Only selective erasing remembers what it has found and done.
+      def erase_cells(line, x, count, style, selective:)
+        selective ? line.erase_unprotected(x, count, style) : line.erase(x, count, style)
+      end
+
+      def erase_rows(rows, style, kitty:, selective:)
         rows.each do |row|
-          @lines[row].erase(0, @cols, style)
+          erase_cells(@lines[row], 0, @cols, style, selective:)
           @lines[row].unwrap
         end
         erase_commands(rows.min, rows.max) if @last_command
@@ -107,18 +112,13 @@ module Obentou
         erase_images(rows, kitty:)
       end
 
-      def protected_cells?(row, from, to) = (from..to).any? { |x| @lines[row].protected?(x) }
-
       # Erases the cells around the protected ones. Rows stay joined where a full
       # erase would separate them, as long as the text there is protected.
       def erase_unprotected(row, from, to, style, above: true)
         line = @lines[row]
-        (from..to).chunk { |x| line.protected?(x) }.each do |kept, cells|
-          next if kept
-
-          cut_images(cells.first, cells.size, row) unless @placements.empty?
-          line.erase(cells.first, cells.size, style)
-        end
+        count = to - from + 1
+        cut_images_around_protected(from, count, row) unless @placements.empty?
+        line.erase_unprotected(from, count, style)
         return if to < @cols - 1
 
         line.unwrap unless line.end_protected?

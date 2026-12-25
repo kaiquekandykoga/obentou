@@ -30,6 +30,30 @@ class LinkFinderTest < Test::Unit::TestCase
   end
 
   data(
+    "a call" => ["f(https://a.b/x),g", "https://a.b/x"], "a list" => ["[https://a.b/x],[y]", "https://a.b/x"],
+    "a word" => ["(https://a.b/c)foo", "https://a.b/c"], "both" => ["(https://a.b/c_(d))_(e)", "https://a.b/c_(d)"],
+    "two of them" => ["([https://a.b/c])d", "https://a.b/c"], "another kind" => ["(https://a.b/c]d)e", "https://a.b/c]d"],
+    "none" => ["https://a.b/c_(d)_(e)", "https://a.b/c_(d)_(e)"], "a number" => ["(http://[::1]:3000/x)y", "http://[::1]:3000/x"],
+    "a query" => ["http://h/a?b=[1]&c={2}#d", "http://h/a?b=[1]&c={2}#d"]
+  )
+  test "ends an address in brackets where they close" do |(text, address)|
+    assert_equal address, link_at(text, 9)
+    assert_nil link_at(text, text.index(address) + address.length)
+  end
+
+  data(
+    "a name" => ["https://a.b/Conway's_Game", "https://a.b/Conway's_Game"], "two" => ["https://a.b/x'y'z", "https://a.b/x'y'z"],
+    "signs after an s" => ["https://a.b/a's-b's/c's%20d's.e", "https://a.b/a's-b's/c's%20d's.e"],
+    "another letter" => ["https://a.b/rock'n", "https://a.b/rock'n"], "a sentence" => ["https://a.b's page", "https://a.b"],
+    "a comma" => ["https://a.b/c's, d", "https://a.b/c"], "a slash" => ["https://a.b/c's/ d", "https://a.b/c"],
+    "quotes" => ["'https://a.b/c'd", "https://a.b/c"], "a list" => ["['https://a.b/c','https://c.d']", "https://a.b/c"],
+    "a tag" => ["href='https://a.b/x'>", "https://a.b/x"], "the end" => ["https://a.b/c' d", "https://a.b/c"]
+  )
+  test "an apostrophe in an address:" do |(text, address)|
+    assert_equal address, link_at(text, 9)
+  end
+
+  data(
     "a box" => ["│https://e.com/a│", "https://e.com/a"], "a block" => ["https://e.com/a█b", "https://e.com/a"],
     "a corner bracket" => ["「https://e.com/a」。", "https://e.com/a"],
     "an opening bracket" => ["https://e.com/a（b）", "https://e.com/a"],
@@ -116,7 +140,7 @@ class LinkFinderTest < Test::Unit::TestCase
   # The time limit is far above what it needs, for slow computers.
   test "a long line of addresses takes no long time" do
     ["https://a)(", "https://é)(", "https://a", ")(", "https://a)", "(https://a", ",https://a", "|https://", ",https",
-     ",", ",https://a(b"].each do |part|
+     ",", ",https://a(b", "(https://a),", "a'", "a's", "'https://a"].each do |part|
       text = "https://a#{part * 20_000}(https://b"
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       Obentou::Input::LinkFinder.each_address(text) { nil }
@@ -129,12 +153,28 @@ class LinkFinderTest < Test::Unit::TestCase
     assert_nil link_at("\e]8;;javascript:x\alink\e]8;;\a", 1)
   end
 
+  test "ignores the addresses of repositories" do
+    assert_nil link_at("ssh://git@github.com/u/r.git", 8)
+    assert_nil link_at("git+ssh://h/r.git", 12)
+    assert_nil link_at("git@github.com:u/r.git", 12)
+  end
+
   test "finds an address that continues on the next rows" do
     screen = wrapped_screen("see https://example.com/a/long/path ok")
     assert_equal "https://example.com/a/long/path", find(screen, 6, 0)
     assert_equal "https://example.com/a/long/path", find(screen, 2, 1)
     assert_nil find(screen, 1, 0)
     assert_nil find(screen, 17, 1)
+  end
+
+  test "finds an address with an apostrophe where its row ends" do
+    ["https://a.b/c/Conway's_Game", "https://a.b/c/d/Bob's_Game", "https://a.b/de/f/Bob's_Game"].each do |address|
+      screen = wrapped_screen("#{address} ok")
+      assert_equal address, find(screen, 2, 0)
+      assert_equal address, find(screen, 3, 1)
+      hints = Obentou::Input::Hints.new(screen).all.map { |hint| [hint.kind, hint.text] }
+      assert_equal [[:link, address]], hints
+    end
   end
 
   test "finds an address that is partly in the history or below the screen" do

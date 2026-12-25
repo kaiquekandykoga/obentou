@@ -63,6 +63,9 @@ module Obentou
         ranges.each { |cells| yield cells.first[0], cells.last[1], cells.first[2] if cells.first[0] < @size }
       end
 
+      # The part of the text that the rows between two absolute ones have.
+      def offsets(from, to) = @starts[from - @first]...@starts[[to - @first + 1, @lines.size].min]
+
       # The row and the column of the character at +offset+.
       def position(offset)
         index = row_index(offset)
@@ -115,6 +118,8 @@ module Obentou
 
       # The column and the number of the cells between two offsets of a row.
       def extent(index, first, last)
+        return [first - @starts[index], last - first + 1] unless columns_of(index)
+
         column = columns(index, first)[0]
         [column, columns(index, last)[1] - column + 1]
       end
@@ -122,11 +127,17 @@ module Obentou
       # The first and the last column of the character at +offset+.
       def columns(index, offset)
         offset -= @starts[index]
-        ranges = @columns.fetch(index) { @columns[index] = wide_columns(index) }
+        ranges = columns_of(index)
         ranges ? ranges[offset] : [offset, offset]
       end
 
       # The columns of every byte of a row, or nil when each byte has its own.
+      def columns_of(index)
+        return @columns[index] if @columns.key?(index)
+
+        @columns[index] = wide_columns(index)
+      end
+
       def wide_columns(index)
         chars = @lines[index].chars
         length = @starts[index + 1] - @starts[index]

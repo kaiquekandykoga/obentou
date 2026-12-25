@@ -50,7 +50,8 @@ class TerminalFullResetTest < Test::Unit::TestCase
     "colored rows" => "\e[41m\e[T", "deleted lines" => "\e[41m\e[M", "inserted characters" => "\e[41m\e[@",
     "deleted characters" => "\e[41m\e[P", "a scroll region" => "\e[2;3r", "a saved cursor" => "\e[2;2H\e7\e[H",
     "automatic wrapping" => "\e[?7l", "the alignment test" => "\e#8", "a prompt" => "\e]133;A\a",
-    "a command" => "\e]133;A\a\e]133;B\als\r\n\e]133;C\a",
+    "a command" => "\e]133;A\a\e]133;B\als\r\n\e]133;C\a\e]133;D\a",
+    "a command without an output" => "\e]133;A\a\e]133;B\a\r\n\e]133;D\a",
     "a kitty image" => "\e_Ga=T,f=32,s=1,v=1,C=1,q=2;AAAAAA==\e\\",
     "a sixel" => "\ePq~\e\\\e[H", "the alternate screen" => "\e[?1049h",
     "text on the alternate screen" => "\e[?1049hx\e[?1049l", "a style" => "\e[31m", "a mode" => "\e[4h"
@@ -72,6 +73,87 @@ class TerminalFullResetTest < Test::Unit::TestCase
     @terminal = build_terminal(cols: 7, rows: 3)
     assert_equal screens.map { |screen| state(screen) }, resized
   end
+
+  # -- The command that runs --------------------------------------------------
+
+  PROMPT = "\e]133;A\a$ \e]133;B\a"
+  RUNNING = "#{PROMPT}tsc\r\n\e]133;C\aold\r\n".freeze
+
+  def finished = @events.filter_map { |name, command| command if name == :command_finished }
+  def texts(command) = [@terminal.text_of(command), @terminal.output_of(command)]
+
+  data("the primary screen" => "\ec", "the alternate screen" => "\e[?1049hx\ec",
+       "a scrolled screen" => "#{"\n" * 20}\ec",
+       "an erased screen" => "\e[H\e[2J\ec", "another reset" => "\ecx\ec\ec")
+  test "a command goes on after a reset of" do |reset|
+    input = "#{RUNNING}#{reset}new text\r\n\e]133;D;1\a#{PROMPT}"
+    [[input], input.chars].each do |chunks|
+      now = 1.0
+      @terminal = build_terminal(cols: 40, rows: 5, clock: -> { now += 1 })
+      chunks.each { |chunk| feed(chunk) }
+      command = finished.first
+      assert_equal [1, 1, true], [finished.size, command.exit_status, command.failed?]
+      assert_operator command.duration, :>, 0
+      assert_equal [nil, nil], texts(command)
+    end
+  end
+
+  test "the output of a command that has reset the screen begins there" do
+    feed("#{RUNNING}\ecnew text\r\n\e]133;D;1\a")
+    command = finished.first
+    assert_equal [nil, "new text"], texts(command)
+    assert_equal [true, true], [command.input_cut?, command.output_cut?]
+    assert_equal [[0, 0], [1, 0]], [command.output, command.finish]
+    assert_same command, @terminal.last_command
+    assert_equal [command], @terminal.commands
+    assert_empty screen.commands
+  end
+
+  test "a command that writes nothing after a reset has no output" do
+    feed("#{RUNNING}\ec")
+    assert_equal [nil, nil], texts(@terminal.last_command)
+    feed("\e]133;D;0\a")
+    assert_equal [nil, nil], texts(finished.first)
+  end
+
+  test "a command that has reset the screen has no prompt any more" do
+    ["\e[2T\e[2;1H\e[M", "\e[H\e[2J", "\n" * 9, "\e[H\e[L", "\e[2;3r\e[3;1H\n\n\e[r", "\e#8"].each do |change|
+      @terminal = build_terminal(history_limit: 5)
+      feed("#{"\r\n" * 9}#{RUNNING}\ec#{change}")
+      command = @terminal.last_command
+      [[4, 2], [20, 6], [10, 4]].each do |size|
+        @terminal.resize(*size)
+        assert_empty screen.commands
+      end
+      feed("\e[3J\e[H\e[J\e]133;D\a#{PROMPT}")
+      assert_false screen.commands.include?(command)
+      assert_equal [nil, nil], texts(command)
+    end
+  end
+
+  data("one that has finished" => "\e]133;D\a", "a prompt" => PROMPT, "a prompt with a text" => "#{PROMPT}ls",
+       "a prompt without a mark of its end" => "\e]133;A\a")
+  test "a full reset forgets" do |input|
+    feed("#{RUNNING}#{input}\ec")
+    assert_nil @terminal.last_command
+    @events.clear
+    feed("\e]133;D;1\a")
+    assert_empty @events
+  end
+
+  # The usual case is a file that is shown with cat.
+  test "keeps a screen that is like a new one while a command runs" do
+    feed("#{RUNNING}\ec")
+    primary = screen
+    command = @terminal.last_command
+    feed("\ec\e[31m\ec")
+    assert_same primary, screen
+    assert_same command, @terminal.last_command
+    feed("\e]133;D\a\ec")
+    assert_nil @terminal.last_command
+  end
+
+  # --------------------------------------------------------------------------
 
   test "ends the selection on an empty screen" do
     selection = Obentou::Input::Selection.new(screen, 0, 0, mode: :line)

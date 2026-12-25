@@ -57,7 +57,7 @@ module Obentou
 
     # Where the cursor was when a program saved it.
     attr_accessor :saved_position
-    attr_reader :cols, :rows, :lines, :history, :x, :y, :top, :bottom, :placements, :scroll_offset, :base,
+    attr_reader :cols, :rows, :lines, :history, :x, :y, :top, :bottom, :scroll_offset, :base,
                 :history_limit, :autowrap
 
     # +base+ is the absolute number of the first line of the grid. It grows
@@ -70,7 +70,7 @@ module Obentou
       @lines = Array.new(rows) { Line.new(cols) }
       @placements = []
       @commands = []
-      @follower = nil
+      @follower = @image_index = nil
       @x = @y = @base = @scroll_offset = 0
       @autowrap = true
       @at_end = false
@@ -302,6 +302,7 @@ module Obentou
       @cols = cols
       @rows = rows
       set_region(0, rows - 1)
+      forget_images
       trim_history
       place(*saved)
       save_position
@@ -468,16 +469,6 @@ module Obentou
       @history.shift(excess) if excess.positive?
       @scroll_offset = @scroll_offset.clamp(0, @history.size)
       drop_lost_marks
-    end
-
-    def relocate_placements(reflow, first)
-      @placements.each do |placement|
-        index = placement.row - first
-        next if index.negative?
-
-        row, placement.col = reflow.locate(index, placement.col)
-        placement.row = first + row
-      end
     end
   end
 end

@@ -306,4 +306,32 @@ class TerminalImageTextTest < Test::Unit::TestCase
     60.times { |y| 50.times { |x| feed("\e[#{y + 1};#{(x * 2) + 1}H ") } }
     assert_equal limit, placements.size
   end
+
+  data("erasing" => "\e[H\e[J", "erasing selectively" => "\e[H\e[?J", "the alignment test" => "\e#8",
+       "inserting lines" => "\e[H\e[9L", "deleting lines" => "\e[H\e[9M", "text" => "\e[H#{" " * 40}")
+  test "an image that comes after something that found none goes with" do |change|
+    IMAGES.each_value do |image|
+      next if image == KITTY_STAYS && change.end_with?(" ")
+
+      feed("\e[3;7H#{image}#{change * 2}\e[2;3H#{image}#{change}")
+      expected = image == KITTY_STAYS && change == "\e#8" ? 2 : 0
+      assert_equal expected, placements.size
+      feed("\e[2J")
+    end
+  end
+
+  test "many pieces do not make a flood slow that leaves them alone" do
+    ["\e[J", "\x1A", "\e[L", "\e[M", "\e#8", "\e[60H\n"].each do |sequence|
+      [0, 60].each do |scrolled|
+        @terminal = build_image_terminal(cols: 100, rows: 60)
+        feed("\ePq\"1;1;400;360#1;2;100;0;0#1~\e\\")
+        feed((39..60).map { |y| "\e[#{y}H#{" \e[C" * 50}" }.join)
+        assert_equal Obentou::Screen::PLACEMENT_COUNT_LIMIT, placements.size
+        feed("\e[60;50H#{"\n" * scrolled}")
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        feed(sequence * (16_384 / sequence.bytesize))
+        assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 0.6, [sequence, scrolled].inspect
+      end
+    end
+  end
 end

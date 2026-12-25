@@ -7,11 +7,16 @@ module Obentou
     module FileAddress
       LETTER = /(?!#{LinkFinder::JOINT})[^[:space:]<>"'`\\:?#()\[\]{}#{LinkFinder::ENDINGS}]/
       # A bracket belongs to an address when it is closed in it.
-      PATTERN = %r{
-        (?<!\p{Alnum})file://(?<host>[^/[:space:]<>"'`\\]*+)
-        (?<path>/(?:#{LETTER}|\(#{LETTER}*+\)|\[#{LETTER}*+\]|\{#{LETTER}*+\})*+)
-        (?<place>:\d+(?::\d+)?)?(?:[?\#]#{LETTER}*+)?
-      }xi
+      ADDRESS = lambda do |letter|
+        %r{
+          file://(?<host>[^/[:space:]<>"'`\\]*+)
+          (?<path>/(?:#{letter}|\(#{letter}*+\)|\[#{letter}*+\]|\{#{letter}*+\})*+)
+          (?<place>:\d+(?::\d+)?)?(?:[?\#]#{letter}*+)?
+        }xi
+      end
+      # After an apostrophe, the next one is the end.
+      PATTERN = /(?<=')#{ADDRESS.call(LETTER)}|
+                 (?<![\p{Alnum}'])#{ADDRESS.call(/#{LETTER}|#{LinkFinder::APOSTROPHE}/)}/x
       # Nothing but an address, as in a hyperlink: every sign belongs to it.
       WHOLE = %r{\Afile://(?<host>[^/]*+)(?<path>/[^?\#]*+)}i
       # After an address. The dots of "/a/.." belong to it.

@@ -49,6 +49,13 @@ module Obentou
       move { |position| rows.cover?(position[0]) ? start : position }
     end
 
+    # Tells the command that it goes on at the top of an empty screen, whose rows
+    # are counted from 0 again. All that it had is gone.
+    def restart
+      cut(0..)
+      move { [0, 0] }
+    end
+
     # Replaces each known position by what the block returns for it.
     def move
       @prompt &&= yield(@prompt)

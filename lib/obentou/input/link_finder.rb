@@ -11,10 +11,18 @@ module Obentou
       ENDINGS = "\u2500-\u259F\u3000-\u3002\u3008-\u3011\u3014-\u301B\u301D-\u301F" \
                 "\uFF08\uFF09\uFF0C\uFF3B\uFF3D\uFF5B\uFF5D\uFF5F-\uFF64"
       START = %r{(?:https?|ftp)://}i
+      # Those of repositories too. No browser opens them.
+      ANY_START = %r{#{START}|(?<!\p{Alnum})(?<!\p{Alnum}[+.-])(?i:(?:git\+)?ssh|git)://}
       # Between two addresses of a list. One without such a sign before it, as in
       # "https://a.b/?u=https://c.d", is a part of the other one.
-      JOINT = %r{[,;|](?=(?:https?|ftp|file)://|mailto:)}i
-      ADDRESS = /#{START}(?:(?!#{JOINT})[^[:space:]<>"'`\\#{ENDINGS}])++/
+      JOINT = %r{[,;|](?=(?:https?|ftp|file|(?:git\+)?ssh|git)://|mailto:)}i
+      SIGN = /(?!#{JOINT})[^[:space:]<>"'`\\#{ENDINGS}]/
+      # Inside a word, but not before the "s" that a sentence puts after an address.
+      APOSTROPHE = %r{(?<=\p{Alnum})'(?=\p{Alnum})(?!s(?![_\-/%.~+=]?\p{Alnum}))}
+      # After an apostrophe, the next one is the end.
+      ADDRESSES = [START, ANY_START].to_h do |start|
+        [start, /(?<=')#{start}#{SIGN}++|(?<!')#{start}(?:#{SIGN}|#{APOSTROPHE})++/]
+      end
       # Quotes are here too, as some languages end with what others begin with.
       PUNCTUATION = ".,;:!?*|\u2026\uFF01\uFF0E\uFF1A\uFF1B\uFF1F\u00AB\u00BB\u2018\u2019\u201C\u201D\u2039\u203A"
       BRACKETS = { ")" => "(", "]" => "[", "}" => "{" }.freeze
@@ -35,43 +43,52 @@ module Obentou
         address_at(before + text_of(line) + text_after(screen, row), before.length + line.text(0, x + 1).length - 1)
       end
 
-      # Yields every address in a text, and where it begins, in bytes.
-      def self.each_address(text)
-        text.scan(ADDRESS) do
+      # Yields every address in a text that begins with +start+, and its place in bytes.
+      def self.each_address(text, start: START)
+        text.scan(ADDRESSES.fetch(start)) do
           match = Regexp.last_match
-          each_part(match[0]) do |from, to|
+          offset = match.byteoffset(0)[0]
+          before = text.byteslice(offset - 1) if offset.positive?
+          each_part(match[0], start, before) do |from, to|
             address = without_trailing(match[0].byteslice(from...to))
-            yield address, match.byteoffset(0)[0] + from if address.match?(COMPLETE)
+            yield address, offset + from if address.match?(COMPLETE)
           end
         end
       end
 
       # Yields where the addresses begin and end that stand in a text without a
       # space, as in "[![a](https://b.c/d.png)](https://e.f)". A bracket that was not
-      # opened ends one, if another bracket and another address follow. Reads the text
-      # once: it can be long, and have a lot of them.
-      def self.each_part(text)
+      # opened ends one if the opening one is right +before+ it, or if another bracket
+      # and another address follow. Reads the text once: it can be long, and have a
+      # lot of them.
+      def self.each_part(text, start, before)
         from = to = 0
         opened = Hash.new(0)
-        limit = last_opening(text)
+        limit = last_opening(text, start)
         text.each_char do |char|
           to += char.bytesize
-          break if to > limit
+          break if to > limit && !BRACKETS.value?(before)
           next if to <= from
 
           if BRACKETS.value?(char) then opened[char] += 1
-          elsif (opening = BRACKETS[char]) && (opened[opening] -= 1).negative?
+          elsif (opening = BRACKETS[char])
+            next opened[opening] -= 1 if opened[opening].positive?
+            next if to > limit && opening != before
+
             yield from, to - 1
-            from = text.byteindex(START, to)
+            from = text.byteindex(start, to)
+            break unless from
+
+            before = text.byteslice(from - 1)
             opened.clear
           end
         end
-        yield from, text.bytesize
+        yield from, text.bytesize if from
       end
 
       # Where the last bracket opens that has an address after it, or 0.
-      def self.last_opening(text)
-        address = text.byterindex(START)
+      def self.last_opening(text, start)
+        address = text.byterindex(start)
         address.positive? ? text.byterindex(OPENING, address) || 0 : 0
       end
 

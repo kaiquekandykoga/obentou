@@ -46,8 +46,31 @@ module Obentou
       BRACKETED = /(?!#{PLACE})#{BRACKETS.call(/#{WORD}|#{BRACKETS.call(WORD)}/)}/
       # Before the first slash, brackets can be around the path, or those of a call.
       FIRST_NAME = %r{(?!#{ESCAPED})(?:#{WORD}|(?<!\$)#{BRACKETED}(?=/))++}
-      OTHER_NAMES = %r{/(?:#{WORD}|/|#{BRACKETED})*+}
+      # Inside a name, as in "/data/year=2024". What has a root after it is another path.
+      EQUALS = %r{(?<=#{NAME})=(?=#{NAME})(?!~|\.\.?/)}
+      OTHER_NAMES = %r{/(?:#{WORD}|/|#{EQUALS}|#{BRACKETED})*+}
       PATH = /(?:#{FIRST_NAME}(?:#{OTHER_NAMES})?|#{OTHER_NAMES})(?::\d+(?::\d+)?)?/
+      # A file on another computer, as git and scp write it. With a root it looks like
+      # the prompt of a shell. The sign before it is the one of a changed line.
+      REMOTE = %r{(?:(?<![\p{Alnum}_.@%~+\-/])|(?<=\A[+-]))[\p{Alnum}_][\p{Alnum}_.+-]*+@[\p{Alnum}_.-]++:
+                  (?![~$/])#{FIRST_NAME}(?:#{OTHER_NAMES})?}x
+      # A path with a root, in quotes that no word is in the middle of. The backslash is
+      # there when the quotes are in a string.
+      QUOTED = %r{(?<!\p{Alnum})(?<quote>\\?["'])(?<path>(?:~|\.{0,2}|#{VARIABLE})/
+                  (?:(?!\k<quote>)[^"'<>|;*?[:cntrl:]])++)(?<!\\)\k<quote>(?!\p{Alnum})}x
+      # Signs of a command and what it gets, of a list of paths, or of a sentence.
+      COMMAND = %r{\x20(?:[-/~$.&\x20]|\z)|:[/~$.]|//|[:,]\x20|[^./]\.\p{L}[\p{L}\p{N}]*+\x20|
+                   \A[^\x20]*/(?:\.?bin|sbin)/[^/\x20]+\x20}x
+      BLANK_IN_NAME = %r{\x20[^/]*\z}
+      EXTENSION = /[^.]\.\d?\p{L}[\p{L}\p{N}]*\z/
+      # Of HTML and XML.
+      TAG = %r{</\p{L}[\p{L}\p{N}:_.-]*+>|<\p{L}[\p{L}\p{N}:_.-]*+/>}
+      # Before a slash, the end of something that is not a path but belongs to it, as
+      # "$(pwd)" or a pattern of a shell.
+      REST = /(?:[)}*?]|[\p{Alnum})\]}]`)\z/
+      # Around bold text in Markdown. More text after them shows a pattern of a shell.
+      STARS = /(?<![\p{Alnum}\/)\]}*])\*{1,3}\z/
+      AFTER_STARS = %r{(?![*/]|\.?\p{Alnum})}
       # What a compiler has before a directory, as in "-I/usr/include".
       OPTION = %r{\A-[A-Za-z](?=(?:~|\.{0,2}|#{VARIABLE})/)}
       FILE_NAME = /[^.]\.\p{L}[\p{L}\p{N}]*\z/
@@ -146,12 +169,17 @@ module Obentou
       def candidates(passage, &)
         hyperlinks(passage, &)
         own_candidates(passage, &)
-        LinkFinder.each_address(passage.text) { |text, from| yield :link, text, from, from + text.bytesize }
+        addresses(passage, &)
         passage.each_match(FileAddress::PATTERN) do |from, to|
           yield :path, FileAddress.path(passage.part(from, to), local_host: @local_host), from, to
         end
+        quoted_paths(passage, &)
+        remotes(passage, &)
         computers(passage, &)
+        passage.each_match(TAG) { |from, to| yield :path, nil, from, to }
         passage.each_match(PATH) do |from, to|
+          next yield :path, nil, from, to if rest?(passage, from, to)
+
           text = passage.part(from, to)
           from += text.slice!(OPTION).to_s.bytesize
           text = path(text)
@@ -184,6 +212,31 @@ module Obentou
         end
       end
 
+      def addresses(passage)
+        LinkFinder.each_address(passage.text, start: LinkFinder::ANY_START) do |text, from|
+          yield text.match?(LinkFinder::SAFE) ? :link : :path, text, from, from + text.bytesize
+        end
+      end
+
+      # Without a blank in them, they are found as all the others.
+      def quoted_paths(passage)
+        passage.each_match(QUOTED) do |from, to|
+          quote, path = passage.part(from, to).match(QUOTED).values_at(:quote, :path)
+          next if !path.include?(" ") || path.match?(COMMAND)
+
+          from += quote.bytesize
+          yield :path, path, from, from + path.bytesize if !path.match?(BLANK_IN_NAME) || path.match?(EXTENSION)
+        end
+      end
+
+      def remotes(passage)
+        passage.each_match(REMOTE) do |from, to|
+          text = without_dots(passage.part(from, to))
+          path = text[/:(.*)/, 1]
+          yield :path, text, from, from + text.bytesize if path.match?(%r{/|\.git\z}) && !path.include?("//")
+        end
+      end
+
       # An address of version 6 can have one of version 4 in it.
       def computers(passage)
         passage.each_match(IPV6) do |from, to|
@@ -205,14 +258,29 @@ module Obentou
         groups.all?(/\A\h{1,4}\z/) && more.nil? && (last ? groups.size < 8 : groups.size == 8)
       end
 
+      # Whether a match is only the end of a path. Three stars and a character before
+      # or after them have up to 8 bytes.
+      def rest?(passage, from, to)
+        return false unless passage.part(from, from + 1) == "/"
+
+        before = passage.part([from - 8, 0].max, from).scrub
+        return false unless before.match?(REST)
+
+        stars = before[STARS]
+        stars.nil? || !passage.part(to, to + 8).scrub.match?(/\A#{Regexp.escape(stars)}#{AFTER_STARS}/)
+      end
+
       # A word is a path when it has a slash, or the number of a line.
       def path(text)
         name, place = text.match(/\A([^:]+)(:.*)?\z/).captures
-        name = name.sub(%r{(?<=[^./])\.+\z}, "") unless place
+        name = without_dots(name) unless place
         return if name.include?("//") || !name.match?(%r{\p{L}|\A[.~]+/})
 
         "#{name}#{place}" if name.include?("/") || (place && name.match?(FILE_NAME))
       end
+
+      # The end of a sentence does not belong to a path, but "/a/.." does.
+      def without_dots(path) = path.sub(%r{(?<=[^./])\.+\z}, "")
     end
   end
 end

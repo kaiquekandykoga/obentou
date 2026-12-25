@@ -3,8 +3,10 @@
 #
 #   eval "$(obentou shell-integration zsh)"
 
-if [[ -o interactive && ${TERM_PROGRAM-} == obentou && -z ${_obentou_loaded-} ]]; then
-  typeset -g _obentou_loaded=1 _obentou_prompted=
+# The settings can be loaded again and replace the prompt and the hooks. So this
+# puts them back each time.
+if [[ -o interactive && ${TERM_PROGRAM-} == obentou ]]; then
+  typeset -g _obentou_prompted=${_obentou_prompted-}
   typeset -g _obentou_prompt_start=$'%{\e]133;A;cl=line\a%}' _obentou_prompt_end=$'%{\e]133;B\a%}'
   typeset -g _obentou_next_start=$'%{\e]133;A;k=s\a%}' _obentou_right_start=$'%{\e]133;A;k=r\a%}'
   typeset -g _obentou_output_end=$'%{\e]133;D;%?\a%}'
@@ -69,6 +71,6 @@ if [[ -o interactive && ${TERM_PROGRAM-} == obentou && -z ${_obentou_loaded-} ]]
     builtin print -rn -- $'\e]133;C\a'
   }
 
-  precmd_functions=(_obentou_finish "${precmd_functions[@]}" _obentou_mark_prompt)
-  preexec_functions+=(_obentou_start)
+  precmd_functions=(_obentou_finish "${precmd_functions[@]:#_obentou_*}" _obentou_mark_prompt)
+  preexec_functions=("${preexec_functions[@]:#_obentou_*}" _obentou_start)
 fi

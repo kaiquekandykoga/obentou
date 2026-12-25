@@ -2,10 +2,8 @@
 
 require "test_helper"
 
-class SearchTest < Test::Unit::TestCase
+module SearchHelpers
   include TerminalHelpers
-
-  setup { terminal("one bento\r\ntwo Bento\r\nthree\r\nfour bento\r\nfive") }
 
   def terminal(text, cols: 20, rows: 3, history_limit: 1000)
     @terminal = build_terminal(cols:, rows:, history_limit:)
@@ -29,6 +27,12 @@ class SearchTest < Test::Unit::TestCase
     @search.public_send(direction)
     finish
   end
+end
+
+class SearchTest < Test::Unit::TestCase
+  include SearchHelpers
+
+  setup { terminal("one bento\r\ntwo Bento\r\nthree\r\nfour bento\r\nfive") }
 
   test "finds the last match first, and goes on in both directions" do
     assert_equal [3, 5], search("bento")
@@ -205,6 +209,24 @@ class SearchTest < Test::Unit::TestCase
     assert_empty @search.highlights
   end
 
+  data("plain text" => ["a", false], "a regular expression" => ["a", true])
+  test "a line with many thousand matches is no reason to give up:" do |(query, regexp)|
+    terminal("a" * 80_000, cols: 200, rows: 50)
+    assert_equal [399, 199], search(query, regexp:)
+    assert_equal 50 * 200, @search.highlights.size
+    assert_equal [399, 198], go(:previous)
+    assert_equal [399, 199], go(:next)
+    assert_equal [0, 0], go(:next)
+    assert_nil @search.error
+  end
+
+  test "plain text has no limit of time" do
+    search("a")
+    assert_nil @search.instance_variable_get(:@pattern).timeout
+    search("a", regexp: true)
+    assert_not_nil @search.instance_variable_get(:@pattern).timeout
+  end
+
   # Reading this again from every property would take many seconds.
   test "a long pattern of properties without an end is read quickly" do
     seconds = clock { @search.update("\\P{" * 60_000, regexp: true) }
@@ -256,5 +278,109 @@ class SearchTest < Test::Unit::TestCase
     start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     yield
     Process.clock_gettime(Process::CLOCK_MONOTONIC) - start
+  end
+end
+
+# What the search does without a key, since programs and the window change the text.
+class SearchByItselfTest < Test::Unit::TestCase
+  include SearchHelpers
+
+  test "looks again when the width is another" do
+    terminal("one two\r\nthree two\r\n", rows: 5)
+    assert_equal [1, 6], search("two")
+    @terminal.resize(30, 5)
+    assert_true @search.searching?
+    assert_equal [1, 6], finish
+    @terminal.resize(8, 5)
+    assert_equal [[0, 4, 3, :match], [1, 6, 2, :current], [2, 0, 1, :current]], @search.highlights
+    assert_equal [1, 6], finish
+  end
+
+  test "a match that comes later becomes the current one" do
+    terminal("one\r\n", rows: 5)
+    assert_nil search("two")
+    assert_empty @search.highlights
+    @terminal.feed("two two\r\n")
+    assert_equal [[1, 0, 3, :match], [1, 4, 3, :current]], @search.highlights
+    @terminal.feed("two")
+    assert_equal [[1, 0, 3, :match], [1, 4, 3, :current], [2, 0, 3, :match]], @search.highlights
+  end
+
+  data("erased" => "\e[H\e[2J\e[3J", "overwritten" => "\e[1;1Hsix two\e[1;5Hten",
+       "pushed out of the history" => "x\r\n" * 30)
+  test "a match is no longer the current one when its text is" do |output|
+    terminal("one two\r\n", rows: 5, history_limit: 10)
+    assert_equal [0, 4], search("two")
+    @terminal.feed(output)
+    assert_empty @search.highlights
+    assert_nil finish
+  end
+
+  test "after the loss of a match, the newest visible one is the current one, or else one in the history" do
+    terminal("two\r\n#{"x\r\n" * 10}two\r\ntwo\r\ntwo", rows: 4)
+    assert_equal [13, 0], search("two")
+    @terminal.feed("\e[2K")
+    assert_equal [[1, 0, 3, :match], [2, 0, 3, :current]], @search.highlights
+    @terminal.feed("\e[H\e[J")
+    assert_empty @search.highlights
+    assert_equal [0, 0], finish
+  end
+
+  test "a search by itself does not move the view, but the next key does" do
+    terminal("two\r\n#{"x\r\n" * 20}two", rows: 4)
+    search("two")
+    @terminal.feed("\e[2K")
+    @search.highlights
+    assert_equal [0, 0], finish
+    @search.reveal
+    assert_nil @search.around
+    assert_equal 0, @screen.scroll_offset
+    go(:previous)
+    @search.reveal
+    assert_equal 0, @screen.viewport_top
+  end
+
+  # A program can show a word and remove it again many times in a second.
+  test "a history without a match is searched only once" do
+    terminal("#{"some words\r\n" * 20_000}two", history_limit: 100_000)
+    search("two")
+    @terminal.feed("\e[2K")
+    @search.highlights
+    assert_true @search.searching?
+    assert_nil finish
+    3.times do
+      @terminal.feed("\rtwo")
+      assert_equal [[2, 0, 3, :current]], @search.highlights
+      @terminal.feed("\e[2K")
+      assert_empty @search.highlights
+      assert_false @search.searching?
+    end
+    @terminal.feed("\rtwo#{"\r\nx" * 100}\r\ntwo")
+    assert_not_nil go(:previous)
+    @search.highlights
+    @terminal.feed("\e[2K")
+    @search.highlights
+    assert_equal [20_000, 0], finish, "what came after it"
+  end
+
+  test "rows that a higher screen takes back from the history are searched again" do
+    terminal("x\r\n" * 40)
+    assert_nil search("two")
+    @terminal.resize(20, 20)
+    @search.highlights
+    @terminal.feed("\e[Htwo\e[20H#{"\r\nx" * 40}\r\ntwo")
+    @search.highlights
+    assert_equal [81, 0], @search.current
+    assert_equal [21, 0], go(:previous)
+  end
+
+  test "output does not begin the search again while there is no match" do
+    terminal("some words\r\n" * 20_000)
+    search("two")
+    3.times do
+      @terminal.feed("more words\r\n")
+      assert_empty @search.highlights
+      assert_false @search.searching?
+    end
   end
 end

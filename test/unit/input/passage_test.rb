@@ -34,6 +34,12 @@ class PassageTest < Test::Unit::TestCase
     assert_equal [1, 2], passage.position(passage.text.byteindex("world"))
   end
 
+  test "tells which part of the text some rows have" do
+    passage = Passage.at(screen("one\r\nhello bento world"), 1)
+    assert_equal "hello bent", passage.text[passage.offsets(1, 1)]
+    assert_equal "o world", passage.text[passage.offsets(2, 9)]
+  end
+
   test "maps wide characters and clusters to their cells" do
     passage = Passage.at(screen("a弁e\u0301当x"), 0)
     assert_equal "a弁e\u0301当x", passage.text

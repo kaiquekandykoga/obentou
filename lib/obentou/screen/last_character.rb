@@ -69,7 +69,10 @@ module Obentou
         @at_end = @edge_end
         line.restore(last - 1, @edge_wide, line.styles[last - 1]) if @edge_wide
         line.restore(last, @edge_char, @edge_style, gap: @edge_gap)
-        @placements = @edge_placements if @edge_placements
+        return unless @edge_placements
+
+        @placements = @edge_placements
+        forget_images
       end
     end
   end

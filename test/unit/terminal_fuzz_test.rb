@@ -32,6 +32,7 @@ class TerminalFuzzTest < Test::Unit::TestCase
     "\e]133;A;click_events=1\a> ls", "\e]133;C;cmdline_url=ls\a", "\e]133;C;cmdline_url=a%0Ab\a",
     "\e]133;C;cmdline_url=%FF%\a",
     "\e(A#", "\e[1\"q", "\e[1\"qa弁b", "\e[0\"q", "\e[?J", "\e[?1J", "\e[?2J", "\e[?K", "\e[?1K", "\e[?2K",
+    "\e]133;A\a\e]133;C\aa\ecb", "\ec\e]133;D;1\a",
     "\eP$q\"q\e\\", "\e]52;c\a", "\e[2@", "\e[2P", "\e[99P", "\e[4h❤", "\e[4l"
   ].freeze
 
@@ -80,14 +81,17 @@ class TerminalFuzzTest < Test::Unit::TestCase
     end
   end
 
+  # Only a command that runs outlives a reset, but its prompt and output do not.
   def like_new?(screen)
-    state(screen) == state(Obentou::Screen.new(cols: screen.cols, rows: screen.rows))
+    command = screen.last_command
+    state(screen) == state(Obentou::Screen.new(cols: screen.cols, rows: screen.rows)) &&
+      (command.nil? || (command.running? && command.output_cut? && command.output == [0, 0]))
   end
 
   def state(screen)
     lines = screen.lines.map { |line| [line.chars, line.styles, line.wrapped, line.gap?] }
     [screen.position, screen.saved_position, screen.base, screen.top, screen.bottom, screen.scroll_offset,
-     screen.autowrap, screen.history, screen.placements, screen.commands, screen.last_command, lines]
+     screen.autowrap, screen.history, screen.placements, screen.commands, lines]
   end
 
   def consistent?(screen)
