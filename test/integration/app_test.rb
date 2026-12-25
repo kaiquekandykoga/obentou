@@ -28,7 +28,8 @@ class AppTest < Test::Unit::TestCase
         window.define_singleton_method(:title=) { |title| shown << title }
         output_at(0, "\e[22;0t\e]2;vim\a")
         output_at(1, "\e[23;0t")
-        output_at(2, "\e]2;lunch\a\e]2;\a")
+        output_at(2, "\e]2;lunch\a")
+        output_at(3, "\e]2;\a")
       ensure
         terminal.quit
       end
@@ -1103,6 +1104,85 @@ class AppListsTest < Test::Unit::TestCase
   private
 
   def caches = @app.terminal.screen.lines.map(&:cache)
+end
+
+# What a program sets in the window and in the clipboard, which take long.
+class AppProgramRequestsTest < Test::Unit::TestCase
+  include AppHelpers
+  include DialogHelpers
+
+  # Runs the block with a title and a clipboard that only write down what happens.
+  def record(*command, **hooks, &block)
+    log = []
+    run_app(*command) do |config|
+      hooks.each { |name, hook| config.on(name) { |terminal, *arguments| hook.call(terminal, *arguments) } }
+      config.on(:start) do |terminal|
+        window.define_singleton_method(:title=) { |title| log << [:title, title] }
+        window.define_singleton_method(:clipboard=) { |text| log << [:write, text] }
+        window.define_singleton_method(:clipboard) { "".tap { log << [:read] } }
+        block&.call(terminal, log)
+      end
+    end
+    log
+  end
+
+  def play(*chunks, **)
+    record("/bin/cat", **) do |terminal|
+      chunks.each_with_index { |chunk, second| output_at(second, chunk) }
+    ensure
+      terminal.quit
+    end
+  end
+
+  def copy_sequence(text) = "\e]52;c;#{[text].pack("m0")}\a"
+
+  test "the window gets the last title of a round, and scripts get all of them" do
+    seen = []
+    log = play("\e]2;a\a\e]2;b\a\e]2;c\a", title: ->(terminal, title) { seen << [title, terminal.title] })
+    assert_equal [%w[a a], %w[b b], %w[c c]], seen
+    assert_equal [[:title, "c"]], log
+  end
+
+  test "the window does not get the title that it has" do
+    log = play("\e]2;obentou\a", "\e]2;a\a", "\e]2;b\a\e]2;a\a", "\e]2;\a", "\e]2;b\a\e]2;\a")
+    assert_equal [[:title, "a"], [:title, "obentou"]], log
+  end
+
+  test "the window gets a title in the round in which a script shows it" do
+    log = record("/bin/cat") do |terminal, titles|
+      terminal.after(0) { terminal.display("\e]2;timer\a") }
+      output_at(0, "")
+      assert_equal [[:title, "timer"]], titles
+    ensure
+      terminal.quit
+    end
+    assert_equal 1, log.size
+  end
+
+  test "what a program sets at its end arrives" do
+    log = record("/bin/sh", "-c", "printf '#{copy_sequence("bento")}\\033]2;last\\007'")
+    assert_equal [[:title, "last"], [:write, "bento"]], log.sort
+  end
+
+  test "the clipboard gets the last text of a round" do
+    log = play("#{copy_sequence("a")}#{copy_sequence("b")}", "", copy_sequence("c"))
+    assert_equal [[:write, "b"], [:write, "c"]], log
+  end
+
+  test "a script finds the text of the program in the clipboard" do
+    log = play("#{copy_sequence("a")}\a#{copy_sequence("b")}", bell: lambda(&:paste))
+    assert_equal [[:write, "a"], [:read], [:write, "b"]], log
+  end
+
+  test "a text that a script copies later replaces the one of the program" do
+    log = play("#{copy_sequence("a")}\a", bell: ->(terminal) { terminal.copy("script") })
+    assert_equal [[:write, "script"]], log
+  end
+
+  test "the clipboard gets what an exit hook shows" do
+    log = play("", exit: ->(terminal) { terminal.display(copy_sequence("bye")) })
+    assert_equal [[:write, "bye"]], log
+  end
 end
 
 # The row below the terminal that a script fills.

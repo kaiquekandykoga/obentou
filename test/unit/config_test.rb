@@ -492,6 +492,8 @@ class ConfigBehaviourTest < Test::Unit::TestCase
     assert_equal [:unfocused, 10], [config.notify_when, config.notify_after]
     config.notifications(when: "always", after: nil)
     assert_equal [:always, nil], [config.notify_when, config.notify_after]
+    config.notifications(after: false)
+    assert_equal [:unfocused, nil], [config.notify_when, config.notify_after]
   end
 
   test "asks and marks commands unless it is told not to" do
@@ -597,6 +599,7 @@ class ConfigBehaviourTest < Test::Unit::TestCase
        "a number as one of two themes" => ["theme(light: 5, dark: :obentou)", /unknown theme: 5 \(known: obentou/],
        "a time" => ["notifications(when: :sometimes)", /sometimes.*unfocused, always, never/],
        "seconds" => ["notifications(after: -1)", /-1 is not a number/],
+       "a yes in the place of seconds" => ["notifications(after: true)", /true is not a number/],
        "a command without a name" => ["command(' ') { }", /command needs a name, not " "/],
        "a command with nothing as its name" => ["command(nil) { }", /command needs a name, not nil/],
        "a command without a block" => ["command('x')", /command needs a block/],

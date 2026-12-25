@@ -11,7 +11,8 @@ module Obentou
     # program could grow a cell forever.
     CODEPOINT_LIMIT = 32
 
-    attr_reader :chars, :styles, :wrapped
+    # +changed+ is false as long as the line is like a new one in the default style.
+    attr_reader :chars, :styles, :wrapped, :changed
     attr_accessor :cache
 
     def initialize(cols, style = Style::DEFAULT)
@@ -19,7 +20,16 @@ module Obentou
       @styles = Array.new(cols, style)
       @wrapped = false
       @gap = false
+      @changed = !style.equal?(Style::DEFAULT)
       @cache = nil
+    end
+
+    # Ruby copies the cells only when one of the lines changes. So for wide lines
+    # this takes much less time than building another one.
+    def initialize_copy(line)
+      super
+      @chars = @chars.dup
+      @styles = @styles.dup
     end
 
     def self.from(chars, styles)
@@ -29,6 +39,7 @@ module Obentou
     def replace(chars, styles)
       @chars = chars
       @styles = styles
+      @changed = true
       @cache = nil
       unwrap
     end
@@ -36,7 +47,7 @@ module Obentou
     # Marks the next line as the continuation of this one. +gap+ says that the
     # last cell is empty because a wide character did not fit in it.
     def wrap(gap: false)
-      @wrapped = true
+      @wrapped = @changed = true
       @gap = gap
     end
 
@@ -59,6 +70,7 @@ module Obentou
       split_wide(x + count)
       @chars[x, count] = codes
       @styles.fill(style, x, count)
+      @changed = true
       @cache = nil
     end
 
@@ -71,6 +83,7 @@ module Obentou
       @chars[x] = char
       @styles[x] = style
       @gap = gap
+      @changed = true
       @cache = nil
     end
 
@@ -82,6 +95,7 @@ module Obentou
 
       marks = marks[0, room] if marks.length > room
       @chars[x] = (char.is_a?(String) ? char : char.chr(Encoding::UTF_8)) + marks
+      @changed = true
       @cache = nil
     end
 
@@ -90,6 +104,7 @@ module Obentou
       split_wide(x + count)
       @chars.fill(BLANK, x, count)
       @styles.fill(style, x, count)
+      @changed = true
       @cache = nil
     end
 
@@ -118,6 +133,7 @@ module Obentou
         @chars = @chars.first(cols)
         @styles = @styles.first(cols)
       end
+      @changed = true
       @cache = nil
     end
 
@@ -164,6 +180,7 @@ module Obentou
       @chars[x..] = blank_first ? blanks + chars : chars + blanks
       @styles[x..] = blank_first ? blank_styles + styles : styles + blank_styles
       @gap = false
+      @changed = true
       @cache = nil
     end
 

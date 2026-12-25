@@ -185,12 +185,16 @@ module Obentou
         case (@app.binding_for(press) unless press.key == :escape && press.modifiers.zero?)
         when :quit then @app.run_binding(press) unless repeated
         when :paste then paste
+        when *(:copy if selected?) then @app.run_binding(press)
         when *dialog.action then dialog.again unless repeated
         else @ignore_text = dialog.key(press, repeated:)
         end
         @app.redraw
         true
       end
+
+      # The mouse can select text while a dialog is open.
+      def selected? = !selection.nil? && !selection.empty?
 
       def type_in_dialog(text)
         dialog.text(text)

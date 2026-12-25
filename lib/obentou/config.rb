@@ -269,10 +269,10 @@ module Obentou
     end
 
     # Shows what programs tell, and that a command has ended which took longer
-    # than +after+ seconds (nil: never).
+    # than +after+ seconds (nil or false: never).
     def notifications(when: :unfocused, after: 10)
       @notify_when = known("time for notifications", binding.local_variable_get(:when), NOTIFY_WHEN)
-      @notify_after = after && number(after, 0..)
+      @notify_after = (number(after, 0..) if after)
     end
 
     # Asks before several lines are pasted that a program could run at once.

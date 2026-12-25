@@ -398,3 +398,59 @@ class ScrollingPlacementTest < Test::Unit::TestCase
     assert_equal [1, 2, 3], counts.uniq
   end
 end
+
+# Images of a thousand rows, which need only a few bytes.
+class TallImageTest < Test::Unit::TestCase
+  include TerminalHelpers
+
+  ROWS = 1000
+  # The number is the column of the cursor afterwards.
+  IMAGES = {
+    "sixel" => ["\ePq\"1;1;1;#{ROWS * 10}#1~\e\\", 2],
+    "iTerm2" => ["\e]1337;File=inline=1;width=1;height=#{ROWS};preserveAspectRatio=0:" \
+                 "#{[Obentou::Graphics::Png.encode(1, 1, "\0" * 4)].pack("m0")}\a", 3],
+    "kitty" => ["\e_Ga=T,f=24,s=1,v=1,c=1,r=#{ROWS},q=2;YWJj\e\\", 3]
+  }.freeze
+  LETTERS = "a\r\nb\r\nc\r\nd\e[2;3H"
+
+  def build(history_limit)
+    build_terminal(cols: 10, rows: 4, history_limit:).tap do |terminal|
+      terminal.set_cell_size(10, 10)
+      terminal.feed(LETTERS)
+    end
+  end
+
+  def text(terminal)
+    [terminal.screen.base, screen_text(terminal), terminal.screen.history.map { |line| line.text.rstrip }]
+  end
+
+  data(IMAGES)
+  test "costs little when the history cannot keep its rows" do |(image, _)|
+    terminal = build(10)
+    terminal.feed("\e[2J\e[H#{image}") # Loads what is only allocated once, and fills the history.
+    before = GC.stat(:total_allocated_objects)
+    terminal.feed(image)
+    assert_operator GC.stat(:total_allocated_objects) - before, :<, ROWS
+  end
+
+  data(IMAGES.to_a.product([0, 10, 2000]).to_h do |(name, values), limit|
+    ["#{name}, history of #{limit}", [*values, limit]]
+  end)
+  test "scrolls the text as its rows do" do |(image, column, limit)|
+    terminal = build(limit)
+    terminal.feed(image)
+    expected = build(limit)
+    expected.feed("\n" * (ROWS - 1))
+    assert_equal text(expected), text(terminal)
+    assert_equal [column, 3], cursor(terminal)
+  end
+
+  data(IMAGES)
+  test "stays where it began, and ends in the row of the cursor" do |(image, _)|
+    terminal = build(2000)
+    terminal.feed(image)
+    placement = terminal.screen.placements.first
+    assert_equal [1, 2, 1, ROWS], [placement.row, placement.col, placement.cols, placement.rows]
+    assert_equal terminal.screen.base + 3, placement.last_row
+  end
+end

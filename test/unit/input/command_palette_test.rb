@@ -74,6 +74,16 @@ class CommandPaletteTest < Test::Unit::TestCase
     assert_equal [nil, ""], [@input.dialog, @app.sent]
   end
 
+  test "an action is found by the name that it has in the configuration" do
+    names = Obentou::Api::ACTIONS - [:command_palette]
+    names.each do |name|
+      @input.command_palette
+      type(name.to_s)
+      press("return", "\r")
+    end
+    assert_equal names, @app.bound
+  end
+
   test "what was run before is only put at the prompt" do
     run_command("rm -r /tmp/x")
     @input.command_palette

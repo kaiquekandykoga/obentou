@@ -25,10 +25,29 @@ module Obentou
       IPV6_END = /(?<!\.)\.+\z|(?<!:):\z/
       IPV6_LENGTH = 45
       HASH = /(?<![\p{Alnum}_-])(?:[0-9a-f]{64}|[0-9a-f]{7,40})(?![\p{Alnum}_-])/
-      NAME = '[\p{L}\p{M}\p{N}_.@%+~\-/]'
+      NAME = '[\p{L}\p{M}\p{N}_.@%+~\-]'
       # Of a shell. A path that begins without it would be another one.
       VARIABLE = /\$(?:[A-Za-z_]\w*+|\{[A-Za-z_]\w*+\})/
-      PATH = /(?:#{NAME}|#{VARIABLE})++(?::\d+(?::\d+)?)?/
+      # What a shell needs a backslash before. Those that have a meaning in regular
+      # expressions too, as "|", are not here.
+      ESCAPABLE = /[ &'"!$;,=(\[{#]/
+      # Shows that the sign before is inside a path, and not after it.
+      INSIDE = %r{(?=\.*+(?:(?!\.)#{NAME}|[/$]|\\#{ESCAPABLE}))}
+      ESCAPED = /\\(?![(\[{])#{ESCAPABLE}#{INSIDE}/
+      WORD = /#{NAME}|#{VARIABLE}|#{ESCAPED}/
+      # The place in a file, as some compilers write it.
+      PLACE = /[(\[]\d++[)\]](?!#{INSIDE})/
+      # Only braces have slashes and commas in them: "a(b/c)" is a call.
+      BRACKETS = lambda do |word|
+        %r{\((?:#{word})++\)|\[(?:#{word})++\]|\{(?:#{word}|[,/])++\}|
+           \\\((?:#{word})++\\\)|\\\[(?:#{word})++\\\]|\\\{(?:#{word}|[,/])++\\\}}x
+      end
+      # Brackets that are closed in a path belong to it, also with others in them.
+      BRACKETED = /(?!#{PLACE})#{BRACKETS.call(/#{WORD}|#{BRACKETS.call(WORD)}/)}/
+      # Before the first slash, brackets can be around the path, or those of a call.
+      FIRST_NAME = %r{(?!#{ESCAPED})(?:#{WORD}|(?<!\$)#{BRACKETED}(?=/))++}
+      OTHER_NAMES = %r{/(?:#{WORD}|/|#{BRACKETED})*+}
+      PATH = /(?:#{FIRST_NAME}(?:#{OTHER_NAMES})?|#{OTHER_NAMES})(?::\d+(?::\d+)?)?/
       # What a compiler has before a directory, as in "-I/usr/include".
       OPTION = %r{\A-[A-Za-z](?=(?:~|\.{0,2}|#{VARIABLE})/)}
       FILE_NAME = /[^.]\.\p{L}[\p{L}\p{N}]*\z/
@@ -50,8 +69,10 @@ module Obentou
       attr_reader :all
 
       # +patterns+ are regular expressions for other things to find.
-      def initialize(screen, patterns: [])
+      # +local_host+ tells whether a name is the one of this computer.
+      def initialize(screen, patterns: [], local_host: FileAddress::LOCAL_HOST)
         @screen = screen
+        @local_host = local_host
         @patterns = patterns.to_h do |pattern|
           [pattern, Regexp.new(pattern.source, pattern.options & 7, timeout: PATTERN_LIMIT)]
         end
@@ -123,11 +144,11 @@ module Obentou
       # Yields what a hint needs, and the part of the text that it is about. A
       # part without a hint, which has nil as its text, is not for the others.
       def candidates(passage, &)
-        passage.each_link { |from, to, link| yield :link, link, from, to if link.match?(LinkFinder::SAFE) }
+        hyperlinks(passage, &)
         own_candidates(passage, &)
         LinkFinder.each_address(passage.text) { |text, from| yield :link, text, from, from + text.bytesize }
         passage.each_match(FileAddress::PATTERN) do |from, to|
-          yield :path, FileAddress.path(passage.part(from, to)), from, to
+          yield :path, FileAddress.path(passage.part(from, to), local_host: @local_host), from, to
         end
         computers(passage, &)
         passage.each_match(PATH) do |from, to|
@@ -139,6 +160,16 @@ module Obentou
         passage.each_match(HASH) do |from, to|
           text = passage.part(from, to)
           yield :hash, text, from, to if text.match?(/\d/) && text.match?(/[a-f]/)
+        end
+      end
+
+      # The text of one that leads to another computer can still be a path.
+      def hyperlinks(passage)
+        passage.each_link do |from, to, link|
+          next yield :link, link, from, to if link.match?(LinkFinder::SAFE)
+
+          path = FileAddress.path_of_link(link, local_host: @local_host)
+          yield :path, path, from, to if path
         end
       end
 

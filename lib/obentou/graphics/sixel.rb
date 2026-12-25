@@ -20,6 +20,49 @@ module Obentou
       # DEC: the sides of a pixel are at most 10 times as long as each other.
       LONGEST_SIDE = 10
 
+      # Up to this many bytes of pixels for each byte of data are built at once.
+      # That is fast, and the drawn rows of such an image could need more memory.
+      EXPANSION = 512
+
+      # The only frame of an image. A few bytes can declare millions of pixels,
+      # and most images of a long output are never on the screen, so the pixels
+      # are built when they are asked for. Until then, only the drawn rows exist.
+      class Drawing
+        attr_reader :bytesize
+
+        # +rows+ are packed, and nil or shorter than +width+ where nothing was
+        # drawn. Each is shown +repeat+ times.
+        def initialize(rows:, width:, height:, repeat:, background:)
+          @rows = rows
+          @width = width
+          @height = height
+          @repeat = repeat
+          @background = [background].pack("N")
+          @bytesize = width * height * repeat * 4
+        end
+
+        def delay = 0
+
+        def pixels
+          @pixels ||= build.tap { @rows = nil }
+        end
+
+        private
+
+        # Blank and repeated rows are only made once.
+        def build
+          blank = @background * (@width * @repeat)
+          last_row = shown = nil
+          Array.new(@height) do |y|
+            row = @rows[y] or next blank
+            next shown if row.equal?(last_row)
+
+            last_row = row
+            shown = row.ljust(@width * 4, @background) * @repeat
+          end.join
+        end
+      end
+
       class << self
         # Returns nil when the data draws nothing.
         def decode(params, data) = new(params, data).decode
@@ -53,7 +96,10 @@ module Obentou
         shown_height = height * @pixel_height
         Graphics.check_size!(shown_width, shown_height)
         check_area!(shown_width, shown_height)
-        Image.new(width: shown_width, height: shown_height, channels: 4, pixels: pixels(width, height))
+        drawing = Drawing.new(rows: packed_rows(height), width: shown_width, height:, repeat: @pixel_height,
+                              background:)
+        drawing.pixels if drawing.bytesize <= @scanner.string.bytesize * EXPANSION
+        Image.new(width: shown_width, height: shown_height, channels: 4, frames: [drawing])
       end
 
       private
@@ -72,25 +118,25 @@ module Obentou
         raise DecodeError, "the sixel image is too large" if width * height > PIXEL_LIMIT
       end
 
-      # Pixels that were not drawn have the color of register 0. A few bytes can
-      # declare millions of them, so blank and repeated rows are packed once.
-      def pixels(width, height)
-        background = @transparent ? 0 : @colors[0]
-        blank = [background].pack("N") * (width * @pixel_width * @pixel_height)
+      # Pixels that were not drawn have the color of register 0.
+      def background = @transparent ? 0 : @colors[0]
+
+      # Equal rows next to each other are the same string.
+      def packed_rows(height)
         last_row = packed = nil
-        Array.new(height) do |y|
-          row = @rows[y] or next blank
+        @rows.first(height).map do |row|
+          next unless row
           next packed if row == last_row
 
           last_row = row
-          packed = pack_row(row, width, background)
-        end.join
+          packed = pack_row(row)
+        end
       end
 
-      def pack_row(row, width, background)
+      def pack_row(row)
         row = row.map { |color| color || background } unless row.all?
         row = row.flat_map { |color| [color] * @pixel_width } if @pixel_width > 1
-        row.pack("N*").ljust(width * @pixel_width * 4, [background].pack("N")) * @pixel_height
+        row.pack("N*")
       end
 
       def read_command

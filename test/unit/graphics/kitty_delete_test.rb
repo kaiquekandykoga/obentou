@@ -67,4 +67,30 @@ class KittyDeleteTest < Test::Unit::TestCase
     kitty("a=d,#{keys}")
     assert_false shown?
   end
+
+  IMAGE_OF_TEXT = {
+    "sixel" => "\ePq#1~\e\\",
+    "iTerm2" => "\e]1337;File=inline=1:#{[Obentou::Graphics::Png.encode(1, 1, "\0" * 4)].pack("m0")}\a"
+  }.freeze
+  TARGETS = ["", ",d=a", ",d=i", ",d=i,i=1", ",d=n", ",d=n,I=1", ",d=r,x=0,y=9", ",d=c", ",d=p,x=1,y=1",
+             ",d=q,x=1,y=1", ",d=x,x=1", ",d=y,y=1", ",d=z", ",d=z,z=0"].freeze
+
+  data(IMAGE_OF_TEXT)
+  test "leaves the images that belong to the text" do |image|
+    [*TARGETS, *TARGETS.map { |keys| keys.sub(/(?<=d=)./, &:upcase) }].each do |keys|
+      @terminal.feed("\ec#{image}\e[H")
+      kitty("a=d#{keys}")
+      assert_equal [true], @terminal.screen.placements.map(&:erasable), "a=d#{keys}"
+    end
+  end
+
+  data(IMAGE_OF_TEXT)
+  test "deletes only the image of the protocol from a cell with both" do |image|
+    @terminal.feed("#{image}\e[H")
+    kitty("a=T,f=24,s=1,v=1,i=1,q=2", "abc")
+    assert_equal [true, false], @terminal.screen.placements.map(&:erasable)
+    kitty("a=d,d=P,x=1,y=1")
+    assert_equal [true], @terminal.screen.placements.map(&:erasable)
+    assert_false stored?
+  end
 end

@@ -53,6 +53,30 @@ class FuzzyTest < Test::Unit::TestCase
     assert_equal ["ls -R"], search(["ls -R", "ls R"], "-r")
   end
 
+  # The palette shows "Reload config" for what the configuration calls reload_config.
+  data("_" => "reload_config", "-" => "reload-config", "several" => "re-load__config", "a part" => "reload_c",
+       "a sign that is typed before the rest" => "reload_", "scattered letters" => "rld_cfg")
+  test "a word with a sign between its parts finds them as words:" do |query|
+    assert_equal ["Reload config"], search(["Reload", "Reload config", "Copy output"], query) - ["Reload"]
+  end
+
+  test "a text with the same signs comes before one with the same words" do
+    texts = ["git lfs", "legit-lfs", "git_lfs", "git-lfs"]
+    assert_equal ["git-lfs", "legit-lfs", "git lfs", "git_lfs"], search(texts, "git-lfs")
+    assert_equal ["git_lfs", "git lfs", "git-lfs", "legit-lfs"], search(texts, "git_lfs")
+    assert_equal ["git lfs", "git_lfs", "git-lfs", "legit-lfs"], search(texts, "git lfs")
+  end
+
+  test "words with a sign come before scattered letters" do
+    assert_equal ["Copy output", "cxopy-output"], search(["cxopy-output", "Copy output"], "copy-output")
+  end
+
+  test "a sign before a word belongs to it" do
+    texts = ["git push force", "git push --force", "git push -f"]
+    assert_equal ["git push --force"], search(texts, "--force")
+    assert_equal ["git push --force", "git push -f"], search(texts, "-f")
+  end
+
   test "characters of several bytes match as a whole" do
     assert_equal ["弁当 屋"], search(["弁当 屋", "当弁"], "弁屋")
   end
@@ -83,8 +107,9 @@ class FuzzyTest < Test::Unit::TestCase
   test "is quick with many long entries, whatever the query is" do
     texts = Array.new(10_000) { |index| "#{"a" * 90} #{index}" }
     fuzzy = Obentou::Input::Fuzzy.new(texts)
+    queries = ["a", "ab", "#{"a" * 80}b", (["a"] * 20).join(" "), "a-" * 150, [*"a".."z"].join("-")]
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    ["a", "ab", "#{"a" * 80}b", (["a"] * 20).join(" ")].each { |query| fuzzy.search(query) }
+    queries.each { |query| fuzzy.search(query) }
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 3
   end
 end

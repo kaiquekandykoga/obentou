@@ -260,6 +260,18 @@ class TerminalTest < Test::Unit::TestCase
     assert_false @terminal.mode?(:app_cursor)
   end
 
+  data("a mark" => ["🇧\u0301", 1], "a joiner" => ["🇧\u200D", 1], "a variation selector" => ["🇧\uFE0F", 1],
+       "another letter" => ["🇧🇷", 2], "another letter and a mark" => ["🇧🇷\u0301", 2])
+  test "the letter of a flag takes as many cells whole and split with" do |(cluster, width)|
+    text = "#{cluster}x"
+    [[text], text.chars, text.b.chars].each do |chunks|
+      @terminal = build_terminal
+      chunks.each { |chunk| feed(chunk) }
+      assert_equal [width + 1, 0], cursor(@terminal), chunks.inspect
+      assert_equal text, screen_text(@terminal)[0], chunks.inspect
+    end
+  end
+
   test "survives huge parameters and random input" do
     feed("x\e[99999999999b\e[99999999999L\e[99999999999@\e[99999999999S\e[0;0r")
     random = Random.new(42)

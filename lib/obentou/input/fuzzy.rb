@@ -9,6 +9,7 @@ module Obentou
       # What makes a match of a word worse. No query has so many words that some
       # which are not at a start are worse than one with scattered letters.
       MIDDLE = 1
+      SEPARATED = 2
       SCATTERED = 1000
 
       # Nobody leaves letters out of a longer word, but it would take long to look for.
@@ -20,7 +21,10 @@ module Obentou
       # The ASCII ones, for String#tr. All of them end a word.
       SIGNS = "!-/:-@[-`{-~"
 
-      Word = Data.define(:text, :marked, :letters, :first)
+      # Where a word has parts. An option such as "-r" begins with a sign, and has none.
+      JOINT = /(?<=[^_-])[_-]+/
+
+      Word = Data.define(:text, :marked, :letters, :first, :parts)
 
       def initialize(texts)
         @texts = texts.map { |text| comparable(text) }
@@ -47,15 +51,26 @@ module Obentou
       end
 
       def mark(text) = START + text.tr(SIGNS, " ").gsub(" ", " #{START}")
-      def word(text) = Word.new(text:, marked: mark(text), letters: text.chars, first: START + text[0])
+
+      def word(text)
+        parts = text.match?(JOINT) ? text.split(JOINT).uniq.map { |part| word(part) } : []
+        Word.new(text:, marked: mark(text), letters: text.chars, first: START + text[0], parts:)
+      end
 
       # nil when a word does not match.
       def penalty(index, words)
         words.reduce(0) do |sum, word|
-          penalty = penalty_of_word(@texts[index], @marked[index], word) or break
+          penalty = penalty_of_word(@texts[index], @marked[index], word)
+          penalty = [penalty, penalty_of_parts(index, word)].compact.min if word.parts.any? && penalty != 0
+          break unless penalty
+
           sum + penalty
         end
       end
+
+      # Actions have a blank where the configuration has "_". A text with the sign
+      # itself is better.
+      def penalty_of_parts(index, word) = penalty(index, word.parts)&.+(SEPARATED)
 
       def penalty_of_word(text, marked, word)
         if text.include?(word.text) then marked.include?(word.marked) ? 0 : MIDDLE

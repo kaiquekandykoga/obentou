@@ -5,6 +5,8 @@ require_relative "screen/editing"
 require_relative "screen/following"
 require_relative "screen/image_cutting"
 require_relative "screen/last_character"
+require_relative "screen/linefeeds"
+require_relative "screen/renewal"
 
 module Obentou
   # The grid of cells, its cursor, its scrollback history and the images on it.
@@ -14,6 +16,8 @@ module Obentou
     include Following
     include ImageCutting
     include LastCharacter
+    include Linefeeds
+    include Renewal
 
     # An image after text that fills its last row belongs into the next one, and
     # that row has to exist. So where images follow a text, a blank counts as text
@@ -203,10 +207,11 @@ module Obentou
       from.zero? ? scroll_into_history(count) : move_marks(from, -count)
       unwrap_above(from) unless from.zero?
       @lines[@bottom].unwrap
-      count.times do
+      blank = Line.new(@cols, style)
+      count.times do |index|
         line = @lines.delete_at(from)
         push_history(line) if from.zero?
-        @lines.insert(@bottom, Line.new(@cols, style))
+        @lines.insert(@bottom, index.zero? ? blank : blank.dup)
       end
       drop_lost_marks if from.zero?
     end

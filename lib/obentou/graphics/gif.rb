@@ -9,6 +9,8 @@ module Obentou
       SHORTEST_DELAY = 20
       DEFAULT_DELAY = 100
       MAX_CODE = 4096
+      # Every frame costs time, even one of a single pixel. This many last for minutes.
+      FRAME_LIMIT = 10_000
       # Applications whose extension says how often an animation repeats.
       LOOPING = %w[NETSCAPE2.0 ANIMEXTS1.0].freeze
       # Interlacing passes: first row and step.
@@ -138,6 +140,8 @@ module Obentou
         _, x, y, width, height, flags = read("CvvvvC", 10)
         colors = read_colors(flags) || @colors or raise DecodeError, "the GIF has no colors"
         Graphics.check_size!(width, height)
+        raise DecodeError, "the GIF animation is too long" if @frames.size >= FRAME_LIMIT
+
         x, y = prepare_canvas(x, y, width, height) if @frames.empty?
         count_pixels(width, height)
         code_size = read("C", 1).first

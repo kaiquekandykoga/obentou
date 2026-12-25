@@ -84,7 +84,14 @@ class LinkFinderTest < Test::Unit::TestCase
     "an address in another one" => ["https://web.archive.org/web/2020/https://a.b/c",
                                     %w[https://web.archive.org/web/2020/https://a.b/c]],
     "one in brackets" => ["(https://a.b/?u=(https://c.d))", %w[https://a.b/?u=(https://c.d)]],
-    "a bracket after one in another one" => ["https://a.b/https://c.d)", %w[https://a.b/https://c.d]]
+    "a bracket after one in another one" => ["https://a.b/https://c.d)", %w[https://a.b/https://c.d]],
+    "a comma" => ["http://a.b,http://c.d,e", %w[http://a.b http://c.d,e]],
+    "a bar" => ["http://a.b/|HTTP://c.d/é|ftp://e.f|", %w[http://a.b/ HTTP://c.d/é ftp://e.f]],
+    "a semicolon" => ["http://a.b/c;d;https://e.f/;", %w[http://a.b/c;d https://e.f/]],
+    "a comma in brackets" => ["[http://a.b/(c),http://d.e](https://f.g)", %w[http://a.b/(c) http://d.e https://f.g]],
+    "a comma before other addresses" => ["http://a.b,file:///c http://d.e,mailto:f@g.h", %w[http://a.b http://d.e]],
+    "a comma before something else" => ["http://a.b/c,d,http:e,,http://", %w[http://a.b/c,d,http:e]],
+    "an address as a value" => ["https://a.b/?u=https://c.d", %w[https://a.b/?u=https://c.d]]
   )
   test "tells addresses without a space between them apart" do |(text, addresses)|
     found = []
@@ -101,9 +108,15 @@ class LinkFinderTest < Test::Unit::TestCase
     assert_equal ["https://a.b/i.png", nil, "https://c.d/e"], found
   end
 
+  test "a click finds the one of two addresses with a comma between them" do
+    found = [5, 9, 10, 11, 20].map { |x| link_at("http://a.b,http://c.d", x) }
+    assert_equal ["http://a.b", "http://a.b", nil, "http://c.d", "http://c.d"], found
+  end
+
   # The time limit is far above what it needs, for slow computers.
   test "a long line of addresses takes no long time" do
-    ["https://a)(", "https://é)(", "https://a", ")(", "https://a)", "(https://a"].each do |part|
+    ["https://a)(", "https://é)(", "https://a", ")(", "https://a)", "(https://a", ",https://a", "|https://", ",https",
+     ",", ",https://a(b"].each do |part|
       text = "https://a#{part * 20_000}(https://b"
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       Obentou::Input::LinkFinder.each_address(text) { nil }

@@ -516,3 +516,46 @@ class CoveredRowsTest < Test::Unit::TestCase
     assert_equal ["https://e.com/bar", ["https://e.com/bar"]], [selected, @app.api.calls]
   end
 end
+
+# The mouse can select text while a dialog is open.
+class CopyInDialogTest < Test::Unit::TestCase
+  setup do
+    @terminal = Obentou::Terminal.new(cols: 30, rows: 3)
+    @terminal.set_cell_size(10, 20)
+    @terminal.feed("bento rice\e[?1000h\e[=31u")
+    @config = Obentou::Config.new
+    @app = ControllerFakes::FakeApp.new(@terminal, @config)
+    @input = Obentou::Input::Controller.new(@app)
+  end
+
+  def press(chord, text, action = :press)
+    @input.start_batch
+    @input.key(Obentou::Input::KeyPress.parse(chord), action)
+    @input.text(text) if text
+    @input.end_batch
+  end
+
+  data("the search" => lambda(&:search),
+       "a list" => ->(input) { input.choose([], title: "Fruits") { nil } },
+       "a question" => ->(input) { input.ask(:quit, "Quit?") { nil } })
+  test "the key that copies does so, and nothing else, in" do |open_dialog|
+    @config.bind("ctrl+shift+c", :copy)
+    open_dialog.call(@input)
+    @input.mouse_down(:left, 5, 5, 2, 0)
+    @input.mouse_up(:left, 5, 5, 0)
+    before = @input.dialog.bar
+    press("ctrl+shift+c", "C")
+    press("ctrl+shift+c", nil, :release)
+    assert_equal [[:copy], before, "bento", ""], [@app.bound, @input.dialog.bar, @input.selection.text, @app.sent]
+  end
+
+  test "without a selection, the key is one for the dialog" do
+    @config.bind("c", :copy)
+    @input.search
+    @input.mouse_down(:left, 5, 5, 1, 0)
+    @input.mouse_up(:left, 5, 5, 0)
+    "cop".each_char { |char| press(char, char) }
+    assert_equal [[], ""], [@app.bound, @app.sent]
+    assert_match(/\AFind: cop\b/, @input.dialog.bar.first)
+  end
+end

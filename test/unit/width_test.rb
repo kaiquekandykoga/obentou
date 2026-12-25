@@ -103,6 +103,20 @@ class WidthTest < Test::Unit::TestCase
     assert_equal expected, Obentou::Width.of(cluster)
   end
 
+  data(
+    "alone" => ["🇧", 1],
+    "with a mark" => ["🇧\u0301", 1],
+    "with a joiner" => ["🇧\u200D", 1],
+    "with a variation selector" => ["🇧\uFE0F", 1],
+    "after a prepended character" => ["\u0600🇧", 1],
+    "with another one" => ["🇧🇷", 2],
+    "with another one and a mark" => ["🇧🇷\u0301", 2],
+    "with another one after a prepended character" => ["\u0600🇧🇷", 2]
+  )
+  test "a letter of a flag takes one cell, and a pair of them two:" do |(cluster, expected)|
+    assert_equal expected, Obentou::Width.of(cluster)
+  end
+
   data("Devanagari" => "\u093E", "Myanmar" => "\u102C", "Myanmar visarga" => "\u1038", "Tai Tham" => "\u1A61")
   test "a spacing mark takes no cell of its own" do |mark|
     assert_equal 0, Obentou::Width.of(mark)

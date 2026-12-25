@@ -64,6 +64,7 @@ module Obentou
       @title_stack = []
       @style_cache = {}
       @style_count = 0
+      @full_resets = 0
       reset_state
     end
 
@@ -86,7 +87,7 @@ module Obentou
     # modes that it has saved, and for an image that it has only sent in part.
     def display(text)
       interrupted = @active_parser
-      screen = @primary
+      resets = @full_resets
       state = [@style, @charsets, @charset, @single_shift, @last_char, @kitty_command, @iterm_file]
       saved = [@saved_modes.dup, @saved_cursors.dup, @primary.saved_position, @alternate.saved_position]
       insert = @modes.delete?(:insert)
@@ -99,7 +100,7 @@ module Obentou
     ensure
       @active_parser = interrupted
       @tail = @kitty_command = @iterm_file = nil
-      if @primary.equal?(screen) # Only a full reset replaces it, and also resets the program.
+      if @full_resets == resets # Otherwise the text has also reset the program.
         @style, @charsets, @charset, @single_shift, @last_char, @kitty_command, @iterm_file = state
         @saved_modes, @saved_cursors, @primary.saved_position, @alternate.saved_position = saved
         @modes.add(:insert) if insert
@@ -306,7 +307,7 @@ module Obentou
 
     # -- Tabs --------------------------------------------------------------
 
-    def default_tab_stops = (TAB_WIDTH...@screen.cols).step(TAB_WIDTH).to_a
+    def default_tab_stops = Array.new((cols - 1) / TAB_WIDTH) { |index| (index + 1) * TAB_WIDTH }
 
     # Columns that were visible before keep what the program made of them.
     def extend_tab_stops
@@ -340,7 +341,7 @@ module Obentou
       @tab_stops = default_tab_stops
       @tab_columns = cols
       @tail = nil # The last cluster, while text can still continue it.
-      @kitty_command = nil
+      @kitty_command = @iterm_file = nil
       reset_keyboard
       @notifications = {}
       reset_cursor_shape
@@ -355,12 +356,9 @@ module Obentou
     end
 
     def full_reset
-      @screen = @primary
-      cols = @screen.cols
-      rows = @screen.rows
-      @primary = Screen.new(cols:, rows:, history_limit: @primary.history_limit)
-      @alternate = Screen.new(cols:, rows:)
-      @screen = @primary
+      @full_resets += 1
+      @screen = @primary = @primary.renew
+      @alternate = @alternate.renew
       @palette.apply(@palette.theme)
       @images.clear
       remove_progress

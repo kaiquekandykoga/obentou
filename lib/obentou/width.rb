@@ -17,6 +17,7 @@ module Obentou
     # are one cell wide, but join the letter before them.
     JOINING_LETTERS = "\u0E33\u0EB3\uFF9E\uFF9F"
     REGIONAL_INDICATORS = (0x1F1E6..0x1F1FF)
+    FLAG = /[\u{1F1E6}-\u{1F1FF}]{2}/
 
     # Characters that need segmentation or are not exactly one cell wide.
     COMPLEX = begin
@@ -41,7 +42,8 @@ module Obentou
         # A format character can come before the character it belongs to.
         first = cluster.each_codepoint.find { |code| of_codepoint(code).positive? } if of_codepoint(first).zero?
         return 0 unless first
-        return 2 if REGIONAL_INDICATORS.cover?(first) || emoji_presentation?(cluster, first)
+        return cluster.match?(FLAG) ? 2 : 1 if REGIONAL_INDICATORS.cover?(first)
+        return 2 if emoji_presentation?(cluster, first)
 
         width_of_letters(cluster).clamp(of_codepoint(first), 2)
       end

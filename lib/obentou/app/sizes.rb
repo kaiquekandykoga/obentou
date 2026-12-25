@@ -104,6 +104,8 @@ module Obentou
       def resize_while_dragging
         fit_grid
         draw
+        show_title
+        write_clipboard
       end
     end
   end

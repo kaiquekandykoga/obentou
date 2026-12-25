@@ -4,6 +4,7 @@ require_relative "app/remote"
 require_relative "app/scripts"
 require_relative "app/sizes"
 require_relative "app/status_bar"
+require_relative "app/title_and_clipboard"
 
 module Obentou
   # A terminal in a window: connects the program, the emulator, the renderer
@@ -11,6 +12,7 @@ module Obentou
   class App
     include Scripts
     include Sizes
+    include TitleAndClipboard
 
     # How long output is processed before the window gets a turn.
     OUTPUT_BUDGET = 0.006
@@ -46,6 +48,7 @@ module Obentou
       @status_bar = StatusBar.new(self)
       @remote = Remote.new(self) { @window.wake_up }
       @font_size = config.font_size
+      @shown_title = TITLE
       @focused = true
       @blink = true
       @blinking = false # What begins to blink is visible first.
@@ -82,7 +85,6 @@ module Obentou
     def quit = @done = true
     def send_bytes(bytes) = @session&.write(bytes)
     def selection = @input.selection
-    def clipboard = @window.clipboard
     def toggle_fullscreen = @window.toggle_fullscreen
     def binding_for(press) = @config.binding_for(press)
     def binding?(press) = !binding_for(press).nil?
@@ -105,10 +107,6 @@ module Obentou
 
     def selection=(selection)
       @input.selection = selection
-    end
-
-    def clipboard=(text)
-      @window.clipboard = text
     end
 
     def font_size=(size)
@@ -185,6 +183,7 @@ module Obentou
       @session&.close
       @themes&.close
       @fonts&.close
+      write_clipboard # An exit hook can show text that copies.
       @window&.close
     end
 
@@ -202,6 +201,8 @@ module Obentou
       update_progress
       limit_synchronized_update
       draw if @dirty && now >= frame_time
+      show_title
+      write_clipboard
       quit if @session.closed? && !@session.output?
     end
 
@@ -298,8 +299,7 @@ module Obentou
 
     def terminal_event(name, *arguments)
       case name
-      when :title then show_title(arguments.first)
-      when :clipboard then return self.clipboard = arguments.first
+      when :clipboard then return @copied = arguments.first
       when :notification then @alerts.program(*arguments)
       when :command_finished then @alerts.command_finished(*arguments)
       when :progress then @progress_end = (now + PROGRESS_LIMIT if arguments.first)
@@ -308,9 +308,6 @@ module Obentou
       arguments.map! { |argument| argument.is_a?(Command) ? Api::Command.new(@terminal, argument) : argument }
       run_hooks(name, *arguments)
     end
-
-    # Programs like vim put the empty title back that was there before them.
-    def show_title(title) = @window.title = title.empty? ? TITLE : title
 
     # -- Drawing -----------------------------------------------------------
 

@@ -99,7 +99,7 @@ module Obentou
       def move_past(placement, move)
         return if move == :stay
 
-        (placement.rows - 1).times { @screen.linefeed }
+        @screen.linefeeds(placement.rows - 1)
         move == :after ? @screen.move_after(placement.col + placement.cols) : @screen.move_to(placement.col, @screen.y)
       end
 
@@ -126,7 +126,7 @@ module Obentou
 
       # -- iTerm2 ----------------------------------------------------------
 
-      ItermFile = Struct.new(:screen, :options, :data)
+      ItermFile = Struct.new(:options, :data)
 
       def iterm_command(text)
         name, value = text.split("=", 2)
@@ -134,7 +134,7 @@ module Obentou
         when "File"
           options, data = value.to_s.split(":", 2)
           show_iterm_file(iterm_options(options), data) if data
-        when "MultipartFile" then @iterm_file = ItermFile.new(@primary, iterm_options(value), "".b)
+        when "MultipartFile" then @iterm_file = ItermFile.new(iterm_options(value), "".b)
         when "FilePart" then add_iterm_part(value.to_s)
         when "FileEnd" then finish_iterm_file
         end
@@ -157,8 +157,7 @@ module Obentou
       def finish_iterm_file
         file = @iterm_file
         @iterm_file = nil
-        # Only a full reset replaces the primary screen, and it ends everything.
-        show_iterm_file(file.options, file.data) if file&.screen.equal?(@primary)
+        show_iterm_file(file.options, file.data) if file
       end
 
       def show_iterm_file(options, data)
@@ -321,10 +320,11 @@ module Obentou
       end
 
       # A lower case target removes placements, an upper case one also the data.
+      # Erasable images belong to the text, and only text replaces them.
       def delete_kitty_images(command)
         target = command["d"] || "a"
         selected, others = @screen.placements.partition do |placement|
-          kitty_target?(placement, target.downcase, command)
+          !placement.erasable && kitty_target?(placement, target.downcase, command)
         end
         @screen.placements.replace(others)
         return if target == target.downcase

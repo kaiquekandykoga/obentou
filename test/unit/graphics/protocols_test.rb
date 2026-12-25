@@ -618,7 +618,7 @@ class ImageTest < Test::Unit::TestCase
     assert_equal 50, image.time_to_next_frame(100)
   end
 
-  # A file of a few megabytes can have a million frames.
+  # A GIF file can have thousands of frames, and each picture on the screen looks for one.
   test "finds a frame of a long animation quickly" do
     frame = Obentou::Graphics::Frame.new(pixels: "a", delay: 20)
     image = Obentou::Graphics::Image.new(width: 1, height: 1, channels: 1, frames: [frame] * 1_000_000)

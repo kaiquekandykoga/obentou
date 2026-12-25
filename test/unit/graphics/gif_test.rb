@@ -155,6 +155,16 @@ class GifTest < Test::Unit::TestCase
     assert_equal 1, image.frames.size
   end
 
+  # Frames of one pixel cost time as well, and few bytes.
+  test "shows the first frames of an animation with too many" do
+    limit = Gif::FRAME_LIMIT
+    small = frame([0], width: 1, height: 1).byteslice(8..)
+    [limit - 1, limit, limit + 1].each do |count|
+      image = Gif.decode(gif(small * count, width: 1, height: 1))
+      assert_equal [count, limit].min, image.frames.size
+    end
+  end
+
   # The code 7 is not in the table yet, and 6 would be the next one.
   test "shows the part before a code that cannot be there" do
     data = [[4, 0, 7, 1, 5].map { |code| format("%03b", code).reverse }.join].pack("b*")

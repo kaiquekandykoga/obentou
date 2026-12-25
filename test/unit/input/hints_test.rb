@@ -6,12 +6,13 @@ class HintsTest < Test::Unit::TestCase
   include TerminalHelpers
 
   Hints = Obentou::Input::Hints
+  LUNCH = Obentou::LocalHost.new { "Lunch.local" }
 
-  def hints(text, cols: 80, rows: 6, patterns: [], scroll: 0, **)
+  def hints(text, cols: 80, rows: 6, patterns: [], scroll: 0, local_host: LUNCH, **)
     @terminal = build_terminal(cols:, rows:, **)
     @terminal.feed(text)
     @terminal.screen.scroll_viewport(scroll)
-    Hints.new(@terminal.screen, patterns:)
+    Hints.new(@terminal.screen, patterns:, local_host:)
   end
 
   def found(text, **) = hints(text, **).all.map { |hint| [hint.kind, hint.text] }
@@ -58,10 +59,44 @@ class HintsTest < Test::Unit::TestCase
     "bytes that are no text" => ["file:///a%FFb", []], "a control character" => ["file:///a%0Ab file:///%C2%85", []],
     "brackets" => ["[a](file:///a_(b)),[c](file:///d)", ["/a_(b)", "/d"]], "in quotes" => ["'file:///a','b'", ["/a"]],
     "a part of a page" => ["file:///a/b.html#top file:///c?", ["/a/b.html", "/c"]],
-    "bold in Markdown" => ["**file:///a**", ["/a"]], "nothing" => ["file:/// file:// profile:///a", []]
+    "bold in Markdown" => ["**file:///a**", ["/a"]], "nothing" => ["file:/// file:// profile:///a", []],
+    "the name of this computer" => ["file://lunch.local/a file://LUNCH/b:3 file://lunches/c", ["/a", "/b:3"]],
+    "two files" => ["file:///a,file:///b|file:///c,d", ["/a", "/b", "/c,d"]]
   )
   test "finds the path in the address of" do |(text, paths)|
     assert_equal paths.map { |path| [:path, path] }, found(text)
+  end
+
+  data(
+    "an empty host" => ["file:///a%20b/%E5%BC%81.txt", "/a b/弁.txt"], "a line" => ["file:///a/b.rb:12", "/a/b.rb:12"],
+    "this computer" => ["file://lunch.local/etc/hosts", "/etc/hosts"], "capitals" => ["FILE://LUNCH/x", "/x"],
+    "a part of a page" => ["file:///a/b.html#top", "/a/b.html"],
+    "signs that end an address in a text" => ["file:///a:b/it's (1", "/a:b/it's (1"],
+    "a sign at the end" => ["file:///a/Help!", "/a/Help!"]
+  )
+  test "finds the file of a hyperlink with" do |(link, path)|
+    assert_equal [[:path, path]], found("\e]8;;#{link}\aa name\e]8;;\a")
+  end
+
+  data("another computer" => "file://dinner/x", "no file" => "file:///", "only a host" => "file://lunch",
+       "bytes that are no text" => "file:///a%FFb", "a control character" => "file:///a%0Ab",
+       "another scheme" => "x-file:///a")
+  test "finds no file of a hyperlink with" do |link|
+    assert_empty found("\e]8;;#{link}\aname\e]8;;\a")
+    assert_equal [[:path, "a/b"]], found("\e]8;;#{link}\aa/b\e]8;;\a")
+  end
+
+  test "a hyperlink to a file has one hint, also when its text is a path" do
+    hints = hints("in \e]8;;file://lunch/x/a%20b.c\a./a/b.c:12\e]8;;\a: \e]8;;file:///y\afile:///y\e]8;;\a")
+    found = hints.all.map { |hint| [hint.kind, hint.text, hint.column] }
+    assert_equal [[:path, "/x/a b.c", 3], [:path, "/y", 15]], found
+  end
+
+  test "knows the name of this computer without being told" do
+    screen = build_terminal(cols: 200, rows: 2).tap do |terminal|
+      terminal.feed("file://#{Etc.uname[:nodename].upcase}/etc/hosts")
+    end.screen
+    assert_equal ["/etc/hosts"], Hints.new(screen).all.map(&:text)
   end
 
   test "the label of a file is at its address, and nothing else is found in it" do
@@ -92,6 +127,11 @@ class HintsTest < Test::Unit::TestCase
     assert_equal addresses.map { |address| [:ip, address] }, found(text)
   end
 
+  test "finds a file and a page without a space between them" do
+    assert_equal [[:link, "http://a.b"], [:path, "/c"]], found("http://a.b,file:///c")
+    assert_equal [[:path, "/c"], [:link, "http://a.b"]], found("file:///c;http://a.b")
+  end
+
   test "an address of version 6 in a link belongs to the link" do
     assert_equal [[:link, "http://[::1]:80/a"]], found("http://[::1]:80/a")
   end
@@ -106,6 +146,58 @@ class HintsTest < Test::Unit::TestCase
     assert_equal paths.map { |path| [:path, path] }, found(text)
   end
 
+  data(
+    "square brackets" => ["src/[id]/page.tsx:3 x", ["src/[id]/page.tsx:3"]],
+    "round ones" => ["app/(auth)/x.ts app/(auth)", ["app/(auth)/x.ts", "app/(auth)"]],
+    "braces" => ["foo/{a,b}/c lib/{x/y,z}.rb", ["foo/{a,b}/c", "lib/{x/y,z}.rb"]],
+    "two of them" => ["app/[[...slug]]/(.)p/@m", ["app/[[...slug]]/(.)p/@m"]],
+    "a variable in them" => ["a/{$b,${c}}/d", ["a/{$b,${c}}/d"]],
+    "brackets at the beginning" => ["[id]/page.tsx (auth)/x.ts:1", ["[id]/page.tsx", "(auth)/x.ts:1"]],
+    "brackets before a slash" => ["pages[old]/x", ["pages[old]/x"]],
+    "a copy" => ["a/b(1).txt", ["a/b(1).txt"]], "a route" => ["GET /users/{id}.", ["/users/{id}"]],
+    "some in others" => ["(a/(b)/c.d) [a/[b]] {a/{b}/c}", ["a/(b)/c.d", "a/[b]", "a/{b}/c"]]
+  )
+  test "brackets that are closed in a path belong to it:" do |(text, paths)|
+    assert_equal paths.map { |path| [:path, path] }, found(text)
+  end
+
+  data(
+    "around it" => ["(a/b.c) [a/b] {c/d}", ["a/b.c", "a/b", "c/d"]], "a call" => ["open(a/b.c)", ["a/b.c"]],
+    "a trace" => ["at f (/x/y.js:1:2)", ["/x/y.js:1:2"]],
+    "Markdown" => ["[text](a/b.md) [a/b](c/d)", %w[a/b.md a/b c/d]],
+    "a line and a column" => ["src/a.ts(12,5): err", ["src/a.ts"]],
+    "a line" => ["src/a.cs(12): err src/b.cs(3). a/c[4]", ["src/a.cs", "src/b.cs", "a/c"]],
+    "nothing in them" => ["a/b() a/c[]", ["a/b", "a/c"]], "open ones" => ["a/b(c a/d[ e/f}", ["a/b", "a/d", "e/f"]],
+    "a command" => ["$(pwd)/bin", ["/bin"]], "the wrong ones" => ["a/(b]/c", ["a/", "/c"]]
+  )
+  test "brackets do not belong to a path:" do |(text, paths)|
+    assert_equal paths.map { |path| [:path, path] }, found(text)
+  end
+
+  data(
+    "a blank" => ['cat ~/Library/Application\ Support/x.txt', ['~/Library/Application\ Support/x.txt']],
+    "a blank before the first slash" => ['my\ dir/a.rb:12:3 b', ['my\ dir/a.rb:12:3']],
+    "blanks around a sign" => ['a/B\ -\ C\ \&\ D.mp3', ['a/B\ -\ C\ \&\ D.mp3']],
+    "brackets" => ['a/b\ \(copy\ 2\).txt a/\[id\]/c', ['a/b\ \(copy\ 2\).txt', 'a/\[id\]/c']],
+    "a quote" => ["a/it\\'s.txt", ["a/it\\'s.txt"]], "a dollar" => ['a/\$b/c', ['a/\$b/c']]
+  )
+  test "keeps what is escaped for a shell in a path:" do |(text, paths)|
+    assert_equal paths.map { |path| [:path, path] }, found(text)
+  end
+
+  data(
+    "Windows" => ['a/x\b C:\dir\c', ["a/x"]], "the end" => ["cp a/b\\", ["a/b"]], "only blanks" => ['a/b\ ', ["a/b"]],
+    "a string in another one" => ['{\"a\":\"/b/c\",\"d\":\"/e.\"}\"/f\"\n', ["/b/c", "/e", "/f"]],
+    "an escaped backslash" => ['a/b\\\\ c', ["a/b"]], "an expression" => ['\(a/b\) c/d\|e/f', ["a/b", "c/d", "e/f"]]
+  )
+  test "a backslash does not belong to a path:" do |(text, paths)|
+    assert_equal paths.map { |path| [:path, path] }, found(text)
+  end
+
+  test "the label of a path with brackets or blanks is at its beginning" do
+    assert_equal [[0, 3, "a", :hint], [0, 14, "s", :hint]], hints('ls a/[b]/c\ d x/y').labels
+  end
+
   test "the label of a path is not at the option before it" do
     assert_equal [[0, 5, "a", :hint]], hints("cc -I/usr/include").labels
   end
@@ -113,7 +205,9 @@ class HintsTest < Test::Unit::TestCase
   test "long lines of colons, digits and brackets take no long time" do
     dots = "." * 9000
     ["1:", ":", "a:b:", "1::", "[1::", "file://", "file:///(", "file:///a(b", "file:///a.", "-I/", ".", "::#{dots}1",
-     "::#{"1" * 9000}:", "1::%a.", "file:///a#{dots}b", "file:///%41"].each do |part|
+     "::#{"1" * 9000}:", "1::%a.", "file:///a#{dots}b", "file:///%41",
+     "a/(", "a/[", "a/[[", "a/([b]", "(a)", "a(b)", "((a)", "a/{a,", "{${a}", "a/\\ ", "a/\\(", "\\ ",
+     "a/\\ #{dots}", "a/(#{"1" * 9000}", "a/{#{"b/," * 3000}", "a/b,", "file:///a,"].each do |part|
       text = part * (20_000 / part.length)
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       hints(text, cols: 500, rows: 50)

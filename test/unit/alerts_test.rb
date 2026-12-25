@@ -50,6 +50,13 @@ class AlertsTest < Test::Unit::TestCase
     assert_empty run_command("make", 1000)
   end
 
+  test "no command is long enough when the user wants to hear of none" do
+    [nil, false].each do |never|
+      @app.config.notifications(after: never)
+      assert_empty run_command("make", 1000), never.inspect
+    end
+  end
+
   test "the text of a command is one short line" do
     assert_equal ["echo a b", "finished in 20.0s"], run_command("echo a\r\n  b", 20).first
     title, = run_command("x" * 150, 20).first

@@ -11,7 +11,10 @@ module Obentou
       ENDINGS = "\u2500-\u259F\u3000-\u3002\u3008-\u3011\u3014-\u301B\u301D-\u301F" \
                 "\uFF08\uFF09\uFF0C\uFF3B\uFF3D\uFF5B\uFF5D\uFF5F-\uFF64"
       START = %r{(?:https?|ftp)://}i
-      ADDRESS = /#{START}[^[:space:]<>"'`\\#{ENDINGS}]+/
+      # Between two addresses of a list. One without such a sign before it, as in
+      # "https://a.b/?u=https://c.d", is a part of the other one.
+      JOINT = %r{[,;|](?=(?:https?|ftp|file)://|mailto:)}i
+      ADDRESS = /#{START}(?:(?!#{JOINT})[^[:space:]<>"'`\\#{ENDINGS}])++/
       # Quotes are here too, as some languages end with what others begin with.
       PUNCTUATION = ".,;:!?*|\u2026\uFF01\uFF0E\uFF1A\uFF1B\uFF1F\u00AB\u00BB\u2018\u2019\u201C\u201D\u2039\u203A"
       BRACKETS = { ")" => "(", "]" => "[", "}" => "{" }.freeze

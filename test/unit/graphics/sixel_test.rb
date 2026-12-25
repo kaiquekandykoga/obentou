@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "objspace"
 
 class SixelTest < Test::Unit::TestCase
   RED = [255, 0, 0, 255].freeze
@@ -179,5 +180,46 @@ class SixelTest < Test::Unit::TestCase
     before = GC.stat(:total_allocated_objects)
     decode(data)
     assert_operator GC.stat(:total_allocated_objects) - before, :<, 300
+  end
+
+  # The memory of an object and of everything that it refers to, without classes.
+  def memory(object)
+    seen = Set.new.compare_by_identity
+    waiting = [object]
+    while (one = waiting.pop)
+      next if one.is_a?(Module) || one.is_a?(ObjectSpace::InternalObjectWrapper) || !seen.add?(one)
+
+      waiting.concat(ObjectSpace.reachable_objects_from(one) || [])
+    end
+    seen.sum { |one| ObjectSpace.memsize_of(one) }
+  end
+
+  RED_PIXEL = "#1;2;100;0;0#1@"
+
+  # Many of them can be sent at once, and most are never on the screen.
+  data("square" => ["\"1;1;4096;4096", 4096, 4096], "wide" => ["\"1;10;1600;1000", 16_000, 1000],
+       "high" => ["\"10;1;1600;1000", 1600, 10_000])
+  test "builds declared pixels only when they are asked for" do |(raster, width, height)|
+    image = decode("#{raster}#{RED_PIXEL}")
+    size = width * height * 4
+    assert_equal [width, height, size], [image.width, image.height, image.bytesize]
+    assert_operator memory(image), :<, 100_000
+    assert_equal size, image.pixels.bytesize
+    assert_equal [RED, CLEAR, CLEAR], [pixel(image, 0, 0), pixel(image, 100, 0), pixel(image, width - 1, height - 1)]
+  end
+
+  test "builds the pixels once" do
+    image = decode("\"1;1;4096;4096#{RED_PIXEL}")
+    assert_same image.pixels, image.pixels
+    assert_same image.pixels, image.frames.first.pixels
+    assert_equal image.pixels.bytesize, image.bytesize
+  end
+
+  # The limits count the bytes of the pixels, so more must not be kept.
+  data("wide rows" => "#1!16384A$!8000@-" * 40, "narrow rows" => "#1@$#2A$#3C$#4G$#5O$#6_-" * 2000,
+       "rows of a large picture" => "\"1;1;4096;4096#{"#1@$#2A$#3C$#4G$#5O$#6_-" * 600}")
+  test "does not keep more than the pixels until then" do |data|
+    image = decode(data)
+    assert_operator memory(image), :<, (image.bytesize * 1.5) + 10_000
   end
 end

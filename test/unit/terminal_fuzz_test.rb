@@ -50,13 +50,7 @@ class TerminalFuzzTest < Test::Unit::TestCase
     terminal.on_reply { |bytes| assert_true bytes.valid_encoding? }
     known = []
     200.times do
-      case random.rand(40)
-      when 0, 1 then terminal.resize(*size.call)
-      when 2 then terminal.history_limit = random.rand(0..10)
-      when 3 then terminal.display(TOKENS.sample(random:))
-      when 4 then terminal.screen.clear_above_cursor
-      else terminal.feed(TOKENS.sample(random:))
-      end
+      step(terminal, random, size)
       assert_true consistent?(terminal.screen), "seed #{seed}"
       assert_equal terminal.mode?(:reverse_video), terminal.palette.reversed, "seed #{seed}"
       assert_true consistent_placements?(terminal.screen), "seed #{seed}"
@@ -64,6 +58,36 @@ class TerminalFuzzTest < Test::Unit::TestCase
       known = (known | terminal.commands).last(12)
       assert_true consistent_texts?(terminal, known), "seed #{seed}"
     end
+    assert_true resets?(terminal), "seed #{seed}"
+  end
+
+  def step(terminal, random, size)
+    case random.rand(40)
+    when 0, 1 then terminal.resize(*size.call)
+    when 2 then terminal.history_limit = random.rand(0..10)
+    when 3 then terminal.display(TOKENS.sample(random:))
+    when 4 then terminal.screen.clear_above_cursor
+    when 5 then terminal.screen.linefeeds(random.rand(0..30))
+    else terminal.feed(TOKENS.sample(random:))
+    end
+  end
+
+  # The first byte ends a sequence that is not complete.
+  def resets?(terminal)
+    ["\x18\ec", "\e[?47h"].all? do |text|
+      terminal.feed(text)
+      like_new?(terminal.screen)
+    end
+  end
+
+  def like_new?(screen)
+    state(screen) == state(Obentou::Screen.new(cols: screen.cols, rows: screen.rows))
+  end
+
+  def state(screen)
+    lines = screen.lines.map { |line| [line.chars, line.styles, line.wrapped, line.gap?] }
+    [screen.position, screen.saved_position, screen.base, screen.top, screen.bottom, screen.scroll_offset,
+     screen.autowrap, screen.history, screen.placements, screen.commands, screen.last_command, lines]
   end
 
   def consistent?(screen)
