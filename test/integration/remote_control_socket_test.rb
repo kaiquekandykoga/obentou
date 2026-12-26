@@ -170,7 +170,11 @@ class RemoteControlSocketTest < Test::Unit::TestCase
         rescue Errno::EMFILE
         end
         client.connect(Socket.sockaddr_un(ARGV.first))
-        client.write(%({"command":"clear"}\n))
+        begin
+          client.write(%({"command":"clear"}\n))
+        rescue Errno::EPIPE
+          # macOS can drop the client before it writes.
+        end
         before = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
         abort "a file was left" if woken.pop(timeout: 0.6)
         busy = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - before
