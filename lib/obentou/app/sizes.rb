@@ -55,6 +55,9 @@ module Obentou
         [(cols * @fonts.cell_width) + (padding * 2), (rows * @fonts.cell_height) + (padding * 2)]
       end
 
+      # The size in points for the cells of the configuration.
+      def window_size = grid_size(@config.columns, @config.rows).map { |pixels| (pixels / scale).ceil }
+
       # Gives the terminal as many cells as fit in the window.
       def fit_grid
         width, height = @window.pixel_size
@@ -78,15 +81,24 @@ module Obentou
       # A mistake in the configuration must not keep the user out: the login shell
       # runs instead.
       def open_session(command)
-        env = { RemoteControl::VARIABLE => @remote.path }.merge(@config.environment)
-        Session.new(command:, cols: @terminal.cols, rows: @terminal.rows, env:, pixels: grid_pixels) do
-          @window.wake_up
-        end
+        start_program(command, @first_directory)
       rescue Error => e
         raise if command.nil? || @command_required
 
         @problems << e.message
         open_session(nil)
+      end
+
+      # A directory that cannot be entered any more is no reason to run nothing.
+      def start_program(command, directory)
+        env = { RemoteControl::VARIABLE => @remote.path }.merge(@config.environment)
+        Session.new(command:, cols: @terminal.cols, rows: @terminal.rows, env:, directory:, pixels: grid_pixels) do
+          @window.wake_up
+        end
+      rescue Error
+        raise unless directory
+
+        start_program(command, nil)
       end
 
       # Programs that draw images need the size in pixels too, which can change

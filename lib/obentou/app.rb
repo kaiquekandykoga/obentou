@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "app/remote"
+require_relative "app/saved_looks"
 require_relative "app/scripts"
 require_relative "app/sizes"
 require_relative "app/status_bar"
@@ -10,6 +11,7 @@ module Obentou
   # A terminal in a window: connects the program, the emulator, the renderer
   # and the user. Everything here runs on the main thread.
   class App
+    include SavedLooks
     include Scripts
     include Sizes
     include TitleAndClipboard
@@ -35,14 +37,17 @@ module Obentou
     # it, +config_path+ is read. That file, which can be written later, is
     # watched with those that it requires: a change reloads the configuration.
     # A +problem+ is a message to show at the start. With +command_required+, the
-    # login shell does not stand in for a command that cannot run.
-    def initialize(config, config_path: nil, hidden: false, problem: nil, command_required: false, &load_config)
+    # login shell does not stand in for a command that cannot run. With a
+    # +saved_state+, the window opens as the last one was closed.
+    def initialize(config, config_path: nil, hidden: false, problem: nil, command_required: false, saved_state: nil,
+                   &load_config)
       @config = config
       @load_config = load_config || -> { Config.load(config_path) }
       @watch = ConfigWatch.new(config_path) { Config.files } if config_path
       @hidden = hidden
       @problems = [*problem]
       @command_required = command_required
+      @saved_state = saved_state
       @api = Api.new(self)
       @timers = []
       @status_bar = StatusBar.new(self)
@@ -60,15 +65,20 @@ module Obentou
     # Returns the exit status of the program.
     def run
       open_window
+      restore_state
       start_session
       @problems.each { |message| show_error(message) }
       start_timers
       run_hooks(:start)
+      handle_early_events
       step until @done
       run_hooks(:exit)
       @session.exit_status || 0
     rescue Interrupt
       130
+    rescue StandardError
+      @failed = true # What the window shows can be the reason.
+      raise
     ensure
       close
     end
@@ -154,10 +164,8 @@ module Obentou
       Graphics::Decoder.fallback = Native::SdlImage.method(:decode) if Native::SdlImage.load
       apply_config
       use_fonts(open_first_fonts)
-      width, height = grid_size(@config.columns, @config.rows).map { |pixels| (pixels / scale).ceil }
-      @window.resize(width, height)
+      @window.resize(*window_size)
       fit_grid
-      @window.on_resize { resize_while_dragging }
     end
 
     def apply_config
@@ -172,6 +180,7 @@ module Obentou
 
     # The socket is there before a program can look for it.
     def start_session
+      @window.on_resize { resize_while_dragging }
       @problems.push(*@remote.use(@config.controlled_remotely))
       @session = open_session(@config.shell_command)
       @terminal.on_reply { |bytes| @session.write(bytes) }
@@ -179,6 +188,8 @@ module Obentou
     end
 
     def close
+      save_state
+    ensure
       @remote.close
       @session&.close
       @themes&.close
@@ -203,6 +214,7 @@ module Obentou
       draw if @dirty && now >= frame_time
       show_title
       write_clipboard
+      update_directory
       quit if @session.closed? && !@session.output?
     end
 
@@ -213,6 +225,7 @@ module Obentou
       times = @timers.map(&:time)
       times << @next_blink if blinking?
       times << @progress_end
+      times << @directory_time
       times << @status_bar.time
       times << (@dirty ? frame_time : @next_picture)
       times.compact.min&.then { |time| ((time - now) * 1000).clamp(0, 60_000).ceil }
@@ -280,6 +293,7 @@ module Obentou
         feed(chunk)
         run_hooks(:output, chunk) if @config.hooks.key?(:output)
         redraw
+        expect_directory
         break if now > deadline
       end
     end

@@ -133,6 +133,32 @@ class SessionTest < Test::Unit::TestCase
     assert_match(%r{lunch\r\n/\r\n}, read_until(/never/))
   end
 
+  test "knows the directory of a shell" do
+    omit("this system does not tell") if Obentou::Platform.current == :bsd
+    Dir.mktmpdir do |root|
+      first, second = %w[弁当 b].map { |name| File.join(File.realpath(root), name).tap { |path| Dir.mkdir(path) } }
+      start("/bin/sh", "-i", env: { "PS1" => "ready> ", "ENV" => nil }, directory: first)
+      read_until(/ready> /)
+      assert_equal [first, Encoding::UTF_8], [@session.directory, @session.directory.encoding]
+      @session.write("cd '#{second}'\n")
+      assert_true(eventually { @session.directory == second })
+      @session.write("exit\n")
+      read_until(/never/)
+      assert_nil @session.directory
+    end
+    @session.close
+    assert_nil @session.directory
+  end
+
+  test "knows no directory that was deleted" do
+    omit("only Linux tells") unless Obentou::Platform.current == :linux
+    Dir.mktmpdir do |root|
+      start("/bin/cat", directory: Dir.mkdir(File.join(root, "a")) && File.join(root, "a"))
+      Dir.rmdir(File.join(root, "a"))
+      assert_nil @session.directory
+    end
+  end
+
   test "a program that was killed has the exit status that shells give it" do
     start("/bin/sh", "-c", "kill -KILL $$")
     read_until(/never/)

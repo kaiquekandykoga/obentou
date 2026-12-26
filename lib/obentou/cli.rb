@@ -110,7 +110,11 @@ module Obentou
 
     def run_terminal
       config, problem = first_config
-      (@app || App).new(config, config_path:, problem:, command_required: !@command.nil?) { load_config }.run
+      # A window for one command is not the terminal that the user comes back to.
+      saved_state = SavedState.new unless @command
+      (@app || App).new(config, config_path:, problem:, command_required: !@command.nil?, saved_state:) do
+        load_config
+      end.run
     end
 
     # Without an option, the file can also be written later.

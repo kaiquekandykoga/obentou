@@ -260,7 +260,85 @@ class WindowTest < Test::Unit::TestCase
                   "1 repeat a a", "1 release a"], play_keys(OPTION)
   end
 
+  # Prints the geometry of a window, of a second one that got it, of one that was
+  # put far away, and of one in full screen, which is only pretended.
+  GEOMETRY = <<~'RUBY'
+    require "obentou"
+    sdl = Obentou::Native::Sdl
+    place = Obentou::Window::Geometry.new(x: 120, y: 130, width: 300, height: 200, fullscreen: false)
+    show = ->(geometry) { puts geometry.to_h.values.join(" ") }
+    open = lambda do |geometry, &block|
+      window = Obentou::Window.new(width: 100, height: 100, title: "test", hidden: true)
+      window.geometry = geometry
+      window.wait_events(50)
+      block&.call(window)
+      window.geometry.tap { window.close }
+    end
+    begin
+      show.call(first = open.call(place))
+    rescue Obentou::Error => e
+      puts "no display: #{e.message}"
+      exit
+    end
+    show.call(open.call(first))
+    show.call(open.call(place.with(x: 10**12, y: -(10**12))))
+    show.call(open.call(place) do |window|
+      flags = 0
+      sdl.define_singleton_method(:get_window_flags) { |_| flags }
+      sdl.define_singleton_method(:set_window_fullscreen) { |_, mode| flags = mode }
+      window.toggle_fullscreen
+      window.resize(640, 480)
+    end)
+  RUBY
+
+  # Systems can move a window a little, such as below a menu.
+  test "a second window takes the place of the first, and none gets lost" do
+    output, status = run_child(GEOMETRY)
+    omit(output) if output.start_with?("no display") && !ENV["OBENTOU_REQUIRE_DISPLAY"]
+    assert_not_nil status, "the window froze"
+    first, second, far, fullscreen = output.lines(chomp: true).map(&:split)
+    [first, second, fullscreen].each { |geometry| assert_place [120, 130, 300, 200], geometry }
+    assert_equal %w[false false false true], [first, second, far, fullscreen].map(&:last)
+    x, y, *size = far.first(4).map(&:to_i)
+    assert_equal [300, 200], size
+    assert_true x.between?(0, 10_000) && y.between?(0, 10_000), "still far away: #{x}, #{y}"
+  end
+
+  # Prints how far below the top of the display a window from above it is put, on
+  # each system, when SDL does not know the borders.
+  TITLE_BAR = <<~'RUBY'
+    require "obentou"
+    begin
+      window = Obentou::Window.new(width: 100, height: 100, title: "test", hidden: true)
+    rescue Obentou::Error => e
+      puts "no display: #{e.message}"
+      exit
+    end
+    sdl = Obentou::Native::Sdl
+    sdl.define_singleton_method(:get_window_borders_size) { |*| -1 }
+    sdl.define_singleton_method(:get_num_video_displays) { 1 }
+    sdl.define_singleton_method(:get_display_usable_bounds) { |_, bounds| bounds.replace([0, 25, 1000, 700].pack("l4")) && 0 }
+    sdl.define_singleton_method(:set_window_position) { |_, *position| puts position.inspect }
+    %i[macos linux].each do |system|
+      Obentou::Platform.define_singleton_method(:current) { system }
+      window.geometry = Obentou::Window::Geometry.new(x: 10, y: 0, width: 300, height: 200, fullscreen: false)
+    end
+    window.close
+  RUBY
+
+  test "leaves room for the title bar on macOS, where SDL does not know it" do
+    output, status = run_child(TITLE_BAR)
+    omit(output) if output.start_with?("no display") && !ENV["OBENTOU_REQUIRE_DISPLAY"]
+    assert_not_nil status, "the window froze"
+    assert_equal ["[10, 53]", "[10, 25]"], output.lines(chomp: true)
+  end
+
   private
+
+  def assert_place(expected, geometry)
+    tolerance = Obentou::Platform.macos? ? 40 : 0
+    expected.zip(geometry.map(&:to_i)) { |value, actual| assert_in_delta value, actual, tolerance, geometry.inspect }
+  end
 
   # Returns the lines that the events of the source have printed.
   def play_keys(source)

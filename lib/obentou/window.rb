@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "window/geometry"
 require_relative "window/held_key"
 
 module Obentou
@@ -31,6 +32,8 @@ module Obentou
     PRECISE_WHEEL = [2, 0, 18].freeze
     # In milliseconds. While SDL waits, Ruby cannot handle a signal that should end the program.
     LONGEST_WAIT = 500
+    # In points. SDL 2 does not tell the borders on macOS, where a window has only this one.
+    MACOS_TITLE_BAR = 28
     # Exceptions and Thread#kill, which is none, have to wait.
     UNINTERRUPTED = { Object => :never }.freeze
 
@@ -86,8 +89,25 @@ module Obentou
     def swap = Sdl.gl_swap_window(@window)
 
     def toggle_fullscreen
-      fullscreen = Sdl.get_window_flags(@window).allbits?(Sdl::WINDOW_FULLSCREEN_DESKTOP)
-      Sdl.set_window_fullscreen(@window, fullscreen ? 0 : Sdl::WINDOW_FULLSCREEN_DESKTOP)
+      windowed = current_geometry
+      change_fullscreen(!fullscreen?, windowed)
+    end
+
+    # In full screen, the place is the one from before, if it is known.
+    def geometry = fullscreen? ? (@windowed || current_geometry).with(fullscreen: true) : current_geometry
+
+    # Puts the window there, or near it when it would be out of reach. A hidden
+    # window stays out of full screen, which could show it.
+    def geometry=(geometry)
+      place = geometry.fit(usable_areas)
+      resize(place.width, place.height)
+      if place.x
+        Sdl.set_window_position(@window, place.x, place.y)
+      else
+        x, y = position
+        place = place.with(x:, y:)
+      end
+      change_fullscreen(geometry.fullscreen && !flag?(Sdl::WINDOW_HIDDEN), place)
     end
 
     # Tells the input method where to show its candidates, in points.
@@ -130,6 +150,44 @@ module Obentou
     end
 
     private
+
+    def position = pair { |x, y| Sdl.get_window_position(@window, x, y) }
+    def flag?(flag) = Sdl.get_window_flags(@window).allbits?(flag)
+    def fullscreen? = flag?(Sdl::WINDOW_FULLSCREEN_DESKTOP)
+
+    def current_geometry
+      x, y = position
+      width, height = size
+      Geometry.new(x:, y:, width:, height:, fullscreen: false)
+    end
+
+    # Remembers where the window is without full screen.
+    def change_fullscreen(enabled, windowed)
+      Sdl.set_window_fullscreen(@window, enabled ? Sdl::WINDOW_FULLSCREEN_DESKTOP : 0) if enabled != fullscreen?
+      @windowed = enabled ? windowed : nil
+    end
+
+    # Where the content of the window can be, with its borders still on a display.
+    def usable_areas
+      top, left, bottom, right = borders
+      Sdl.get_num_video_displays.clamp(0..).times.filter_map do |display|
+        bounds = "\0".b * 16
+        next unless Sdl.get_display_usable_bounds(display, bounds).zero?
+
+        x, y, width, height = bounds.unpack("l4")
+        [x + left, y + top, width - left - right, height - top - bottom]
+      end
+    end
+
+    # The top, left, bottom and right one. Not every system knows them.
+    def borders
+      sizes = Array.new(4) { "\0".b * 4 }
+      unless Sdl.get_window_borders_size(@window, *sizes).zero?
+        return [Platform.macos? ? MACOS_TITLE_BAR : 0, 0, 0, 0]
+      end
+
+      sizes.map { |size| size.unpack1("l") }
+    end
 
     # Nothing stays open when a part of it fails.
     def open_window(width, height, title, hidden)

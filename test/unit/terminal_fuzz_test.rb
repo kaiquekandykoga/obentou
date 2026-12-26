@@ -44,6 +44,31 @@ class TerminalFuzzTest < Test::Unit::TestCase
     150.times { |seed| run_seed(seed) }
   end
 
+  test "any terminal can be shown again" do
+    300.times do |seed|
+      random = Random.new(seed)
+      size = { cols: random.rand(2..12), rows: random.rand(1..6) }
+      terminal = Obentou::Terminal.new(**size, history_limit: 50)
+      40.times do
+        terminal.feed(TOKENS.sample(random:))
+        assert_shown_again(terminal, size, "seed #{seed}")
+      end
+    end
+  end
+
+  test "any text can be shown again" do
+    300.times do |seed|
+      random = Random.new(seed)
+      terminal = Obentou::Terminal.new(cols: random.rand(1..12), rows: random.rand(1..6),
+                                       history_limit: random.rand(0..10))
+      terminal.on_reply { flunk "seed #{seed}" }
+      terminal.on_event { flunk "seed #{seed}" }
+      terminal.restore(*Array.new(2) { Array.new(random.rand(0..20)) { TOKENS.sample(random:).b }.join })
+      assert_true consistent?(terminal.screen), "seed #{seed}"
+      assert_equal 0, terminal.screen.x, "seed #{seed}"
+    end
+  end
+
   private
 
   def run_seed(seed)
@@ -76,6 +101,33 @@ class TerminalFuzzTest < Test::Unit::TestCase
     when 5 then terminal.screen.linefeeds(random.rand(0..30))
     else terminal.feed(TOKENS.sample(random:))
     end
+  end
+
+  # Reading changes nothing, and what was read looks the same in a new terminal.
+  def assert_shown_again(terminal, size, message)
+    before = state(terminal.screen)
+    terminal.contents(limit: 3, prompt: false)
+    kept = terminal.contents(limit: 50)
+    assert_equal before, state(terminal.screen), message
+    again = Obentou::Terminal.new(**size, history_limit: 100)
+    again.restore(kept.history, kept.screen)
+    assert_true consistent?(again.screen), message
+    return if terminal.alternate?
+
+    expected = shown_rows(terminal)
+    assert_equal expected, shown_rows(again).first(expected.size), "#{message}: #{kept}"
+  end
+
+  # The background of a gap is not kept, as long as the wide character is there.
+  def shown_rows(terminal)
+    blank = [Obentou::Line::BLANK, Obentou::Style::DEFAULT]
+    lines = terminal.screen.history + terminal.screen.lines
+    rows = lines.zip(lines.drop(1)).map do |line, after|
+      cells = line.chars.zip(line.styles.map { |style| style.with(flags: style.flags & ~Obentou::Style::MARKS) })
+      line.gap? && after.spacer?(1) ? [*cells[...-1], blank] : cells
+    end
+    rows.pop while rows.any? && rows.last.all?(blank)
+    rows
   end
 
   # A program on the alternate screen does not know about the text.
