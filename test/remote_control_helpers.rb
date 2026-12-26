@@ -13,6 +13,8 @@ module RemoteControlHelpers
   RemoteControl = Obentou::RemoteControl
   LIMIT = RemoteControl::Protocol::REQUEST_LIMIT
   CLEAR = %({"command":"clear"}\n)
+  # What systems report to a client that writes after the server hung up.
+  HUNG_UP = [Errno::EPIPE, Errno::ECONNRESET, Errno::ENOTCONN].freeze
 
   # Systems allow about 100 bytes for the path of a socket.
   def setup
@@ -47,10 +49,14 @@ module RemoteControlHelpers
     end
   end
 
+  # A server that refuses a client can hang up before the client writes. What it
+  # said can still be read.
   def connect(*lines)
     UNIXSocket.new(@path).tap do |client|
       @clients << client
       lines.each { |line| client.write(line) }
+    rescue *HUNG_UP
+      nil
     end
   end
 

@@ -40,6 +40,25 @@ class RemoteControlClientTest < Test::Unit::TestCase
     end
   end
 
+  # macOS can report this, instead of a broken pipe, for a connection that the
+  # terminal has just closed.
+  test "the client reads the answer of a terminal that hung up before the request" do
+    around do
+      start
+      Array.new(16) { connect }
+      client = RemoteControl::Client.new(@path)
+      client.define_singleton_method(:connect) do |socket|
+        super(socket)
+        socket.define_singleton_method(:write_nonblock) do |*, **|
+          wait_readable(5)
+          raise Errno::ENOTCONN
+        end
+      end
+      message = error_of { client.call("clear") }
+      assert_equal "there are too many connections", message
+    end
+  end
+
   test "the client gives up without an answer" do
     around do
       start

@@ -172,7 +172,7 @@ class RemoteControlSocketTest < Test::Unit::TestCase
         client.connect(Socket.sockaddr_un(ARGV.first))
         begin
           client.write(%({"command":"clear"}\n))
-        rescue Errno::EPIPE
+        rescue Errno::EPIPE, Errno::ENOTCONN
           # macOS can drop the client before it writes.
         end
         before = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)

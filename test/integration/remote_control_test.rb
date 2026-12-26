@@ -170,7 +170,7 @@ class RemoteControlTest < Test::Unit::TestCase
     around do
       start(silence: 10, line_time: 0.3)
       client = connect
-      assert_raise(Errno::EPIPE, Errno::ECONNRESET) do
+      assert_raise(*HUNG_UP) do
         loop do
           client.write("a")
           sleep 0.02

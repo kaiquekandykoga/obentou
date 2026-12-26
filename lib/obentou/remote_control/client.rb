@@ -56,6 +56,7 @@ module Obentou
       end
 
       # A terminal that refuses a request does not read all of it, but answers.
+      # While it closes the connection, macOS can say that there is none.
       def send_line(socket, line)
         until line.empty?
           written = socket.write_nonblock(line, exception: false)
@@ -65,7 +66,7 @@ module Obentou
             line = line.byteslice(written..)
           end
         end
-      rescue Errno::EPIPE, Errno::ECONNRESET
+      rescue Errno::EPIPE, Errno::ECONNRESET, Errno::ENOTCONN
         nil
       end
 
