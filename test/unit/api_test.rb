@@ -287,6 +287,17 @@ class ApiTest < Test::Unit::TestCase
     assert_equal [[3, 7]], pieces
   end
 
+  # A program like tmux would not draw its screen again.
+  test "an image is behind a full screen program until that ends" do
+    @terminal.feed("$ \e[?1049h\e[Hone\r\ntwo\r\nthree")
+    show_image(80, 16)
+    assert_equal ["one\ntwo\nthree", [5, 2]], [@api.text, @api.cursor]
+    assert_empty @terminal.screen.placements
+    @terminal.feed("\e[?1049l")
+    placements = @terminal.screen.placements.map { |placement| [placement.col, placement.cols] }
+    assert_equal ["$", [[2, 10]]], [@api.text.strip, placements]
+  end
+
   test "clearing leaves the screen of a full screen program alone" do
     @terminal.feed("1\r\n2\r\n3\r\n4\e[?1049h\e[Hone\r\ntwo\r\nthree")
     @api.clear

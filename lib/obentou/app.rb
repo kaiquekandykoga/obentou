@@ -398,7 +398,10 @@ module Obentou
       yield
     end
 
+    # A program that uses the full screen, such as the editor of the configuration,
+    # hides the text until it ends.
     def show_error(message)
+      @alerts.show("obentou", message) if @terminal.alternate?
       @terminal.display("\r\n\e[31mobentou: #{message.scrub.gsub(/[[:cntrl:]]+/, " ")}\e[0m\r\n")
       redraw
     end

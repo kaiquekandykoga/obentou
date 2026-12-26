@@ -5,6 +5,7 @@ require_relative "terminal/csi"
 require_relative "terminal/osc"
 require_relative "terminal/keyboard"
 require_relative "terminal/device_control"
+require_relative "terminal/display"
 require_relative "terminal/notifications"
 require_relative "terminal/shell_integration"
 require_relative "terminal/graphics_protocols"
@@ -17,6 +18,7 @@ module Obentou
     include Osc
     include Keyboard
     include DeviceControl
+    include Display
     include Notifications
     include ShellIntegration
     include GraphicsProtocols
@@ -79,34 +81,6 @@ module Obentou
     def on_event(&block) = @on_event = block
 
     def feed(bytes) = @parser.feed(bytes)
-
-    # Shows text that does not come from the program, whose output can have
-    # ended inside a sequence, a character or a cluster. Callbacks can use it.
-    # The program does not know about it, so its style and charsets come back, and
-    # its modes do not garble the text. The same is true for the cursor and the
-    # modes that it has saved, and for an image that it has only sent in part.
-    def display(text)
-      interrupted = @active_parser
-      resets = @full_resets
-      state = [@style, @charsets, @charset, @single_shift, @last_char, @kitty_command, @iterm_file]
-      saved = [@saved_modes.dup, @saved_cursors.dup, @primary.saved_position, @alternate.saved_position]
-      insert = @modes.delete?(:insert)
-      cut = !mode?(:autowrap)
-      toggle_mode(:autowrap, true) if cut
-      @active_parser = Parser.new(self)
-      @tail = @kitty_command = @iterm_file = nil
-      reset_text_state
-      @active_parser.feed(to_utf8(text))
-    ensure
-      @active_parser = interrupted
-      @tail = @kitty_command = @iterm_file = nil
-      if @full_resets == resets # Otherwise the text has also reset the program.
-        @style, @charsets, @charset, @single_shift, @last_char, @kitty_command, @iterm_file = state
-        @saved_modes, @saved_cursors, @primary.saved_position, @alternate.saved_position = saved
-        @modes.add(:insert) if insert
-        toggle_mode(:autowrap, false) if cut
-      end
-    end
 
     def resize(cols, rows)
       cols = [cols, MIN_COLS].max
@@ -215,13 +189,6 @@ module Obentou
     end
 
     private
-
-    # Bytes, like those of a program, are taken for UTF-8.
-    def to_utf8(text)
-      return text if text.encoding == Encoding::BINARY
-
-      text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: "\uFFFD")
-    end
 
     def emit(name, *) = @on_event&.call(name, *)
     def reply(bytes) = @on_reply&.call(bytes)
@@ -363,8 +330,8 @@ module Obentou
       @alternate = @alternate.renew
       @palette.apply(@palette.theme)
       @images.clear
-      remove_progress
       reset_state
+      remove_progress # Last, since its callback can change the state.
     end
 
     def reset_cursor_shape

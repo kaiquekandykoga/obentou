@@ -51,6 +51,8 @@ module Obentou
     # -- The screen --------------------------------------------------------
 
     # Shows text, with any escape sequences, without sending it to the program.
+    # While a program uses the full screen, the text and images of scripts are
+    # behind it, and appear when it ends. A notification is seen at once.
     def display(text)
       @app.terminal.display(to_utf8(text))
       @app.redraw
@@ -62,7 +64,7 @@ module Obentou
       image = Graphics::Decoder.decode(File.binread(path))
       width = [image.width, cols * terminal.cell_width].min
       height = [image.height * width.fdiv(image.width), 1].max
-      terminal.place_image(image, width:, height:, erasable: true)
+      terminal.behind_program { terminal.place_image(image, width:, height:, erasable: true) }
       @app.redraw
     end
 

@@ -37,6 +37,9 @@ class TerminalFuzzTest < Test::Unit::TestCase
     " 🏽", "🏽\u200D", "\e[99T", "\e[99L", "\e[99M", "e\u0301\e[30b"
   ].freeze
 
+  # Text with one of these can reset the program, or change its screen or modes.
+  CHANGES_PROGRAM = /\ec|\e\[\?[\d;]*[hlr]/
+
   test "random input keeps the grid consistent" do
     150.times { |seed| run_seed(seed) }
   end
@@ -54,6 +57,7 @@ class TerminalFuzzTest < Test::Unit::TestCase
     200.times do
       step(terminal, random, size)
       assert_true consistent?(terminal.screen), "seed #{seed}"
+      assert_equal terminal.mode?(:alternate), terminal.alternate?, "seed #{seed}"
       assert_equal terminal.mode?(:reverse_video), terminal.palette.reversed, "seed #{seed}"
       assert_true consistent_placements?(terminal.screen), "seed #{seed}"
       assert_true consistent_commands?(terminal), "seed #{seed}"
@@ -67,11 +71,18 @@ class TerminalFuzzTest < Test::Unit::TestCase
     case random.rand(40)
     when 0, 1 then terminal.resize(*size.call)
     when 2 then terminal.history_limit = random.rand(0..10)
-    when 3 then terminal.display(TOKENS.sample(random:))
+    when 3 then display(terminal, TOKENS.sample(random:))
     when 4 then terminal.screen.clear_above_cursor
     when 5 then terminal.screen.linefeeds(random.rand(0..30))
     else terminal.feed(TOKENS.sample(random:))
     end
+  end
+
+  # A program on the alternate screen does not know about the text.
+  def display(terminal, text)
+    before = state(terminal.screen) if terminal.alternate? && !text.b.match?(CHANGES_PROGRAM)
+    terminal.display(text)
+    assert_equal before, state(terminal.screen), text.inspect if before
   end
 
   # The first byte ends a sequence that is not complete.

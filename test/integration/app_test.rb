@@ -506,21 +506,6 @@ class AppChangesTest < Test::Unit::TestCase
     assert_equal %i[first second third last], calls
   end
 
-  test "an error message can have any bytes" do
-    text = nil
-    errors = capture_errors do
-      run_app("/bin/cat", load_config: -> { raise Obentou::Error, "caf\xE9\n弁当" }) do |config|
-        config.on(:start) do |terminal|
-          terminal.reload_config
-          text = terminal.text
-          terminal.quit
-        end
-      end
-    end
-    assert_empty errors
-    assert_equal "obentou: caf\uFFFD 弁当", text.strip
-  end
-
   test "a font that does not exist is reported with its line" do
     text = nil
     load_config = -> { Obentou::Config.new.tap { |config| config.font "No Such Font" } }
@@ -726,6 +711,50 @@ class AppChangesTest < Test::Unit::TestCase
     end
     assert_equal [[2, 1]], hooks
     assert_equal [1, true], [resizes.size, kept]
+  end
+end
+
+# What the user sees of a mistake in the configuration.
+class AppErrorMessageTest < Test::Unit::TestCase
+  include AppHelpers
+
+  test "an error message can have any bytes" do
+    text = nil
+    errors = capture_errors do
+      run_app("/bin/cat", load_config: -> { raise Obentou::Error, "caf\xE9\n弁当" }) do |config|
+        config.on(:start) do |terminal|
+          terminal.reload_config
+          text = terminal.text
+          terminal.quit
+        end
+      end
+    end
+    assert_empty errors
+    assert_equal "obentou: caf\uFFFD 弁当", text.strip
+  end
+
+  # The message is on the primary screen, which a program like vim or tmux hides.
+  data("hidden by a full screen program" => ["\e[?1049h", [["obentou", "line 3: no"]]], "visible" => ["", []])
+  test "an error message is also a notification when it is" do |(output, expected)|
+    shown = []
+    texts = []
+    run_app("/bin/cat", load_config: -> { raise Obentou::Error, "line 3: no" }) do |config|
+      config.on(:start) do |terminal|
+        notifier = Object.new
+        notifier.define_singleton_method(:notify) { |*arguments| shown << arguments }
+        @app.instance_variable_set(:@alerts, Obentou::Alerts.new(@app, notifier:))
+        @app.terminal.feed(output)
+        terminal.reload_config
+        texts << terminal.text.strip
+        @app.terminal.feed("\e[?1049l")
+        texts << terminal.text.strip
+      ensure
+        terminal.quit
+      end
+    end
+    assert_equal expected, shown
+    message = "obentou: line 3: no"
+    assert_equal [output.empty? ? message : "", message], texts
   end
 end
 

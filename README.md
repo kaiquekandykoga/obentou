@@ -183,7 +183,8 @@ See [`examples/config.rb`](examples/config.rb) for all settings.
   `command_palette`.
 - **The terminal object** also has `send_text`, `paste`, `copy`, `display`, `show_image`, `screenshot`, `text`,
   `selection`, `cursor`, `cwd`, `commands`, `last_command`, `choose`, `theme=`, `font_size=`, `after`, `notify`,
-  `open_link` and [more](lib/obentou/api.rb).
+  `open_link` and [more](lib/obentou/api.rb). What `display` and `show_image` show while a full-screen program such as
+  tmux or vim runs appears when it ends; `notify` is seen at once.
 
 ### Commands
 

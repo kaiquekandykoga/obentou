@@ -167,6 +167,13 @@ module Obentou
 
     def restore_position = place(*@saved_position)
 
+    # Whether the cursor is still where it was saved. A wrap that was pending then
+    # can be cancelled now.
+    def at_saved_position?
+      x, y = @saved_position
+      @x == [x, @cols - 1].min && @y == y
+    end
+
     def linefeed(style = Style::DEFAULT)
       @at_end = false
       if @y == @bottom then scroll_up(1, style)

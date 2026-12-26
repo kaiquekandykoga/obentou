@@ -227,10 +227,11 @@ module Obentou
       def switch_screen(name, alternate)
         with_cursor = name == :alternate_saved
         save_cursor if with_cursor && alternate
-        @screen.move_to(@screen.x, @screen.y) if with_cursor # Clearing the screen cancels a pending wrap.
         if alternate != alternate? || (with_cursor && alternate)
           show_screen(alternate, clear: name == (alternate ? :alternate_saved : :alternate_clear))
         end
+        # Clearing the screen cancels a pending wrap, but not on the primary screen: see Display#behind_program.
+        @screen.move_to(@screen.x, @screen.y) if with_cursor
         restore_cursor if with_cursor && !alternate
       end
 
