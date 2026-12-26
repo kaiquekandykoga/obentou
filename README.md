@@ -199,7 +199,7 @@ Obentou.configure do |config|
   config.bind("ctrl+shift+g") { |terminal| terminal.send_text("git status\n") }
 
   config.on(:title) { |terminal, title| puts title }
-  config.every(60) { |terminal| terminal.display("tick\r\n") }
+  config.every(60 * 50) { |terminal| terminal.notify("Time for a break") }
 end
 ```
 
