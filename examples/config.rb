@@ -25,6 +25,7 @@ Obentou.configure do |config|
   config.command_marks true                        # exit status and duration beside the prompts
   config.confirm_paste true                        # before several lines go to a program that could run them
   config.confirm_quit true                         # while a program runs in the shell
+  config.restore_session true                      # opens as the last window was closed; false: keeps no text
   # config.remote_control true                     # every program that runs as you can type into the shell
 
   # -- Keys ----------------------------------------------------------------

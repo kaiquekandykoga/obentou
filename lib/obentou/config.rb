@@ -148,7 +148,7 @@ module Obentou
                 :cursor_shape, :cursor_blink, :history_limit, :shell_command, :environment, :max_fps, :vsync,
                 :alt_sends_escape, :copies_on_select, :bindings, :hooks, :timers, :hints, :theme_pair, :notify_when,
                 :notify_after, :confirms_paste, :confirms_quit, :marks_commands, :commands, :status_block,
-                :controlled_remotely
+                :controlled_remotely, :restores_session
 
     def initialize
       font(nil)
@@ -164,6 +164,7 @@ module Obentou
       confirm_quit(true)
       command_marks(true)
       remote_control(false)
+      restore_session(true)
       @theme = Theme.default
       @color_changes = {}
       @environment = {}
@@ -306,6 +307,12 @@ module Obentou
     # Whoever can write to it can type into the shell.
     def remote_control(enabled)
       @controlled_remotely = enabled
+    end
+
+    # Opens a window as the last one was closed: its size and place, its text and
+    # the directory. The text is kept in a file that only the user can read.
+    def restore_session(enabled)
+      @restores_session = enabled
     end
 
     # -- Scripting ---------------------------------------------------------

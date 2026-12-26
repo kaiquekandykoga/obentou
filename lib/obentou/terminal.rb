@@ -8,6 +8,7 @@ require_relative "terminal/device_control"
 require_relative "terminal/display"
 require_relative "terminal/notifications"
 require_relative "terminal/shell_integration"
+require_relative "terminal/snapshot"
 require_relative "terminal/graphics_protocols"
 
 module Obentou
@@ -21,6 +22,7 @@ module Obentou
     include Display
     include Notifications
     include ShellIntegration
+    include Snapshot
     include GraphicsProtocols
 
     SavedCursor = Data.define(:style, :charsets, :charset, :origin)

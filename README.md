@@ -22,6 +22,8 @@ Ruby talks directly to SDL2, OpenGL and FreeType.
   show lists of their own to pick from, and a status bar.
 - **Remote control.** Programs inside the terminal can type, read the screen and change its looks through a socket that
   only you can open. It is off until you turn it on.
+- **Opens as you left it.** The size and place of the window, the text with its scrollback, and the directory of the
+  shell come back.
 - **The rest.** Scrollback that rewraps, mouse support, hyperlinks, input methods, synchronized updates, the kitty
   keyboard protocol, progress bars, a theme that follows the system, and questions before a risky paste or quit.
 
@@ -46,12 +48,14 @@ changes nothing. `OBENTOU_REF` chooses a branch, tag or commit, and `OBENTOU_RUB
 curl -fsSL https://raw.githubusercontent.com/kaiquekandykoga/obentou/master/install.sh | OBENTOU_REF=my-branch sh
 ```
 
-To remove obentou, delete these. Your configuration in `~/.config/obentou` stays.
+To remove obentou, delete these. Your configuration in `~/.config/obentou` stays. The last directory has the text of the
+window that you closed last.
 
 ```sh
-rm -rf /Applications/Obentou.app ~/Library/Logs/obentou.log ~/.local/bin/obentou    # macOS
+rm -rf /Applications/Obentou.app ~/Library/Logs/obentou.log ~/.local/bin/obentou \
+  ~/.local/state/obentou                                                              # macOS
 rm -rf ~/.local/share/obentou ~/.local/share/applications/obentou.desktop ~/.local/bin/obentou \
-  ~/.local/share/icons/hicolor/scalable/apps/obentou.svg                              # Linux, BSD
+  ~/.local/share/icons/hicolor/scalable/apps/obentou.svg ~/.local/state/obentou       # Linux, BSD
 ```
 
 ### From source
@@ -133,6 +137,27 @@ eval "$(obentou shell-integration bash)"    # in ~/.bashrc
 
 Exit status, duration and output need bash 4.4 or newer: the bash of macOS only marks its prompts.
 
+### Opening it again
+
+obentou opens as it was when you closed it: the size and place of the window, full screen, the size of the font, the
+text on the screen and up to 3000 rows above it, and the directory of the shell. This does not happen with a command,
+as in `obentou -e htop`.
+
+- **Programs are not started again.** The last screen of one that filled the window, such as tmux or vim, comes back as
+  text. Images and the marks of earlier commands do not come back.
+- **The prompt** of the last shell makes way for that of the new one. When it has several lines, the upper ones stay,
+  unless the [shell integration](#shell-integration) marks them.
+- **The directory** counts when you open obentou from the desktop. From a shell in a directory other than `/` and your
+  home, it starts there. On BSD, the shell has to tell its directory, as fish does.
+- **Your configuration wins.** After a change of its font size, columns or rows, the window gets the new size.
+- **With several windows,** the last one that you close counts. The next window that opens gets its text, and others
+  that open meanwhile start fresh.
+
+**The text on your screen is kept in a file**, `~/.local/state/obentou/session.json`, or in `$XDG_STATE_HOME/obentou`.
+Only your user can read it, but it has everything that the window showed, also secrets. It is removed when the next
+window opens, and written again when that one closes. `config.restore_session false` turns all of this off and deletes
+the file the next time that obentou opens or closes.
+
 ## Configuration and scripting
 
 The file is `~/.config/obentou/config.rb`. A mistake in it is reported with its line number. It can require other files
@@ -169,6 +194,7 @@ config.notifications when: :unfocused, after: 10 # or :always, :never; seconds o
 config.command_marks true                        # exit status and duration beside the prompts
 config.confirm_paste true                        # before several lines go to a program that could run them
 config.confirm_quit true                         # while a program runs in the shell
+config.restore_session true                      # open as the last window was closed
 config.remote_control false                      # whether other programs can control the terminal
 ```
 

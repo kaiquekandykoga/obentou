@@ -623,6 +623,13 @@ class ConfigBehaviourTest < Test::Unit::TestCase
     assert_true config.controlled_remotely
   end
 
+  test "a window opens as it was closed unless it is told not to" do
+    config = Obentou::Config.new
+    assert_true config.restores_session
+    config.restore_session false
+    assert_false config.restores_session
+  end
+
   test "has a status bar when a block gives its text" do
     config = Obentou::Config.new
     assert_nil config.status_block

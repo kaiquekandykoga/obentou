@@ -48,13 +48,14 @@ class CliTest < Test::Unit::TestCase
     class << self
       attr_accessor :last
     end
-    attr_reader :config, :config_path, :problem, :command_required, :load_config
+    attr_reader :config, :config_path, :problem, :command_required, :saved_state, :load_config
 
-    def initialize(config, config_path: nil, problem: nil, command_required: false, &load_config)
+    def initialize(config, config_path: nil, problem: nil, command_required: false, saved_state: nil, &load_config)
       @config = config
       @config_path = config_path
       @problem = problem
       @command_required = command_required
+      @saved_state = saved_state
       @load_config = load_config
       self.class.last = self
     end
@@ -382,5 +383,16 @@ class CliTest < Test::Unit::TestCase
     end
   ensure
     ENV["XDG_CONFIG_HOME"] = before
+  end
+end
+
+class CliSavedStateTest < Test::Unit::TestCase
+  test "only a terminal without a command opens as it was closed" do
+    app = CliTest::FakeApp
+    run = ->(*arguments) { Obentou::Cli.new(["--no-config", *arguments], app:).run && app.last.saved_state }
+    assert_instance_of Obentou::SavedState, run.call
+    assert_instance_of Obentou::SavedState, run.call("--font-size", "20")
+    assert_nil run.call("-e", "ls")
+    assert_nil run.call("ls")
   end
 end

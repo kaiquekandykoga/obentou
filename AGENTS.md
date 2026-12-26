@@ -21,7 +21,7 @@ The main agent plans. Sub-agents change code.
 | `terminal-engineer` | Emulation: `parser`, `terminal`, `terminal/` without graphics, `screen`, `screen/`, `command`, `line`, `reflow`, `sgr`, `width`                                                                           |
 | `graphics-engineer` | Inline images: `graphics/`, `terminal/graphics_protocols`                                                                                                                                                 |
 | `renderer-engineer` | GPU, fonts and C libraries: `gpu/`, `font/`, `native/`, `window`, `window/`, `appearance`, `platform`                                                                                                     |
-| `app-engineer`      | Program and user: `app`, `session`, `input/`, `config`, `config_watch`, `api`, `cli`, `doctor`, `theme`, `theme_switch`, `alerts`, `notifier`, `remote_control`, `shell_integration/`, `examples/`, `install.sh`, `script/` |
+| `app-engineer`      | Program and user: `app`, `session`, `input/`, `config`, `config_watch`, `api`, `cli`, `doctor`, `theme`, `theme_switch`, `alerts`, `notifier`, `remote_control`, `saved_state`, `shell_integration/`, `examples/`, `install.sh`, `script/` |
 
 They are defined in `.claude/agents/`. Tests belong to the owner of the code they test. When a change crosses a
 border, hand it off in order of dependency: emulation, graphics, renderer, application. Parts that share no files can
@@ -76,6 +76,7 @@ PTY --> Session --> Parser --> Terminal --> Screen --> RowBuilder --> Renderer -
   and the program none. The renderer draws it, and everything else over the cells, from the fields of `Gpu::View`.
 - Only the main thread touches the terminal and the window. The threads of `Session` and `RemoteControl::Server` only
   move bytes and wake it up.
+- `SavedState` is the file that lets a window open as the last one was closed. Tests give it a temporary path.
 - Scripts get `Api` and `Api::Command`, never `Terminal` or the internal `Command`. The text of a command is read from
   the screen when it is asked for, and not kept.
 

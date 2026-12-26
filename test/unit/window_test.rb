@@ -67,6 +67,123 @@ class WindowEventTest < Test::Unit::TestCase
 
   def called = @calls.map(&:first)
 
+  Geometry = Obentou::Window::Geometry
+
+  # Runs the block with a window at 10, 60 of 400x300 points, on a display of
+  # 1000x700 below a menu of 25, with a title bar of 20 and other borders of 1.
+  # The functions replace those of this SDL.
+  def with_placed_window(flags: 0, **functions)
+    place = { position: [10, 60], size: [400, 300], flags: }
+    fill = lambda do |values, *buffers|
+      buffers.zip(values) { |buffer, value| buffer.replace([value].pack("l")) }
+      0
+    end
+    fakes = {
+      get_window_flags: ->(_) { place[:flags] },
+      get_window_position: ->(_, *buffers) { fill.call(place[:position], *buffers) },
+      get_window_size: ->(_, *buffers) { fill.call(place[:size], *buffers) },
+      set_window_position: ->(_, *position) { place[:position] = position },
+      set_window_size: ->(_, *size) { place[:size] = size },
+      # The window covers the display then.
+      set_window_fullscreen: lambda do |_, mode|
+        place.update(flags: mode, position: [0, 0], size: [1000, 725])
+        0
+      end,
+      get_num_video_displays: -> { 1 },
+      get_display_usable_bounds: ->(_, bounds) { bounds.replace([0, 25, 1000, 700].pack("l4")) && 0 },
+      get_window_borders_size: ->(_, *borders) { fill.call([20, 1, 1, 1], *borders) }
+    }
+    with_fake_sdl(**fakes, **functions) do
+      yield Obentou::Window.new(width: 9, height: 9, title: "test"), place
+    end
+  end
+
+  def geometry(x, y, width, height, fullscreen: false) = Geometry.new(x:, y:, width:, height:, fullscreen:)
+
+  FULLSCREEN = Obentou::Native::Sdl::WINDOW_FULLSCREEN_DESKTOP
+  HIDDEN = Obentou::Native::Sdl::WINDOW_HIDDEN
+
+  test "tells where the window is" do
+    with_placed_window { |window| assert_equal geometry(10, 60, 400, 300), window.geometry }
+  end
+
+  test "a window in full screen remembers where it was before" do
+    with_placed_window do |window, place|
+      window.toggle_fullscreen
+      assert_equal [1000, 725], place[:size]
+      assert_equal geometry(10, 60, 400, 300, fullscreen: true), window.geometry
+      window.toggle_fullscreen
+      assert_equal geometry(0, 0, 1000, 725), window.geometry
+    end
+  end
+
+  test "a window that the system has put in full screen tells its current place" do
+    with_placed_window(flags: FULLSCREEN) do |window|
+      assert_equal geometry(10, 60, 400, 300, fullscreen: true), window.geometry
+    end
+  end
+
+  test "puts the window at a place, with its borders on the display" do
+    with_placed_window do |window|
+      window.geometry = geometry(50, 80, 500, 200)
+      assert_equal geometry(50, 80, 500, 200), window.geometry
+      window.geometry = geometry(-10, 0, 3000, 3000)
+      assert_equal geometry(1, 45, 998, 679), window.geometry
+    end
+  end
+
+  test "puts the window in full screen, and remembers the place that it was given" do
+    with_placed_window do |window, place|
+      2.times do
+        window.geometry = geometry(50, 80, 500, 200, fullscreen: true)
+        assert_equal FULLSCREEN, place[:flags]
+        assert_equal geometry(50, 80, 500, 200, fullscreen: true), window.geometry
+      end
+    end
+  end
+
+  test "leaves full screen for a place without it" do
+    with_placed_window(flags: FULLSCREEN) do |window, place|
+      window.geometry = geometry(50, 80, 500, 200)
+      assert_equal 0, place[:flags]
+    end
+  end
+
+  test "never puts a hidden window in full screen" do
+    with_placed_window(flags: HIDDEN) do |window, place|
+      window.geometry = geometry(50, 80, 500, 200, fullscreen: true)
+      assert_equal HIDDEN, place[:flags]
+      assert_equal geometry(50, 80, 500, 200), window.geometry
+    end
+  end
+
+  test "places the window without borders when the system does not know them" do
+    with_platform(:linux) do
+      with_placed_window(get_window_borders_size: ->(*) { -1 }) do |window|
+        window.geometry = geometry(-10, 0, 500, 200)
+        assert_equal geometry(0, 25, 500, 200), window.geometry
+      end
+    end
+  end
+
+  test "leaves room for the title bar of macOS, which the system does not tell" do
+    with_platform(:macos) do
+      with_placed_window(get_window_borders_size: ->(*) { -1 }) do |window|
+        window.geometry = geometry(-10, 0, 500, 200)
+        assert_equal geometry(0, 53, 500, 200), window.geometry
+      end
+    end
+  end
+
+  data("no number of displays" => { get_num_video_displays: -> { -1 } },
+       "no bounds" => { get_display_usable_bounds: ->(*) { -1 } })
+  test "only changes the size when the system does not know its displays" do |functions|
+    with_placed_window(**functions) do |window|
+      window.geometry = geometry(5000, 5000, 500, 200)
+      assert_equal geometry(10, 60, 500, 200), window.geometry
+    end
+  end
+
   def with_platform(name)
     platform = Obentou::Platform
     original = platform.current

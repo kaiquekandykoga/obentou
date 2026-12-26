@@ -4,6 +4,7 @@ require "etc"
 require "fiddle"
 require "io/console"
 require "pty"
+require_relative "session/working_directory"
 
 module Obentou
   # A program that runs on a pseudo terminal. Two threads move the bytes, so
@@ -108,6 +109,10 @@ module Obentou
     rescue IOError
       false # The program has just ended.
     end
+
+    # The current directory of the program, or nil when it has ended or the system
+    # does not tell.
+    def directory = (WorkingDirectory.of(@pid) if !@closed && @waiter.alive?)
 
     # Returns nil when the program still runs, and 128 more than the signal when
     # one ended it, as shells do. The end of its output is noticed a little

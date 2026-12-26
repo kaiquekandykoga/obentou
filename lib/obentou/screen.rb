@@ -6,6 +6,7 @@ require_relative "screen/following"
 require_relative "screen/image_cutting"
 require_relative "screen/last_character"
 require_relative "screen/linefeeds"
+require_relative "screen/page"
 require_relative "screen/renewal"
 require_relative "screen/repetition"
 
@@ -253,6 +254,15 @@ module Obentou
       @history.clear
       @scroll_offset = 0
       drop_lost_marks
+    end
+
+    # Takes over the text and the cursor of a screen of the same size, whose lines
+    # have to belong to this one from now on.
+    def show_page(page)
+      @history = page.history
+      @lines = page.lines
+      @base = page.base
+      place(*page.position)
     end
 
     # -- Viewport ----------------------------------------------------------
