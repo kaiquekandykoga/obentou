@@ -57,6 +57,8 @@ bin/obentou doctor
 bundle exec rake release:minor                          # publishes a version: only when the user asks for it
 ```
 
+A new version in `lib/obentou/version.rb` is published as soon as it reaches `master`, so change it only for a release.
+
 ## Architecture
 
 ```

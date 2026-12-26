@@ -1,26 +1,57 @@
 name: Release
 
+# Publishes the version of the program as soon as a push to master brings one that has no release yet.
+# The tag is made here and not pushed by hand: a tag from a workflow would not start another workflow.
 on:
   push:
-    tags: ["v*"]
+    branches: [master]
 
 permissions:
   contents: read
 
+# One at a time, so that two quick pushes do not publish the same version.
+concurrency:
+  group: release
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      unreleased: ${{ steps.version.outputs.unreleased }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        name: Find a version without a release
+        run: |
+          version=$(sed -nE 's/^  VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' lib/obentou/version.rb)
+          if [ -z "$version" ]; then
+            echo "lib/obentou/version.rb has no version like 1.2.3" >&2
+            exit 1
+          fi
+          released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "v$version" <<< "$released"; then
+            echo "obentou $version is released already"
+          else
+            echo "unreleased=$version" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
+    needs: version
+    if: needs.version.outputs.unreleased
     uses: ./.github/workflows/test.yml
 
   publish:
-    needs: test
+    needs: [version, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.unreleased }}
     steps:
-      - uses: actions/checkout@v7
-      - name: Check that the tag is the version of the program
-        run: grep -qxF "  VERSION = \"${GITHUB_REF_NAME#v}\"" lib/obentou/version.rb
-      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "obentou ${GITHUB_REF_NAME#v}"
+      - run: gh release create "v$VERSION" --target "$GITHUB_SHA" --generate-notes --title "obentou $VERSION"

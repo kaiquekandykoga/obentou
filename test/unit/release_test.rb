@@ -7,7 +7,7 @@ require "stringio"
 require "tmpdir"
 require_relative "../../script/release"
 
-# Releases a small repository in a temporary directory to a local origin.
+# Bumps the version of a small repository in a temporary directory and pushes it to a local origin.
 class ReleaseTest < Test::Unit::TestCase
   # Neither the settings of the user nor a surrounding git command may reach the repositories of the test.
   GIT_ENVIRONMENT = {
@@ -45,15 +45,7 @@ class ReleaseTest < Test::Unit::TestCase
     assert_equal "Release #{version}", git("log", "-1", "--format=%B")
     assert_equal [LOCK_FILE, VERSION_FILE], git("diff", "--name-only", "HEAD~1", "HEAD").lines(chomp: true)
     assert_empty git("status", "--porcelain")
-    assert_released version
-  end
-
-  test "releases the current version without a commit" do
-    head = git("rev-parse", "HEAD")
-    release(:current)
-    assert_equal head, git("rev-parse", "HEAD")
-    assert_equal version_file("1.2.3"), read(VERSION_FILE)
-    assert_released "1.2.3"
+    assert_pushed version
   end
 
   test "runs the checks before it changes anything" do
@@ -90,13 +82,13 @@ class ReleaseTest < Test::Unit::TestCase
     assert_equal version_file("1.2.3"), read(VERSION_FILE)
   end
 
-  data("a bump" => [:patch, "v1.2.4", "commit and the tag"], "the current version" => [:current, "v1.2.3", "The tag"])
-  test "says how to repeat a failed push" do |(level, tag, what)|
+  test "says how to repeat a failed push" do
     git("remote", "set-url", "--push", "origin", "#{@directory}/missing.git")
-    error = assert_raise(Release::Error) { release(level) }
-    assert_include error.message, what
-    assert_include error.message, "git push --atomic origin master #{tag}"
-    assert_equal tag, git("tag", "--list")
+    error = assert_raise(Release::Error) { release(:patch) }
+    assert_include error.message, "The commit exists only here"
+    assert_match(/Try again with: git push origin master\z/, error.message)
+    assert_equal "Release 1.2.4", git("log", "-1", "--format=%B")
+    assert_empty git("tag", "--list")
     assert_empty @output.string
   end
 
@@ -165,14 +157,13 @@ class ReleaseTest < Test::Unit::TestCase
     assert_empty @output.string
   end
 
-  def assert_released(version)
-    tag = "v#{version}"
-    assert_equal "tag", git("cat-file", "-t", tag)
-    assert_equal "obentou #{version}", git("tag", "--list", "--format=%(contents)", tag)
-    assert_equal git("rev-parse", "HEAD"), git("rev-parse", "#{tag}^{commit}")
+  # The workflow on GitHub makes the tag, after its tests.
+  def assert_pushed(version)
     assert_equal git("rev-parse", "HEAD"), git("rev-parse", "master", root: @origin)
-    assert_equal git("rev-parse", tag), git("rev-parse", tag, root: @origin)
-    assert_include @output.string, version
+    assert_empty git("tag", "--list")
+    assert_empty git("tag", "--list", root: @origin)
+    assert_include @output.string, "Pushed obentou #{version}"
+    assert_not_include @output.string, "Released"
   end
 
   def version_file(version)

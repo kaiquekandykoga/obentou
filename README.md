@@ -292,13 +292,14 @@ Integration tests draw in a hidden window and check the pixels. They are skipped
 
 ### Releases
 
-On a clean `master` that is pushed, one command runs the tests, raises the version, commits, tags and pushes. GitHub
-tests the tag again and then publishes the release.
+On a clean `master` that is pushed, one command runs the tests, raises the version, commits and pushes:
 
 ```sh
 bundle exec rake release:patch      # 0.1.0 to 0.1.1; or release:minor, release:major
-bundle exec rake release:current    # the version as it is, for the first release
 ```
+
+GitHub does the rest. Whenever `master` has a version without a release, it runs the tests. When they pass, it makes the
+tag and publishes the release.
 
 ## License
 

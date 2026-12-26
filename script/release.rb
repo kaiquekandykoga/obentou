@@ -2,7 +2,8 @@
 
 require "open3"
 
-# Bumps the version, then commits, tags and pushes it. A GitHub workflow publishes the release from the tag.
+# Bumps the version, then commits and pushes it. A GitHub workflow tests every version on master that has no release
+# yet, and then makes its tag and publishes it.
 class Release
   class Error < StandardError; end
 
@@ -25,13 +26,6 @@ class Release
   def minor = bump { |major, minor, _| [major, minor + 1, 0] }
   def major = bump { |major, _, _| [major + 1, 0, 0] }
 
-  def current
-    version = current_version
-    check(version)
-    tag(version)
-    push(version, "The tag exists")
-  end
-
   private
 
   def bump
@@ -40,8 +34,7 @@ class Release
     check(new)
     write(old, new)
     git("commit", "--quiet", "-m", "Release #{new}", "--", *VERSION_LINES.keys)
-    tag(new)
-    push(new, "The commit and the tag exist")
+    push(new)
   end
 
   def current_version
@@ -78,16 +71,11 @@ class Release
     end
   end
 
-  def tag(version)
-    git("tag", "-a", "v#{version}", "-m", "obentou #{version}")
-  end
-
-  def push(version, what_exists)
-    command = ["push", "--atomic", "origin", "master", "v#{version}"]
-    git(*command)
-    @output.puts "Released obentou #{version}: GitHub publishes it from the tag v#{version}"
+  def push(version)
+    git("push", "origin", "master")
+    @output.puts "Pushed obentou #{version}: GitHub tests and publishes it"
   rescue Error => e
-    raise Error, "#{e.message}\n#{what_exists} only here. Try again with: git #{command.join(" ")}"
+    raise Error, "#{e.message}\nThe commit exists only here. Try again with: git push origin master"
   end
 
   def git(*arguments)
