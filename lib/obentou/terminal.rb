@@ -168,7 +168,7 @@ module Obentou
         @screen.write(codes, @style, insert:)
         @tail = @last_char = codes.last
       else
-        text.each_grapheme_cluster { |cluster| print_cluster(cluster, insert) }
+        Width.each_cluster(text) { |cluster| print_cluster(cluster, insert) }
       end
     end
 
@@ -263,6 +263,8 @@ module Obentou
     def continue_cluster(text, insert)
       tail = @tail.is_a?(Integer) ? @tail.chr(Encoding::UTF_8) : @tail
       cluster = (tail + text)[/\A\X/]
+      lone = Width.lone_skin_tone(cluster, tail.length)
+      cluster = cluster[0, lone] if lone
       added = cluster.length - tail.length
       return text unless added.positive?
 

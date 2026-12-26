@@ -100,6 +100,19 @@ class LinkFinderTest < Test::Unit::TestCase
     assert_equal "http://[::1]:80/", link_at("see http://[::1]:80/.", 6)
   end
 
+  test "an address whose scheme only ends in ftp is no link" do
+    ["sftp://a.b/c", "TFTP://a.b/c", "x+ftp://a.b/c", "(sftp://a.b/c)"].each do |text|
+      assert_nil link_at(text, 9), text
+    end
+    assert_equal "ftp://a.b/c", link_at("弁ftp://a.b/c", 9)
+    assert_equal "ftp://a.b/c", link_at("(ftp://a.b/c)", 9)
+  end
+
+  data("git" => "git+https://a.b/c", "a page" => "view-source:https://a.b/c", "a word" => "urlhttps://a.b/c")
+  test "finds the address of a page after" do |text|
+    assert_equal "https://a.b/c", link_at(text, 15)
+  end
+
   data(
     "a picture that is a link" => ["[![img](https://a.b/i.png)](https://c.d/e)", %w[https://a.b/i.png https://c.d/e]],
     "a list" => ["[a](https://a.b/c_(d)),[b](ftp://c.d/é),{https://e.f}", %w[https://a.b/c_(d) ftp://c.d/é https://e.f]],
@@ -140,7 +153,7 @@ class LinkFinderTest < Test::Unit::TestCase
   # The time limit is far above what it needs, for slow computers.
   test "a long line of addresses takes no long time" do
     ["https://a)(", "https://é)(", "https://a", ")(", "https://a)", "(https://a", ",https://a", "|https://", ",https",
-     ",", ",https://a(b", "(https://a),", "a'", "a's", "'https://a"].each do |part|
+     ",", ",https://a(b", "(https://a),", "a'", "a's", "'https://a", "s", "sftp://", "(ftp://"].each do |part|
       text = "https://a#{part * 20_000}(https://b"
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       Obentou::Input::LinkFinder.each_address(text) { nil }

@@ -191,6 +191,7 @@ class LocatorTest < Test::Unit::TestCase
     end
 
     def draws_emoji?(_source) = true
+    def families_of(_source) = "Semi-Bold: a b\\c"
   end
 
   test "escapes what has a meaning in a fontconfig pattern" do
@@ -210,5 +211,53 @@ class LocatorTest < Test::Unit::TestCase
     locator = RecordingFontconfig.new(platform: :linux)
     locator.emoji
     assert_equal "Noto Color Emoji:lang=und-zsye", locator.patterns.last
+  end
+
+  # Answers every name, as fontconfig does: with the default font when nobody has the name.
+  class FakeSubstitutes < Obentou::Font::Locator
+    FAMILIES = { "sans.ttf" => ["Demo Sans"], "mono.ttf" => ["Demo Mono"], "nimbus.ttf" => ["Nimbus Sans"],
+                 "zen.ttc" => ["Zen Hei", "正黑"] }.freeze
+    ALIASES = { "monospace" => "mono.ttf", "helvetica" => "nimbus.ttf" }.freeze
+
+    attr_reader :calls
+
+    def initialize = super(platform: :linux)
+
+    def fontconfig(pattern)
+      @calls = @calls.to_i + 1
+      files = pattern.sub(/:.*/, "").split(",").filter_map { |name| file_of(name.strip.downcase) }
+      [Obentou::Font::Source.new(path: files.first || "sans.ttf", index: 0)]
+    end
+
+    def file_of(name)
+      ALIASES[name] || FAMILIES.find { |_, names| names.any? { |other| other.downcase == name } }&.first
+    end
+
+    # The output of a program has the encoding of the locale.
+    def families_of(source) = FAMILIES.fetch(source.path).join(",").force_encoding(Encoding::US_ASCII)
+  end
+
+  data("name" => "No Font", "list" => "No Font, Odd One", "nothing" => "", "comma" => ",")
+  test "does not take the substitute of fontconfig for a font that is not installed" do |name|
+    error = assert_raise(Obentou::Font::NotFound) { FakeSubstitutes.new.family(name) }
+    assert_equal "font not found: #{name}", error.message
+  end
+
+  data("name" => ["Demo Mono", "mono.ttf"], "other case" => ["demo MONO", "mono.ttf"],
+       "default font" => ["Demo Sans", "sans.ttf"], "localized" => ["正黑", "zen.ttc"],
+       "list" => ["No Font, Demo Mono", "mono.ttf"], "default font in a list" => ["No Font,Demo Sans", "sans.ttf"],
+       "alias" => ["Helvetica", "nimbus.ttf"], "alias in a list" => ["No Font, Helvetica", "nimbus.ttf"],
+       "monospace" => ["monospace", "mono.ttf"], "sans-serif" => ["sans-serif", "sans.ttf"],
+       "sans" => ["Sans", "sans.ttf"], "system-ui" => ["system-ui", "sans.ttf"],
+       "generic in a list" => ["No Font, sans-serif", "sans.ttf"])
+  test "takes what fontconfig finds for a name that it knows" do |(name, file)|
+    assert_equal file, FakeSubstitutes.new.family(name).first.path
+  end
+
+  data("own name" => ["Demo Mono", 0], "generic name" => ["monospace", 0], "alias" => ["Helvetica", 1])
+  test "asks fontconfig about substitutes only when the family has another name" do |(name, more)|
+    locator = FakeSubstitutes.new
+    locator.family(name)
+    assert_equal 5 + more, locator.calls # One for each style, and one to see that fontconfig is there.
   end
 end

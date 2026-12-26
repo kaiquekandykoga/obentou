@@ -7,6 +7,7 @@ require_relative "screen/image_cutting"
 require_relative "screen/last_character"
 require_relative "screen/linefeeds"
 require_relative "screen/renewal"
+require_relative "screen/repetition"
 
 module Obentou
   # The grid of cells, its cursor, its scrollback history and the images on it.
@@ -18,6 +19,7 @@ module Obentou
     include LastCharacter
     include Linefeeds
     include Renewal
+    include Repetition
 
     # An image after text that fills its last row belongs into the next one, and
     # that row has to exist. So where images follow a text, a blank counts as text
@@ -70,7 +72,7 @@ module Obentou
       @lines = Array.new(rows) { Line.new(cols) }
       @placements = []
       @commands = []
-      @follower = @image_index = nil
+      @follower = @image_index = @full_row = nil
       @x = @y = @base = @scroll_offset = 0
       @autowrap = true
       @at_end = false
@@ -109,7 +111,7 @@ module Obentou
       if @x + width > @cols
         return @last_x = nil if width > @cols || !room_at_end?(width)
 
-        @autowrap ? wrap(style, gap: @lines[@y].chars[-1] == Line::BLANK) : @x = @cols - width
+        @autowrap ? wrap(style, gap: gap_at_end?) : @x = @cols - width
       end
       line = @lines[@y]
       remember_edge(line, 1, insert) if width == 1 && @x == @cols - 1
@@ -118,20 +120,6 @@ module Obentou
       line.put(@x, char, width, style)
       @last_x = @x
       advance(width)
-    end
-
-    # Writes a character many times, and as many of them at once as fit in a row:
-    # a few bytes can ask for some screens full.
-    def repeat(char, width, count, style, insert: false)
-      return write([char] * count, style, insert:) if width == 1
-
-      while count.positive?
-        fitting = [count, (@cols - next_x) / width].min
-        if fitting > 1 then write_wide(char, fitting, style, insert)
-        else put(char, width, style, insert:)
-        end
-        count -= [fitting, 1].max
-      end
     end
 
     def autowrap=(enabled)
@@ -200,14 +188,14 @@ module Obentou
       @bottom = bottom
     end
 
-    def scroll_up(count, style, from: @top)
+    # The new lines at the bottom are +blank+ and copies of it.
+    def scroll_up(count, style, from: @top, blank: Line.new(@cols, style))
       count = count.clamp(0, @bottom - from + 1)
       return if count.zero?
 
       from.zero? ? scroll_into_history(count) : move_marks(from, -count)
       unwrap_above(from) unless from.zero?
       @lines[@bottom].unwrap
-      blank = Line.new(@cols, style)
       count.times do |index|
         line = @lines.delete_at(from)
         push_history(line) if from.zero?
@@ -222,10 +210,8 @@ module Obentou
 
       move_marks(from, count)
       unwrap_above(from)
-      count.times do
-        @lines.delete_at(@bottom)
-        @lines.insert(from, Line.new(@cols, style))
-      end
+      lost = @lines.slice!(@bottom - count + 1, count)
+      @lines.insert(from, *renew_lines(lost, Line::BLANK, style))
       @lines[@bottom].unwrap
     end
 
@@ -244,10 +230,8 @@ module Obentou
       move_marks(@y, -count)
       unwrap_above(@y)
       @lines[@bottom].unwrap
-      count.times do
-        @lines.delete_at(@y)
-        @lines.insert(@bottom, Line.new(@cols, style))
-      end
+      lost = @lines.slice!(@y, count)
+      @lines.insert(@bottom - count + 1, *renew_lines(lost, Line::BLANK, style))
       carriage_return
     end
 
@@ -311,15 +295,8 @@ module Obentou
 
     private
 
-    # Writes a wide character +count+ times into the rest of a row, where it fits.
-    def write_wide(char, count, style, insert)
-      cells = count * 2
-      cut_images(@x, cells) unless @placements.empty?
-      line = @lines[@y]
-      line.insert(@x, cells, style.erased) if insert
-      line.write(@x, [char, Line::SPACER] * count, style)
-      advance(cells)
-    end
+    # Whether a wide character that goes to the next row leaves an empty cell.
+    def gap_at_end? = !@at_end && @lines[@y].chars[-1] == Line::BLANK
 
     # Without automatic wrapping, the rest of a text goes into the last column.
     def replace_last(codes, style, insert)

@@ -105,4 +105,35 @@ class TerminalChunksTest < Test::Unit::TestCase
       assert_equal [expected, 0], cursor(terminal)
     end
   end
+
+  data(
+    "a space" => ["a 🏽b", ["a", " ", "🏽", nil, "b"]],
+    "a letter" => ["a🏽b", ["a", "🏽", nil, "b"]],
+    "an emoji that has none" => ["🍱🏽b", ["🍱", nil, "🏽", nil, "b"]],
+    "another skin tone" => ["👩🏽🏻b", ["👩🏽", nil, "🏻", nil, "b"]],
+    "nothing" => ["🏽b", ["🏽", nil, "b"]],
+    "a character that can have one" => ["👩🏽b", ["👩🏽", nil, "b"]],
+    "one with emoji presentation" => ["\u261D\uFE0F🏽b", ["\u261D\uFE0F🏽", nil, "b"]],
+    "one in a sequence" => ["👨🏽\u200D💻b", ["👨🏽\u200D💻", nil, "b"]],
+    "a joiner that follows it" => ["❤🏽\u200D💻b", ["❤", "🏽\u200D", nil, "💻", nil, "b"]]
+  )
+  test "a skin tone has the cells that programs count after" do |(text, expected)|
+    cells = expected.map { |char| char.nil? ? Obentou::Line::SPACER : char }
+    (0..text.length).map { |cut| [text[0, cut], text[cut..]] }.push(text.chars, text.b.chars).each do |chunks|
+      terminal = build_terminal
+      chunks.each { |chunk| terminal.feed(chunk) }
+      chars = terminal.screen.lines[0].chars.first(cells.size)
+      assert_equal(cells, chars.map { |char| char.is_a?(Integer) && char.positive? ? char.chr("UTF-8") : char })
+      assert_equal [cells.size, 0], cursor(terminal)
+    end
+  end
+
+  test "text with skin tones gives the same cells in any pieces" do
+    characters = [" ", "弁", "👩", "❤", "\u261D", "\u200D", "\uFE0F", "\u0301", "\u0600", "🏽", "🏻", "🇧"]
+    300.times do |seed|
+      random = Random.new(seed)
+      chunks = Array.new(random.rand(2..12)) { characters.sample(random:) }
+      assert_same_grid(chunks, before: MODES.sample(random:), cols: random.rand(2..9), rows: 3)
+    end
+  end
 end

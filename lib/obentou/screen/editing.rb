@@ -69,10 +69,7 @@ module Obentou
 
       # The alignment test (DECALN) shows the letter E everywhere.
       def fill(code)
-        @lines.each do |line|
-          line.write(0, [code] * @cols, Style::DEFAULT)
-          line.unwrap
-        end
+        @lines = renew_lines(@lines, code, Style::DEFAULT)
         unwrap_above(0)
         erase_commands(0, @rows - 1) if @last_command
         erase_images(0...@rows, kitty: false)

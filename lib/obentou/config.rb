@@ -90,7 +90,7 @@ module Obentou
       # Ruby does not list a file that failed among those it has loaded.
       def files_to_correct(error, path)
         # A symbolic link has one name for Ruby, and another one in truth.
-        failed = error.backtrace_locations.to_a.flat_map { |frame| [frame.path, frame.absolute_path] }
+        failed = frames_of(error).flat_map { |frame| [frame.path, frame.absolute_path] }
         # The name of a file that is missing has no extension.
         failed.push(error.path, "#{error.path}.rb") if error.is_a?(LoadError) || error.is_a?(SyntaxError)
         parts_of(File.expand_path(path), files | @parts.to_a | failed.compact)
@@ -100,12 +100,20 @@ module Obentou
 
       def location(error, path)
         file = File.realpath(File.expand_path(path))
-        frames = error.backtrace_locations.to_a
+        frames = frames_of(error)
         parts = parts_of(file, frames.filter_map(&:absolute_path).uniq)
         line = frames.find { |frame| parts.include?(frame.absolute_path) } or return path
         "#{line.absolute_path == file ? path : line.absolute_path}:#{line.lineno}"
       rescue SystemCallError, ArgumentError # There is no such file.
         path
+      end
+
+      # Where the configuration was when the error came. What has started this
+      # program can be in a directory below the configuration too.
+      def frames_of(error)
+        error.backtrace_locations.to_a.take_while do |frame|
+          frame.path != __FILE__ || frame.base_label != "load_file"
+        end
       end
 
       # The +files+ that are the configuration +file+ or below its directory.

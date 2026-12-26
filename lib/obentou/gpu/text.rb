@@ -39,7 +39,7 @@ module Obentou
         cut = part.bytesize < text.bytesize
         clusters = []
         size = 0
-        clean(part).each_grapheme_cluster do |cluster|
+        Width.each_cluster(clean(part)) do |cluster|
           width = Width.of(cluster)
           break cut = true if size + width > room
 
@@ -57,7 +57,7 @@ module Obentou
       # the user writes.
       def preedit(text, column, cols, foreground: @palette.foreground, background: @palette.background,
                   line: @palette.cursor)
-        clusters = clean(text).each_grapheme_cluster.to_a
+        clusters = Width.each_cluster(clean(text)).to_a
         room = cols - clusters.sum { |cluster| Width.of(cluster) }
         room += Width.of(clusters.shift) while room.negative?
         column = column.clamp(0, room)

@@ -110,7 +110,7 @@ class HintsTest < Test::Unit::TestCase
     "a network" => ["fe80::ab1/64", %w[fe80::ab1]],
     "a zone" => ["fe80::1%lo0 fe80::2%eth0.100.", %w[fe80::1%lo0 fe80::2%eth0.100]],
     "a port" => ["[::1]:8080 [fe80::1%en0]:22,", %w[[::1]:8080 [fe80::1%en0]:22]],
-    "brackets" => ["[::1] (::2)", %w[::1 ::2]],
+    "brackets" => ["[::1] (::2)", %w[::1 ::2]], "every address" => ["[::]:80 [::] ::", %w[[::]:80]],
     "a long one" => ["2001:DB8:0:0:8:800:200C:417A", %w[2001:DB8:0:0:8:800:200C:417A]],
     "an old one in it" => ["::ffff:192.0.2.1 64:ff9b::1.2.3.4", %w[::ffff:192.0.2.1 64:ff9b::1.2.3.4]],
     "before a colon" => ["ping: fe80::1: no", %w[fe80::1]], "the end" => ["2001:db8::", %w[2001:db8::]],

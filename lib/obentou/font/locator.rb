@@ -20,7 +20,12 @@ module Obentou
       }.freeze
       # Styles that are only taken for a missing character when no plain font has it.
       STYLED_FILE = /bold|italic|oblique/i
-      FONTCONFIG_FORMAT = '%{file}\n%{index}\n' # rubocop:disable Style/FormatStringToken
+      FONTCONFIG_FORMAT = '%{file}\n%{index}\n%{family}\n' # rubocop:disable Style/FormatStringToken
+      # Names that stand for a kind of font: whatever fontconfig finds for them is right.
+      GENERIC_NAMES = %w[monospace mono sansserif sans serif cursive fantasy fangsong math emoji systemui uimonospace
+                         uisansserif uiserif uirounded].freeze
+      # Fontconfig answers this name with the font that it takes for every unknown one.
+      UNKNOWN_FAMILY = "obentou no such font"
       EXTENSIONS = %w[ttf otf ttc otc].freeze
       EMOJI_FAMILIES = { macos: "Apple Color Emoji", linux: "Noto Color Emoji", bsd: "Noto Color Emoji" }.freeze
       GRINNING_FACE = 0x1F600
@@ -93,20 +98,37 @@ module Obentou
         output, status = Open3.capture2("fc-match", "-f", FONTCONFIG_FORMAT, *, err: File::NULL)
         return [] unless status.success?
 
-        sources = output.lines(chomp: true).each_slice(2).map { |path, index| Source.new(path:, index: index.to_i) }
+        sources = output.lines(chomp: true).each_slice(3).map do |path, index, families|
+          Source.new(path:, index: index.to_i).tap { |source| (@families ||= {})[source] = families }
+        end
         sources.select { |source| File.file?(source.path) }
       rescue SystemCallError
         [] # fontconfig is not installed.
       end
 
+      # The names that fontconfig told for the family of a font, in every language, with commas between them.
+      def families_of(source) = @families&.fetch(source, nil).to_s
+
       # Instead of a missing style, fontconfig gives the closest one that is there.
-      def match_family(name)
-        name = name.gsub(PATTERN_SYNTAX) { |char| "\\#{char}" }
-        regular, *styles = %w[regular bold italic bold:italic].map { |style| match("#{name}:#{style}") }
+      def match_family(names)
+        pattern = names.gsub(PATTERN_SYNTAX) { |char| "\\#{char}" }
+        regular = match("#{pattern}:regular")
+        return [] if regular.nil? || substitute?(regular, names)
+
+        styles = %w[bold italic bold:italic].map { |style| match("#{pattern}:#{style}") }
         bold, italic, both = styles.map { |source| source unless source == regular }
         # Equal to both, it is the only styled face, and so really bold italic.
         both = nil if (both == bold) ^ (both == italic)
         [regular, bold, italic, both]
+      end
+
+      # Instead of a missing family, fontconfig gives its default font. Another
+      # font with another name is an alias, such as Liberation Mono for Courier New.
+      def substitute?(source, names)
+        known, asked = [families_of(source), names].map { |list| normalize(list).split(",") }
+        return false if asked.intersect?(GENERIC_NAMES + known)
+
+        source == match("#{UNKNOWN_FAMILY}:regular")
       end
 
       # Takes a list of families too, as fontconfig does.

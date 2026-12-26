@@ -172,7 +172,7 @@ module Obentou
         view.labels.filter_map do |row, column, text, kind|
           next unless row.between?(0, rows - 1) && column < cols
 
-          quads = label(@text.clean(text).each_grapheme_cluster, column, cols, kind)
+          quads = label(Width.each_cluster(@text.clean(text)), column, cols, kind)
           [row * @fonts.cell_height, quads] if quads
         end
       end

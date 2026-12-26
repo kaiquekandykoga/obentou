@@ -111,6 +111,14 @@ module Obentou
 
       def covers?(codepoint) = glyph_index(codepoint).positive?
 
+      # Some fonts have empty glyphs for characters that they do not really have.
+      def draws?(codepoint)
+        return false unless covers?(codepoint)
+
+        bitmap = render(glyph_index(codepoint))
+        !bitmap.nil? && !bitmap.empty?
+      end
+
       # +bold+ and +italic+ imitate a style that the font does not have.
       def render(index, bold: false, italic: false)
         return unless Native::FreeType.load_glyph(@pointer, index, LOAD_FLAGS).zero?

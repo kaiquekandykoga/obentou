@@ -10,12 +10,14 @@ module Obentou
       # Japanese. Other characters can be a part of an address.
       ENDINGS = "\u2500-\u259F\u3000-\u3002\u3008-\u3011\u3014-\u301B\u301D-\u301F" \
                 "\uFF08\uFF09\uFF0C\uFF3B\uFF3D\uFF5B\uFF5D\uFF5F-\uFF64"
-      START = %r{(?:https?|ftp)://}i
+      # Not in the middle of the name of another scheme, as "sftp" and "svn+ssh".
+      WHOLE_SCHEME = /(?<![a-z0-9])(?<![a-z0-9][+.-])/i
+      START = %r{(?:https?|#{WHOLE_SCHEME}ftp)://}i
       # Those of repositories too. No browser opens them.
-      ANY_START = %r{#{START}|(?<!\p{Alnum})(?<!\p{Alnum}[+.-])(?i:(?:git\+)?ssh|git)://}
+      ANY_START = %r{#{START}|(?<!\p{Alnum})(?<!\p{Alnum}[+.-])(?i:(?:git\+)?ssh|git|sftp)://}
       # Between two addresses of a list. One without such a sign before it, as in
       # "https://a.b/?u=https://c.d", is a part of the other one.
-      JOINT = %r{[,;|](?=(?:https?|ftp|file|(?:git\+)?ssh|git)://|mailto:)}i
+      JOINT = %r{[,;|](?=(?:https?|s?ftp|file|(?:git\+)?ssh|git)://|mailto:)}i
       SIGN = /(?!#{JOINT})[^[:space:]<>"'`\\#{ENDINGS}]/
       # Inside a word, but not before the "s" that a sentence puts after an address.
       APOSTROPHE = %r{(?<=\p{Alnum})'(?=\p{Alnum})(?!s(?![_\-/%.~+=]?\p{Alnum}))}

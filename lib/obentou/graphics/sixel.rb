@@ -63,6 +63,48 @@ module Obentou
         end
       end
 
+      # The runs of one color in a row, in drawing order. A few bytes can repeat a
+      # sixel thousands of times, so this takes less time than an array of pixels
+      # until there are many of them.
+      class Runs
+        # Up to this many are kept in any row, and more in a wide one.
+        COUNT = 32
+        # At least this many pixels for each run.
+        LENGTH = 8
+
+        attr_reader :list
+
+        def initialize
+          @list = []
+          @width = 0
+        end
+
+        def ==(other) = other.is_a?(Runs) && @list == other.list
+
+        def add(x, count, color)
+          @list.push(x, count, color)
+          @width = x + count if x + count > @width
+        end
+
+        def many?
+          size = @list.size / 3
+          size > COUNT && size * LENGTH > @width
+        end
+
+        def to_pixels
+          @list.each_slice(3).with_object([]) { |(x, count, color), row| row.fill(color, x, count) }
+        end
+
+        def pack(background, pixel_width)
+          row = [background].pack("N") * (@width * pixel_width)
+          @list.each_slice(3) do |x, count, color|
+            length = count * pixel_width
+            row.bytesplice(x * pixel_width * 4, length * 4, [color].pack("N") * length)
+          end
+          row
+        end
+      end
+
       class << self
         # Returns nil when the data draws nothing.
         def decode(params, data) = new(params, data).decode
@@ -134,6 +176,8 @@ module Obentou
       end
 
       def pack_row(row)
+        return row.pack(background, @pixel_width) if row.is_a?(Runs)
+
         row = row.map { |color| color || background } unless row.all?
         row = row.flat_map { |color| [color] * @pixel_width } if @pixel_width > 1
         row.pack("N*")
@@ -200,14 +244,24 @@ module Obentou
         y = @band
         while bits.positive?
           if bits.odd?
-            row = (@rows[y] ||= [])
-            count == 1 ? row[@x] = @color : row.fill(@color, @x, count)
+            row = @rows[y]
+            if !row.is_a?(Array) then add_run(y, count)
+            elsif count > 1 then row.fill(@color, @x, count)
+            else
+              row[@x] = @color
+            end
           end
           bits >>= 1
           y += 1
         end
         @x = right
         @width = width
+      end
+
+      def add_run(y, count)
+        runs = (@rows[y] ||= Runs.new)
+        runs.add(@x, count, @color)
+        @rows[y] = runs.to_pixels if runs.many?
       end
     end
   end

@@ -126,4 +126,34 @@ class WidthTest < Test::Unit::TestCase
   test "a Hangul tone mark is as wide as a syllable" do |cluster|
     assert_equal 2, Obentou::Width.of(cluster)
   end
+
+  data(
+    "alone" => ["🏽", 2],
+    "a space" => [" 🏽", 3],
+    "a letter" => ["a🏽", 3],
+    "a wide character" => ["弁🏽", 4],
+    "an emoji that has none" => ["🍱🏽", 4],
+    "another skin tone" => ["👩🏽🏻", 4],
+    "a mark" => ["👩\u0301🏽", 4],
+    "a prepended character" => ["\u0600🏽", 2],
+    "a character that can have one" => ["👩🏽", 2],
+    "one with emoji presentation" => ["\u261D\uFE0F🏽", 2],
+    "one in a sequence" => ["👨🏽\u200D💻", 2],
+    "two in a sequence" => ["👩🏽\u200D🤝\u200D👨🏿", 2]
+  )
+  test "a skin tone belongs only to a character that can have one, here after" do |(text, expected)|
+    assert_equal expected, Obentou::Width.of(text)
+    assert_equal(expected, Obentou::Width.each_cluster(text).sum { |cluster| Obentou::Width.of(cluster) })
+  end
+
+  data(
+    "no skin tone" => ["ae\u0301弁", %W[a e\u0301 弁]],
+    "a skin tone of its own" => ["a 🏽b", ["a", " ", "🏽", "b"]],
+    "a joiner after one of its own" => ["❤🏽\u200D💻", ["❤", "🏽\u200D", "💻"]],
+    "several" => ["👩🏽🏻🏿", ["👩🏽", "🏻", "🏿"]],
+    "nothing" => ["", []]
+  )
+  test "splits text into the clusters that have cells of their own with" do |(text, expected)|
+    assert_equal expected, Obentou::Width.each_cluster(text).to_a
+  end
 end

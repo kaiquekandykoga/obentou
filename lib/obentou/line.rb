@@ -19,8 +19,9 @@ module Obentou
     private_constant :Protection, :UNPROTECTED
 
     # +changed+ is false as long as the line is like a new one in the default style.
-    # Every change sets it to true. Until the next one, it can also be a Protection:
-    # so that is forgotten in time, and writing takes no longer.
+    # Every change sets it to true. Until the next one, it can also be a Protection,
+    # or the line that this one is a copy of: so those are forgotten in time, and
+    # writing takes no longer.
     attr_reader :chars, :styles, :wrapped, :changed
     attr_accessor :cache
 
@@ -39,6 +40,16 @@ module Obentou
       super
       @chars = @chars.dup
       @styles = @styles.dup
+    end
+
+    # Returns a line that looks like +row+ and continues nowhere: this one if it was
+    # made so and has not changed since, or else a copy. +row+ must never change.
+    def renew(row)
+      return row.copy unless row.changed ? @changed.equal?(row) : !@changed
+
+      @cache = nil
+      unwrap
+      self
     end
 
     def self.from(chars, styles)
@@ -200,12 +211,23 @@ module Obentou
       join(cells.reject.with_index(from) { |_, x| @styles[x].prompt? })
     end
 
+    protected
+
+    # A copy of a new line is as good as a new one.
+    def copy
+      line = dup
+      line.copied_from(self) if @changed
+      line
+    end
+
+    def copied_from(row) = @changed = row
+
     private
 
     def protection
       return UNPROTECTED unless @changed
 
-      @changed = find_protection if @changed == true
+      @changed = find_protection unless @changed.is_a?(Protection)
       @changed
     end
 

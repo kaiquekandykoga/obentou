@@ -187,13 +187,12 @@ class FontIntegrationTest < Test::Unit::TestCase
   end
 
   test "reports a font that does not exist" do
-    omit("fontconfig always finds a substitute") unless Obentou::Platform.macos?
     assert_raise(Obentou::Font::NotFound) { Obentou::Font::Collection.new(size: 28, family: "No Such Font") }
   end
 end
 
-# Uses fonts that it writes itself, so every system gives the same pixels.
-class BitmapFontTest < Test::Unit::TestCase
+# Fonts that the tests write themselves, so every system gives the same pixels.
+module BitmapFonts
   Font = Obentou::Font
   LETTER_A = %w[FF 81 81 FF 81 81 81 81].freeze
   TEXT = (%w[81] * 8).freeze
@@ -205,24 +204,14 @@ class BitmapFontTest < Test::Unit::TestCase
     def family(_name) = [main, bold, italic, nil]
   end
 
-  # Treats texts that start with "=" as ligatures, and notes what it loads.
-  class FakeLigatures < Font::Collection
-    attr_reader :loaded
-
-    def load_ligature(text, _variant)
-      (@loaded ||= []) << text
-      [Font::Collection::NOTHING] if text.start_with?("=")
-    end
-  end
-
-  setup do
+  def setup
     @directory = Dir.mktmpdir
     Obentou::Native::FreeType.load
   rescue Obentou::Native::MissingLibrary => e
     omit(e.message)
   end
 
-  teardown do
+  def teardown
     @fonts&.close
     FileUtils.remove_entry(@directory)
   end
@@ -252,15 +241,6 @@ class BitmapFontTest < Test::Unit::TestCase
     Font::Source.new(path:, index: 0)
   end
 
-  def render(rows, **)
-    face = Font::Face.load(write_font("letters", { "A" => rows }), pixel_size: 8)
-    face.render(face.glyph_index("A".ord), **)
-  ensure
-    face&.close
-  end
-
-  def picture(bitmap) = bitmap.pixels.unpack("a#{bitmap.width}" * bitmap.height).map { |row| row.tr("\0\xFF".b, ".#") }
-
   def collection(main:, bold: nil, italic: nil, fallbacks: [], emoji: nil, type: Font::Collection, **)
     @fonts = type.new(size: 8, ligatures: false, locator: Fonts.new(main:, bold:, italic:, fallbacks:, emoji:), **)
   end
@@ -272,6 +252,55 @@ class BitmapFontTest < Test::Unit::TestCase
       pixels.tr("\0\xFF".b, "01").scan(/.{#{width}}/).map { |row| format("%02X", row.to_i(2)) }
     end
   end
+
+  # Notes how often a function of FreeType is called while the block runs.
+  def calls_of(name)
+    count = 0
+    library = Obentou::Native::FreeType
+    original = library.method(name)
+    library.define_singleton_method(name) { |*arguments| original.call(*arguments).tap { count += 1 } }
+    yield
+    count
+  ensure
+    library.define_singleton_method(name, original)
+  end
+
+  # Runs the block as on a system that has no HarfBuzz, if asked to.
+  def with_harfbuzz(available)
+    library = Obentou::Native::HarfBuzz
+    omit("HarfBuzz is not installed") if available && !library.load
+    loaded = library.load
+    library.instance_variable_set(:@loaded, available)
+    yield
+  ensure
+    library.instance_variable_set(:@loaded, loaded)
+  end
+
+  HARFBUZZ = { "with HarfBuzz" => true, "without HarfBuzz" => false }.freeze
+  MARK = (%w[18] * 8).freeze
+end
+
+class BitmapFontTest < Test::Unit::TestCase
+  include BitmapFonts
+
+  # Treats texts that start with "=" as ligatures, and notes what it loads.
+  class FakeLigatures < Font::Collection
+    attr_reader :loaded
+
+    def load_ligature(text, _variant)
+      (@loaded ||= []) << text
+      [NOTHING] if text.start_with?("=")
+    end
+  end
+
+  def render(rows, **)
+    face = Font::Face.load(write_font("letters", { "A" => rows }), pixel_size: 8)
+    face.render(face.glyph_index("A".ord), **)
+  ensure
+    face&.close
+  end
+
+  def picture(bitmap) = bitmap.pixels.unpack("a#{bitmap.width}" * bitmap.height).map { |row| row.tr("\0\xFF".b, ".#") }
 
   test "reads bitmaps with one bit per pixel" do
     bitmap = render(LETTER_A)
@@ -333,18 +362,6 @@ class BitmapFontTest < Test::Unit::TestCase
       locator.define_singleton_method(:fontconfig) { |*| [answer] }
       assert_equal expected, locator.emoji
     end
-  end
-
-  # Notes how often a function of FreeType is called while the block runs.
-  def calls_of(name)
-    count = 0
-    library = Obentou::Native::FreeType
-    original = library.method(name)
-    library.define_singleton_method(name) { |*arguments| original.call(*arguments).tap { count += 1 } }
-    yield
-    count
-  ensure
-    library.define_singleton_method(name, original)
   end
 
   test "closes a face when its use fails" do
@@ -424,20 +441,6 @@ class BitmapFontTest < Test::Unit::TestCase
     assert_equal [LETTER_A], drawn("\u261D")
     assert_equal [EMOJI], drawn("\u261D\u{1F3FD}").uniq
   end
-
-  # Runs the block as on a system that has no HarfBuzz, if asked to.
-  def with_harfbuzz(available)
-    library = Obentou::Native::HarfBuzz
-    omit("HarfBuzz is not installed") if available && !library.load
-    loaded = library.load
-    library.instance_variable_set(:@loaded, available)
-    yield
-  ensure
-    library.instance_variable_set(:@loaded, loaded)
-  end
-
-  HARFBUZZ = { "with HarfBuzz" => true, "without HarfBuzz" => false }.freeze
-  MARK = (%w[18] * 8).freeze
 
   data(HARFBUZZ)
   test "takes a character and its marks from a font that has all of them" do |available|
@@ -575,5 +578,56 @@ class BitmapFontTest < Test::Unit::TestCase
     @fonts.ligature(texts.first, 0)
     assert_equal texts.first, @fonts.loaded.last
     assert_equal texts.size + 2, @fonts.loaded.size
+  end
+end
+
+# Some fonts have empty glyphs for characters that they do not really have.
+class EmptyGlyphTest < Test::Unit::TestCase
+  include BitmapFonts
+
+  test "takes a character that a font has only as an empty glyph from the next font that draws it" do
+    main = write_font("main", { "0" => LETTER_A, "ゝ" => [] })
+    fallbacks = [write_font("empty", { "0" => EMOJI, "ゝ" => [], "ゕ" => [] }),
+                 write_font("other", { "0" => EMOJI, "ゝ" => TEXT, "ゕ" => LETTER_A })]
+    collection(main:, fallbacks:)
+    assert_equal [TEXT], drawn("ゝ")
+    assert_equal [LETTER_A], drawn("ゕ")
+    assert_not_empty drawn("ゝ", 1), "every variant"
+  end
+
+  test "takes a character that is empty in the face of a style from the regular one" do
+    collection(main: write_font("main", { "0" => LETTER_A, "x" => TEXT }),
+               italic: write_font("italic", { "0" => LETTER_A, "x" => [] }),
+               fallbacks: [write_font("other", { "x" => EMOJI })])
+    @fonts.define_singleton_method(:imitation) { |*| {} }
+    assert_equal [TEXT], drawn("x", 2)
+  end
+
+  data("space" => " ", "wide space" => "\u3000", "joiner" => "\u200D", "braille" => "\u2800", "filler" => "\u3164",
+       "control" => "\u0085", "unassigned" => "\u0378")
+  test "a character that is blank by itself stays blank" do |char|
+    collection(main: write_font("main", { "0" => LETTER_A, char => [] }),
+               fallbacks: [write_font("other", { "0" => EMOJI, char => TEXT })])
+    assert_empty drawn(char)
+    assert_equal 1, @fonts.instance_variable_get(:@faces).size, "opens no other font"
+  end
+
+  test "a character that every font has empty stays empty" do
+    collection(main: write_font("main", { "0" => LETTER_A, "x" => [] }),
+               fallbacks: [write_font("other", { "0" => EMOJI, "x" => [] })])
+    assert_empty drawn("x")
+  end
+
+  test "renders a character of the main font once" do
+    collection(main: write_font("main", { "0" => LETTER_A, "x" => TEXT }))
+    assert_equal(1, calls_of(:render_glyph) { @fonts.glyphs("x".ord, 0) })
+  end
+
+  data(HARFBUZZ)
+  test "takes a character with marks from another font when its own glyph is empty" do |available|
+    main = write_font("main", { "0" => LETTER_A, "a" => [], "\u20D0" => MARK })
+    collection(main:, fallbacks: [write_font("letter", { "0" => EMOJI, "a" => LETTER_A }),
+                                  write_font("all", { "0" => EMOJI, "a" => TEXT, "\u20D0" => MARK })])
+    with_harfbuzz(available) { assert_equal [TEXT, MARK], drawn("a\u20D0") }
   end
 end

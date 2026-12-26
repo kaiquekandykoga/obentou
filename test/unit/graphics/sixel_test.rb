@@ -222,4 +222,22 @@ class SixelTest < Test::Unit::TestCase
     image = decode(data)
     assert_operator memory(image), :<, (image.bytesize * 1.5) + 10_000
   end
+
+  # A repeat of a few bytes paints thousands of pixels, and output can be full of such images.
+  data("one" => "!9999~", "after a gap" => "?!9999~", "short ones around it" => "~!9999~~",
+       "narrow and wide" => "@$!9999~", "over each other" => "!9999~$#1!9999N", "side by side" => "!5000~#1!5000N")
+  test "the time for repeats follows the bytes and not the pixels" do |data|
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    (65_536 / (data.bytesize + 5)).times { decode(data) }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1
+  end
+
+  data("one" => "!40~", "over all of another one" => "!30~$#1!40N", "over a part" => "!40~$?#1!9N$!35?#2!9@",
+       "after gaps" => "!5?!40~!5?#1!40N", "with wide pixels" => "\"1;3;40;6!9?!20~#1!20N$#2~@A",
+       "many short ones" => "!90~$#{"#1~#2N?" * 30}", "one after many short ones" => "#{"#1~#2N?" * 30}$#1!50F")
+  test "repeats draw the same as single sixels" do |data|
+    data = "#{COLORS}#1#{data}"
+    singles = data.gsub(/!(\d+)(.)/) { Regexp.last_match(2) * Regexp.last_match(1).to_i }
+    ["0;1", "0;0"].each { |params| assert_equal decode(singles, params).pixels, decode(data, params).pixels }
+  end
 end

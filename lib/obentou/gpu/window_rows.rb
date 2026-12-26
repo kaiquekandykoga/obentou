@@ -113,7 +113,7 @@ module Obentou
 
       def bar(view, cols, index)
         text, cursor = view.bar
-        clusters = @text.clean(text).each_grapheme_cluster.to_a
+        clusters = Width.each_cluster(@text.clean(text)).to_a
         size = clusters.sum { |cluster| Width.of(cluster) }
         cursor ||= size if view.preedit
         start = -hidden_columns(size, cursor&.clamp(0, size), view.preedit, cols)
@@ -133,7 +133,7 @@ module Obentou
       def hidden_columns(size, cursor, preedit, cols)
         return [size - cols, 0].max unless cursor
 
-        room = preedit ? preedit.each_grapheme_cluster.sum { |cluster| Width.of(cluster) } : 1
+        room = preedit ? Width.each_cluster(preedit).sum { |cluster| Width.of(cluster) } : 1
         ([size, cursor + room].max - cols).clamp(0, cursor)
       end
 

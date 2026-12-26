@@ -159,6 +159,82 @@ class HintsPathsTest < Test::Unit::TestCase
     assert_paths paths, text
   end
 
+  data(
+    "sftp" => ["(sftp://a.b/c), sftp://u@h:2/x.", ["sftp://a.b/c", "sftp://u@h:2/x"]],
+    "a list" => ["sftp://a/b,sftp://c/d", ["sftp://a/b", "sftp://c/d"]], "others" => ["tftp://a.b/c x+ftp://a.b/c", []]
+  )
+  test "an address whose scheme ends in ftp is no link:" do |(text, paths)|
+    assert_paths paths, text
+  end
+
+  data(
+    "a password" => ["postgres://u:p@h/db postgres://u:p@h:5432/db", []],
+    "signs in a password" => ["postgres://u:p,q(r|s]t@h/db", []],
+    "two schemes" => ["jdbc:mysql://h:3306/db?x=y", []],
+    "a query" => ["mongodb+srv://u:p@c.d/x?y=z&a=/b/c#d/e", []], "some hosts" => ["mongodb://u:p@h:1,i.j:2,k:3/db", []],
+    "no path before" => ["redis://localhost:6379/0 s3://bucket/key", []], "a semicolon" => ["x://h:1;a=b/c;d=/e", []],
+    "brackets" => ["x://{u}:{p}@h/a (x://u:p@h/[b]/c) x://<u>:<p-w>@h/d", []],
+    "a directory" => ["b/x://u:p@h/db", ["b/x"]],
+    "neighbours" => ['{"a":"x://u:p@h/b","c":"/d/e"} x://u:p@h/b,/f/g x://u:p@h/b h/i', ["/d/e", "/f/g", "h/i"]],
+    "Markdown" => ["[a](x://u:p@h/b)[c](d/e) |x://u:p@h/b|f/g|", ["d/e", "f/g"]], "no scheme" => ["a//b", []]
+  )
+  test "finds no path in an address with an unknown scheme:" do |(text, paths)|
+    assert_paths paths, text
+  end
+
+  test "finds computers, hashes and links in an address with an unknown scheme" do
+    assert_equal [[:ip, "10.0.0.1:80"]], found("x://u:p@10.0.0.1:80/db")
+    assert_equal [[:ip, "[::1]:80"], [:hash, "7e2562d5e"]], found("x://[::1]:80/db x://h/7e2562d5e")
+    assert_equal [[:link, "https://c.d/7e2562d5e"]], found("x://u:p@h/db;https://c.d/7e2562d5e")
+  end
+
+  DIGEST = "0123456789#{"abcdef" * 9}".freeze
+
+  data(
+    "a version" => ["registry.io/a/b:1.2 (a/b:3.3-slim), a/b:12a.", ["registry.io/a/b:1.2", "a/b:3.3-slim", "a/b:12a"]],
+    "a digest" => ["ghcr.io/a/b@sha256:#{DIGEST}", ["ghcr.io/a/b@sha256:#{DIGEST}"]],
+    "both" => ["a/b:1.2@sha256:#{DIGEST} a/b:v1@sha256:#{DIGEST}",
+               ["a/b:1.2@sha256:#{DIGEST}", "a/b:v1@sha256:#{DIGEST}"]],
+    "a port" => ["localhost:5000/b:1.2 10.0.0.1:5000/a/b:1.2-x", ["localhost:5000/b:1.2", "10.0.0.1:5000/a/b:1.2-x"]],
+    "a sign before it" => ["image=a/b:1.2 \"image\":\"c/d:3.4\"", ["a/b:1.2", "c/d:3.4"]],
+    "a colon after it" => ["a/b:1.2: Pulling", ["a/b:1.2"]],
+    "only digits" => ["a/b:12 a/b:12. a/b:3-5", ["a/b:12", "a/b:12", "a/b:3"]],
+    "no name" => ["1/2:3.4 1/2:3a", []]
+  )
+  test "keeps the tag of an image of a container:" do |(text, paths)|
+    assert_equal paths, hints(text, cols: 200).map(&:text)
+  end
+
+  data("a number" => ["a/b.rb:12 x", "a/b.rb:12"], "a column" => ["a/b.rb:12:5", "a/b.rb:12:5"],
+       "Ruby" => ["a/b.rb:12:in", "a/b.rb:12"], "a range" => ["a/b.rb:12-15", "a/b.rb:12"],
+       "OCaml" => ["a/b.ml:12.3-5", "a/b.ml:12"], "a sentence" => ["a/b.rb:12.", "a/b.rb:12"],
+       "columns" => ["a/b.c:12:5-7:", "a/b.c:12:5"], "no extension" => ["bin/a:12:in", "bin/a:12"])
+  test "finds the place in a file, as before:" do |(text, path)|
+    assert_paths [path], text
+  end
+
+  data(
+    "a date" => ["logs/a.log:2024-01-02 12:00 x", "logs/a.log"],
+    "both" => ["logs/a.log:2024-01-02T03:04:05Z x", "logs/a.log"],
+    "slashes" => ["logs/a.log:2024/01/02 x", "logs/a.log"], "a time" => ["logs/a.log:12:30:45 x", "logs/a.log"],
+    "no extension" => ["log/messages:2024-01-02 x", "log/messages"], "a line" => ["a.log:12:2024-01-02 x", "a.log:12"],
+    "a line and a time" => ["a.log:12:12:30:45 x", "a.log:12"], "no time" => ["a.log:45:10:12 x", "a.log:45:10"],
+    "a year as a line" => ["a.log:2024: x", "a.log:2024"]
+  )
+  test "takes no date or time for a line:" do |(text, path)|
+    assert_paths [path], text
+  end
+
+  data(
+    "git" => [" .../long/path/name.rb | 2 +-", []],
+    "one sign" => ["…/a/b.rb …/a/b.rb:12", []], "a line" => [".../a.rb:12", []],
+    "brackets" => ["(.../a/b)", []],
+    "dots in it" => ["app/[...slug]/x a/.../b ./... a/...", %w[app/[...slug]/x a/.../b ./... a/...]]
+  )
+  test "finds nothing in a path that was shortened:" do |(text, paths)|
+    assert_paths paths, text
+  end
+
   # The time limit is far above what it needs, for slow computers.
   test "long lines of the signs in paths take no long time" do
     letters = "a" * 60_000
@@ -168,7 +244,11 @@ class HintsPathsTest < Test::Unit::TestCase
      ")/a", "`/", "a`/a/", "*/", " */a*", "**/#{letters}", "/a#{"*" * 59_000}",
      "\"/bin/a b\"", "\"/x#{"/bin" * 14_000} a\"", "\"/x#{"/bin/a" * 9000} a\"", "\"/a b#{".a" * 29_000}\"",
      "\"/#{"a," * 29_000} b\"", "a/b=", "/=", "a=", "=a/", "a/#{"a=" * 30_000}", "</a", "<a/", "<a:", "</#{letters}",
-     "file:///a'b", "a's", "file:///a's", "'file://", "https://a's"].each do |part|
+     "file:///a'b", "a's", "file:///a's", "'file://", "https://a's",
+     "a://", "://(", "://{a", "://a,", "://a,b:1", "://a,(", "://<a>:", "://#{letters}", "a://a,#{letters}", "a:1",
+     "a:1/", "a/b:1.", "a/b:1-", "a/b:#{"1.a-" * 14_000}", "a/#{"a." * 29_000}", "a/b:#{"1" * 59_000}",
+     "@sha256:", "a/b@sha256:1", ".../", "…/", "a.b:12:30:45", ":2024-01-02",
+     "#{letters.tr("a", "s")}ftp://"].each do |part|
       terminal = build_terminal(cols: 1000, rows: 62)
       terminal.feed(part * [60_000 / part.length, 1].max)
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)

@@ -390,6 +390,52 @@ class ConfigTest < Test::Unit::TestCase
   end
 end
 
+# When what has started this program is in a directory below the configuration.
+class ConfigAboveProgramTest < Test::Unit::TestCase
+  include ConfigHelpers
+
+  # Ruby gives no line of the configuration for these.
+  data("a syntax error" => ["x = 1\n)", /\A: .*c\.rb:2: /m],
+       "a file that is missing" => [nil, /\A: cannot load such file/],
+       "a directory" => [:directory, /\A: cannot load such file/])
+  test "a mistake is not blamed on the program:" do |(script, message)|
+    with_program do |path, start|
+      script == :directory ? Dir.mkdir(path) : (File.write(path, script) if script)
+      error = assert_raise(Obentou::Config::Invalid) { load(start) }
+      assert_match message, error.message.delete_prefix(path)
+      assert_empty(Obentou::Config.files.grep(/start/))
+    end
+  end
+
+  test "a mistake in a required file is found" do
+    with_program do |path, start|
+      part = File.join(File.dirname(path), "keys.rb")
+      File.write(path, "\nrequire_relative 'keys'\n")
+      { "\nraise 'oops'" => "#{part}:2: oops", "x = 1\n)" => "#{path}:2: " }.each do |mistake, message|
+        File.write(part, mistake)
+        error = assert_raise(Obentou::Config::Invalid) { load(start) }
+        assert_true error.message.start_with?(message), error.message
+        assert_include error.message, "#{part}:2: "
+        assert_include Obentou::Config.files, part
+        assert_not_include Obentou::Config.files, start
+      end
+    end
+  end
+
+  private
+
+  # Yields the path of a configuration, and a program below it that reads it.
+  def with_program
+    Dir.mktmpdir do |directory|
+      path = File.join(File.realpath(directory), "c.rb")
+      start = File.join(File.dirname(path), "obentou", "bin", "start.rb")
+      FileUtils.mkdir_p(File.dirname(start))
+      File.write(start, "Obentou::Config.load(#{path.dump})\n")
+      yield path, start
+    end
+  end
+end
+
 # The files that a change of the configuration can be in.
 class ConfigFilesTest < Test::Unit::TestCase
   include ConfigHelpers

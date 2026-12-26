@@ -161,11 +161,17 @@ class SessionTest < Test::Unit::TestCase
                  KITTY_LISTEN_ON ITERM_SESSION_ID ITERM_PROFILE LC_TERMINAL LC_TERMINAL_VERSION TERM_SESSION_ID
                  WEZTERM_PANE WEZTERM_UNIX_SOCKET ALACRITTY_WINDOW_ID ALACRITTY_SOCKET GHOSTTY_RESOURCES_DIR TERMCAP
                  KONSOLE_VERSION XTERM_VERSION GNOME_TERMINAL_SCREEN GNOME_TERMINAL_SERVICE COLORFGBG ZELLIJ
-                 INSIDE_EMACS NVIM VIM_TERMINAL WT_SESSION TILIX_ID TERMINATOR_UUID]
+                 INSIDE_EMACS NVIM VIM_TERMINAL WT_SESSION TILIX_ID TERMINATOR_UUID KITTY_INSTALLATION_DIR
+                 KITTY_SHELL_INTEGRATION GHOSTTY_BIN_DIR GHOSTTY_SHELL_FEATURES GHOSTTY_SHELL_INTEGRATION_XDG_DIR
+                 WEZTERM_EXECUTABLE WEZTERM_EXECUTABLE_DIR WEZTERM_CONFIG_FILE WEZTERM_CONFIG_DIR KONSOLE_DBUS_SERVICE
+                 KONSOLE_DBUS_SESSION KONSOLE_DBUS_WINDOW KONSOLE_PROFILE_NAME TERM_FEATURES ZELLIJ_SESSION_NAME
+                 ZELLIJ_PANE_ID ALACRITTY_LOG WT_PROFILE_ID]
     variables = variables_of_program({ "BENTO" => "lunch", **foreign.to_h { |name| [name, "x"] } })
     assert_equal({ "BENTO" => "lunch" }, variables)
     start("/bin/sh", "-c", "echo $TMUX", env: { "TMUX" => "mine" })
     assert_match(/mine/, read_until(/never/))
+    configured = { "KITTY_INSTALLATION_DIR" => "/k", "WT_PROFILE_ID" => "1" }
+    assert_equal configured, variables_of_program(configured.transform_values { "x" }, env: configured)
   end
 
   test "backspace deletes a whole character while a program reads a line" do

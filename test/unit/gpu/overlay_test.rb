@@ -341,6 +341,26 @@ class OverlayRowsTest < Test::Unit::TestCase
     assert_operator @fonts.requests.map { |char| char.is_a?(String) ? char.length : 1 }.max, :<, 1000
   end
 
+  data("bar" => { bar: ["a 🏽b", nil] }, "list" => { list: [["a 🏽b", nil, :item]] },
+       "status" => { status: "a 🏽b" }, "label" => { labels: [[0, 0, "a 🏽b", :hint]] },
+       "preedit" => { bar: ["", nil], preedit: "a 🏽b" })
+  test "a skin tone that belongs to no character has columns of its own" do |view|
+    build(**view)
+    assert_equal [0, 2, 4], @glyphs.map(&:column)
+    assert_equal "a🏽b".codepoints, @fonts.requests
+  end
+
+  test "a skin tone that belongs to no character is cut off without the character before it" do
+    build(status: "abcdefg- 🏽")
+    assert_equal({ 4 => "abcdefg-.…" }, texts)
+  end
+
+  test "of a long preedit, a skin tone can be the first that is visible" do
+    build(bar: ["", nil], preedit: "a 🏽bcdefghi")
+    assert_equal [0, *2..9], @glyphs.map(&:column)
+    assert_equal "🏽bcdefghi".codepoints, @fonts.requests
+  end
+
   test "without a list and a status there is nothing to do" do
     build
     assert_empty @backgrounds

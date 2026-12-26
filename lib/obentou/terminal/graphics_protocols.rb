@@ -11,6 +11,8 @@ module Obentou
       PLACEMENT_COUNT_LIMIT = Screen::PLACEMENT_COUNT_LIMIT
       # The most columns or rows that a program can ask an image to cover.
       MAX_CELLS = 1000
+      # What a program can delete only from the screen, and not from the history.
+      SCREEN_TARGETS = %w[a c p q y].freeze
 
       def apc(body)
         return unless body.start_with?("G") && (body.byteindex(";") || body.bytesize) <= CONTROL_LIMIT
@@ -66,14 +68,28 @@ module Obentou
 
       def add_placement(placement)
         placements = @screen.placements
-        placements.reject! { |other| replaces?(placement, other) }
+        remove_replaced(placements, placement)
         placements << placement
         placements.shift if placements.size > PLACEMENT_COUNT_LIMIT
         limit_placement_size(placements)
       end
 
+      # There can be a thousand others, and most are in the history: without an id
+      # to look for, those above the new one only need one comparison.
+      def remove_replaced(placements, new)
+        if new.image.id && new.id.positive?
+          placements.reject! { |other| (other.id == new.id || new.erasable) && replaces?(new, other) }
+        else
+          row = new.row
+          placements.reject! { |other| other.row >= row && replaces?(new, other) }
+        end
+      end
+
       # Placements of the same image share its pixels, so it counts only once.
+      # That takes longer to find out than whether it matters.
       def limit_placement_size(placements)
+        return if placements.sum { |placement| placement.image.bytesize } <= PLACEMENT_LIMIT
+
         uses = placements.map(&:image).tally
         size = uses.each_key.sum(&:bytesize)
         while placements.size > 1 && size > PLACEMENT_LIMIT
@@ -323,11 +339,9 @@ module Obentou
       # Erasable images belong to the text, and only text replaces them.
       def delete_kitty_images(command)
         target = command["d"] || "a"
-        selected, others = @screen.placements.partition do |placement|
-          !placement.erasable && kitty_target?(placement, target.downcase, command)
-        end
-        @screen.placements.replace(others)
-        return if target == target.downcase
+        kind = target.downcase
+        selected = remove_kitty_placements(kind, command)
+        return if target == kind
 
         ids = selected.map { |placement| placement.image.id }
         # With a placement id, only the placement was meant.
@@ -335,6 +349,19 @@ module Obentou
         ids << @images.find_by_number(command.number)&.id if target == "N" && !command.positive("p")
         ids.concat(@images.ids_between(*id_range(command))) if target == "R"
         (ids.compact.uniq - shown_image_ids).each { |id| @images.delete(id) }
+      end
+
+      # Most of a thousand images can be in the history, and SCREEN_TARGETS are not:
+      # that is quicker to see. Returns the removed ones.
+      def remove_kitty_placements(target, command)
+        first_row = SCREEN_TARGETS.include?(target) ? @screen.base : -Float::INFINITY
+        selected = []
+        @screen.placements.reject! do |placement|
+          next if placement.erasable || placement.row + placement.rows <= first_row
+
+          selected << placement if kitty_target?(placement, target, command)
+        end
+        selected
       end
 
       def kitty_target?(placement, target, command)

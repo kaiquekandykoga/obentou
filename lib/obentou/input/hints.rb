@@ -49,11 +49,30 @@ module Obentou
       # Inside a name, as in "/data/year=2024". What has a root after it is another path.
       EQUALS = %r{(?<=#{NAME})=(?=#{NAME})(?!~|\.\.?/)}
       OTHER_NAMES = %r{/(?:#{WORD}|/|#{EQUALS}|#{BRACKETED})*+}
-      PATH = /(?:#{FIRST_NAME}(?:#{OTHER_NAMES})?|#{OTHER_NAMES})(?::\d+(?::\d+)?)?/
+      # What logs have after the name that grep prints. It is not the number of a line.
+      DATE = %r{\d{4}(?:-\d\d-|/\d\d/)\d\d(?!\d)}
+      TIME = /(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?!:?\d)/
+      NUMBER = /:(?!#{DATE}|#{TIME})\d+/
+      PATH = /(?:#{FIRST_NAME}(?:#{OTHER_NAMES})?|#{OTHER_NAMES})(?:#{NUMBER}(?:#{NUMBER})?)?/
+      # An image of a container, with its version or its digest. After the name of a
+      # file, or without anything but digits, a version is the number of a line.
+      IMAGE_NAME = /[a-z0-9][a-z0-9._-]*+/
+      VERSION = /(?!#{DATE}|\d++(?:-\d++)?(?![.-]?\w))\d\w*+(?:[.-]\w++)*+/
+      IMAGE = %r{(?<![\p{Alnum}_.@%~+\-/\\])(?=[\d._/-]*+(?::\d++/[\d._/-]*+)?[a-z])
+                 #{IMAGE_NAME}(?::\d{1,5})?/(?:#{IMAGE_NAME}/)*+
+                 (?:#{IMAGE_NAME}(?::\w[\w.-]*+)?@sha256:\h++|
+                    (?![a-z0-9._-]*\.[a-z][a-z0-9]*:)#{IMAGE_NAME}:#{VERSION})(?![\w/])}x
       # A file on another computer, as git and scp write it. With a root it looks like
       # the prompt of a shell. The sign before it is the one of a changed line.
       REMOTE = %r{(?:(?<![\p{Alnum}_.@%~+\-/])|(?<=\A[+-]))[\p{Alnum}_][\p{Alnum}_.+-]*+@[\p{Alnum}_.-]++:
                   (?![~$/])#{FIRST_NAME}(?:#{OTHER_NAMES})?}x
+      # The rest of an address of any kind, as "postgres://user:password@host/name".
+      # There can be examples in it, as "<user>", and more than one host. Before the
+      # "@", every sign can belong to a password.
+      ADDRESS_SIGN = /(?![,|()\[\]{}])#{LinkFinder::SIGN}/
+      ADDRESS = %r{://(?:(?:(?![/@])#{LinkFinder::SIGN})++@)?
+                   (?:#{ADDRESS_SIGN}|\(#{ADDRESS_SIGN}*+\)|\[#{ADDRESS_SIGN}*+\]|\{#{ADDRESS_SIGN}*+\}|
+                      <[\w.-]++>(?=[:@/])|,(?=[\p{Alnum}.-]++:\d++[,/]))++}x
       # A path with a root, in quotes that no word is in the middle of. The backslash is
       # there when the quotes are in a string.
       QUOTED = %r{(?<!\p{Alnum})(?<quote>\\?["'])(?<path>(?:~|\.{0,2}|#{VARIABLE})/
@@ -66,8 +85,10 @@ module Obentou
       # Of HTML and XML.
       TAG = %r{</\p{L}[\p{L}\p{N}:_.-]*+>|<\p{L}[\p{L}\p{N}:_.-]*+/>}
       # Before a slash, the end of something that is not a path but belongs to it, as
-      # "$(pwd)" or a pattern of a shell.
-      REST = /(?:[)}*?]|[\p{Alnum})\]}]`)\z/
+      # "$(pwd)", a pattern of a shell, or the sign for what was left out.
+      REST = /(?:[)}*?…]|[\p{Alnum})\]}]`)\z/
+      # The same sign in the names that git shortens.
+      SHORTENED = ".../"
       # Around bold text in Markdown. More text after them shows a pattern of a shell.
       STARS = /(?<![\p{Alnum}\/)\]}*])\*{1,3}\z/
       AFTER_STARS = %r{(?![*/]|\.?\p{Alnum})}
@@ -154,31 +175,34 @@ module Obentou
       def find_in(passage, visible, hints)
         taken = Array.new(passage.text.bytesize)
         candidates(passage) do |kind, text, from, to, pattern|
-          next if taken[from...to].any?
+          next from.upto(to - 1) { |offset| taken[offset] ||= kind || :all } unless text
+          next if taken[from...to].any? { |owner| owner == :all || owner == kind }
 
-          taken.fill(true, from...to)
-          next unless text
+          taken.fill(:all, from...to)
 
           row, column = passage.cells(from, to).find { |cells| visible.cover?(cells[0]) }
           hints << Hint.new(label: "", kind:, text:, row:, column:, pattern:) if row
         end
       end
 
-      # Yields what a hint needs, and the part of the text that it is about. A
-      # part without a hint, which has nil as its text, is not for the others.
+      # Yields what a hint needs, and the part of the text that it is about. A part
+      # that has nil as its text is not for others of its kind, or for none at all.
       def candidates(passage, &)
         hyperlinks(passage, &)
         own_candidates(passage, &)
         addresses(passage, &)
         passage.each_match(FileAddress::PATTERN) do |from, to|
-          yield :path, FileAddress.path(passage.part(from, to), local_host: @local_host), from, to
+          path = FileAddress.path(passage.part(from, to), local_host: @local_host)
+          yield (:path if path), path, from, to
         end
         quoted_paths(passage, &)
+        passage.each_match(ADDRESS) { |from, to| yield :path, nil, from, to }
         remotes(passage, &)
+        passage.each_match(IMAGE) { |from, to| yield :path, passage.part(from, to), from, to }
         computers(passage, &)
-        passage.each_match(TAG) { |from, to| yield :path, nil, from, to }
+        passage.each_match(TAG) { |from, to| yield nil, nil, from, to }
         passage.each_match(PATH) do |from, to|
-          next yield :path, nil, from, to if rest?(passage, from, to)
+          next yield nil, nil, from, to if rest?(passage, from, to)
 
           text = passage.part(from, to)
           from += text.slice!(OPTION).to_s.bytesize
@@ -250,7 +274,8 @@ module Obentou
       # too, but seldom a digit.
       def ipv6?(text)
         address = text[/[\h:.]+/]
-        return false if address.length > IPV6_LENGTH || !address.match?(/\d/)
+        # In brackets, with a port after them, it cannot be a name.
+        return false if address.length > IPV6_LENGTH || !(address.match?(/\d/) || text.start_with?("["))
 
         # The last two groups can be written as an address of version 4.
         first, last, more = address.sub(/(?<=:)#{IPV4}\z/o, "0:0").split("::", -1)
@@ -261,6 +286,7 @@ module Obentou
       # Whether a match is only the end of a path. Three stars and a character before
       # or after them have up to 8 bytes.
       def rest?(passage, from, to)
+        return true if passage.part(from, from + SHORTENED.bytesize) == SHORTENED
         return false unless passage.part(from, from + 1) == "/"
 
         before = passage.part([from - 8, 0].max, from).scrub

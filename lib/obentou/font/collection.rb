@@ -13,6 +13,9 @@ module Obentou
       # Marks that are drawn over the letter before them, whatever their width.
       MARK = /[\p{Mn}\p{Me}]/
       INVISIBLE = /\p{Default_Ignorable_Code_Point}/
+      # Characters that have nothing to draw: an empty glyph is right for them. The
+      # last ones are the empty braille pattern and the null notehead.
+      BLANK = /\A[\p{White_Space}\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cn}\uFFF9-\uFFFB\u2800\u{1D159}]/
       # The glyph of every font for characters that it does not have: a box.
       MISSING = 0
       # A fallback glyph may be this much wider than its cells before it shrinks.
@@ -158,12 +161,17 @@ module Obentou
         { bold: variant.anybits?(BOLD) && !face.bold?, italic: variant.anybits?(ITALIC) && !face.italic? }
       end
 
-      # Better the letter from another font than without its mark. +forms+ are
-      # different ways to write the same text (see forms_of).
       def face_for(forms, variant, except)
-        find_face(variant, except) { |face| forms.any? { |codes| codes.all? { |code| face.covers?(code) } } } ||
-          find_face(variant, except) { |face| forms.any? { |codes| face.covers?(codes.first) } } ||
-          variant_face(variant)
+        face_with(forms, variant, except) { |face, letter| face.covers?(letter) } || variant_face(variant)
+      end
+
+      # Better the letter from another font than without its mark. +forms+ are
+      # different ways to write the same text (see forms_of). The block tells
+      # whether a face has the letter. Returns nil when none has it.
+      def face_with(forms, variant, except)
+        find_face(variant, except) do |face|
+          forms.any? { |codes| codes.all? { |code| face.covers?(code) } && yield(face, codes.first) }
+        end || find_face(variant, except) { |face| forms.any? { |codes| yield(face, codes.first) } }
       end
 
       # The emoji font, for texts that ask for it.
@@ -235,7 +243,14 @@ module Obentou
           return load_letters(letters, forms_of(letters), variant, except)
         end
 
-        load_text(text, forms, face, imitation)
+        return load_text(text, forms, face, imitation) if text.match?(BLANK)
+
+        # Most characters are there, and so are not rendered before. Marks would hide that their letter is missing.
+        glyphs = load_text(text, forms, face, imitation) if forms.first.one?
+        return glyphs if glyphs&.any?
+
+        other = face_with(forms, variant, except) { |candidate, letter| candidate.draws?(letter) }
+        other ? load_text(text, forms, *other) : glyphs || load_text(text, forms, face, imitation)
       end
 
       def load_text(text, forms, face, imitation)

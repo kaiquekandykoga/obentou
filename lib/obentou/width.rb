@@ -12,6 +12,11 @@ module Obentou
     EMOJI_PRESENTATION = "\uFE0F"
     # A skin tone after a character that can have one (UTS #51).
     SKIN_TONE = /\p{Emoji_Modifier_Base}\p{Emoji_Modifier}/
+    # One after any other character. Ruby joins it to that, as UAX #29 says, but
+    # wcwidth, and so every program, counts it as an emoji of its own.
+    # The search is faster when what comes before the skin tone is looked at last.
+    LONE_SKIN_TONE = /\p{Emoji_Modifier}(?<!\A.)(?<!\p{Emoji_Modifier_Base}.)(?<!\p{Emoji_Modifier_Base}\uFE0F.)/
+    private_constant :LONE_SKIN_TONE
     LETTER = /\p{L}/
     # The vowel am of Thai and Lao, and the voicing marks of narrow kana. They
     # are one cell wide, but join the letter before them.
@@ -34,10 +39,32 @@ module Obentou
       # True when every character of +text+ is one cell wide and stands alone.
       def simple?(text) = text.ascii_only? || !text.match?(COMPLEX)
 
-      # The width of one grapheme cluster: 0, 1 or 2 cells.
+      # Yields the parts of +text+ that have cells of their own: its grapheme
+      # clusters, and the skin tones that do not belong to the character before.
+      def each_cluster(text, &)
+        return enum_for(:each_cluster, text) unless block_given?
+        return text.each_grapheme_cluster(&) unless text.match?(LONE_SKIN_TONE)
+
+        text.each_grapheme_cluster do |cluster|
+          index = lone_skin_tone(cluster)
+          next yield cluster unless index
+
+          yield cluster[0, index]
+          # Without what was before it, the rest can be more than one cluster.
+          each_cluster(cluster[index..], &)
+        end
+      end
+
+      # Where the first skin tone is that does not belong to the character before
+      # it, or nil. Looks at those from the index +from+ on.
+      def lone_skin_tone(text, from = 0) = text.index(LONE_SKIN_TONE, from)
+
+      # The width of one cluster: 0, 1 or 2 cells. A grapheme cluster of Ruby can be
+      # several of #each_cluster, and then this is the width of all of them.
       def of(cluster)
         first = cluster.ord
         return of_codepoint(first) if cluster.length == 1
+        return each_cluster(cluster).sum { |part| of(part) } if cluster.match?(LONE_SKIN_TONE)
 
         # A format character can come before the character it belongs to.
         first = cluster.each_codepoint.find { |code| of_codepoint(code).positive? } if of_codepoint(first).zero?
