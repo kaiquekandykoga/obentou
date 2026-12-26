@@ -57,7 +57,9 @@ bin/obentou doctor
 bundle exec rake release:minor                          # publishes a version: only when the user asks for it
 ```
 
-A new version in `lib/obentou/version.rb` is published as soon as it reaches `master`, so change it only for a release.
+A new version in `lib/obentou/version.rb` is published on GitHub and RubyGems.org as soon as it reaches `master`, so
+change it only for a release. Never run `rake release` without a level: that is the step of the workflow that pushes the
+gem.
 
 ## Architecture
 

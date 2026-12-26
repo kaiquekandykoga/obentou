@@ -1,5 +1,7 @@
 # obentou 🍱
 
+[![Gem Version](https://badge.fury.io/rb/obentou.svg)](https://rubygems.org/gems/obentou)
+
 A terminal emulator written, configured and scripted in Ruby. It draws with the GPU and runs on macOS, Linux and BSD.
 
 There is no C extension and only one runtime gem, [`fiddle`](https://github.com/ruby/fiddle), which comes with Ruby.
@@ -58,9 +60,21 @@ rm -rf ~/.local/share/obentou ~/.local/share/applications/obentou.desktop ~/.loc
   ~/.local/share/icons/hicolor/scalable/apps/obentou.svg ~/.local/state/obentou       # Linux, BSD
 ```
 
-### From source
+### As a gem
 
-Ruby 3.3 or newer, and the system libraries:
+With Ruby 3.3 or newer and the [system libraries](#system-libraries):
+
+```sh
+gem install obentou
+obentou doctor   # checks the libraries and the graphics driver
+```
+
+This gives you only the command `obentou`. The app for macOS and the entry in the menu of applications come with the
+installer above.
+
+### System libraries
+
+The installer finds out what is missing. For the gem, or to run from source, install them yourself:
 
 | System           | Command                                                                             |
 | ---------------- | ----------------------------------------------------------------------------------- |
@@ -78,6 +92,10 @@ Ruby 3.3 or newer, and the system libraries:
 HarfBuzz (ligatures, joined emoji) and SDL2_image (JPEG, WebP and others, and large PNG files) are optional; DragonFly
 BSD has no package of SDL2_image. Without it, PNG files that are larger than a 4K picture are refused. On Linux and BSD,
 fontconfig finds the fonts.
+
+### From source
+
+With Ruby 3.3 or newer and the system libraries:
 
 ```sh
 git clone https://github.com/kaiquekandykoga/obentou.git
@@ -324,8 +342,11 @@ On a clean `master` that is pushed, one command runs the tests, raises the versi
 bundle exec rake release:patch      # 0.1.0 to 0.1.1; or release:minor, release:major
 ```
 
-GitHub does the rest. Whenever `master` has a version without a release, it runs the tests. When they pass, it makes the
-tag and publishes the release.
+GitHub does the rest. Whenever `master` has a version that is not released on GitHub or not on
+[RubyGems.org](https://rubygems.org/gems/obentou), it runs the tests. When they pass, it makes the tag, publishes the
+release and pushes the gem. RubyGems.org knows the workflow by
+[trusted publishing](https://guides.rubygems.org/trusted-publishing/), so no API key is stored. When something failed,
+run the workflow "Release" again from the Actions tab.
 
 ## License
 

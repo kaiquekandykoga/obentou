@@ -1,10 +1,12 @@
 name: Release
 
-# Publishes the version of the program as soon as a push to master brings one that has no release yet.
+# Publishes the version of the program as soon as a push to master brings one that is not on GitHub or RubyGems.org yet.
 # The tag is made here and not pushed by hand: a tag from a workflow would not start another workflow.
+# Started by hand from the Actions tab, it tries again what failed, without another commit.
 on:
   push:
     branches: [master]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,16 +17,18 @@ concurrency:
 
 jobs:
   version:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
     outputs:
       unreleased: ${{ steps.version.outputs.unreleased }}
+      unpublished_gem: ${{ steps.version.outputs.unpublished_gem }}
     steps:
       - uses: actions/checkout@v7
       - id: version
-        name: Find a version without a release
+        name: Find a version without a release or a gem
         run: |
           version=$(sed -nE 's/^  VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' lib/obentou/version.rb)
           if [ -z "$version" ]; then
@@ -37,14 +41,25 @@ jobs:
           else
             echo "unreleased=$version" >> "$GITHUB_OUTPUT"
           fi
+          status=$(curl -s --retry 3 -o /dev/null -w '%{http_code}' \
+            "https://rubygems.org/api/v2/rubygems/obentou/versions/$version.json")
+          case $status in
+            200) echo "The gem obentou $version is published already" ;;
+            404) echo "unpublished_gem=$version" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::RubyGems.org answered $status: cannot tell whether the gem $version is published"
+              exit 1
+              ;;
+          esac
 
   test:
     needs: version
-    if: needs.version.outputs.unreleased
+    if: needs.version.outputs.unreleased || needs.version.outputs.unpublished_gem
     uses: ./.github/workflows/test.yml
 
   publish:
     needs: [version, test]
+    if: needs.version.outputs.unreleased
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -55,3 +70,29 @@ jobs:
       VERSION: ${{ needs.version.outputs.unreleased }}
     steps:
       - run: gh release create "v$VERSION" --target "$GITHUB_SHA" --generate-notes --title "obentou $VERSION"
+
+  # After the release on GitHub, which makes the tag: "rake release" then finds it and only pushes the gem.
+  gem:
+    needs: [version, test, publish]
+    # Also when publish was skipped, because only the gem is missing.
+    if: >-
+      !cancelled() && needs.version.outputs.unpublished_gem && needs.test.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.publish.result)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # for the trusted publishing of RubyGems.org, which needs no API key
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+      - uses: rubygems/release-gem@v1
+        with:
+          # The account on RubyGems.org that owns the gem. Only the first push needs it, which creates the gem.
+          owner: "112394"
