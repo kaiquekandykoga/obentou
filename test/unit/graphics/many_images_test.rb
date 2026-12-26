@@ -19,13 +19,30 @@ class ManyImagesTest < Test::Unit::TestCase
     assert_equal 1000, placements.size
   end
 
-  data("adding" => ["\ePq~\e\\", 1001, 0.9], "deleting nothing" => ["\e_Ga=d,d=c\e\\", 1000, 0.4])
+  # Another program can disturb one of the runs.
+  def time_of
+    Array.new(3) do
+      GC.start
+      started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+      yield
+      Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started
+    end.min
+  end
+
+  # Computers differ in speed, so the time is compared with that of one comparison
+  # for each image and sequence.
+  def time_of_comparisons(count)
+    last_row = @terminal.screen.base + @terminal.screen.rows
+    time_of { count.times { placements.count { |placement| placement.row > last_row } } }
+  end
+
+  data("adding" => ["\ePq~\e\\", 1001, 6.5], "deleting nothing" => ["\e_Ga=d,d=c\e\\", 1000, 4.5])
   test "many images in the history do not make it slow" do |(sequence, count, limit)|
     show_thousand_images
     @terminal.feed("\e[1;80H")
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    @terminal.feed(sequence * (16_384 / sequence.bytesize))
-    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, limit
+    repeats = 16_384 / sequence.bytesize
+    time = time_of { @terminal.feed(sequence * repeats) }
+    assert_operator time / time_of_comparisons(repeats), :<, limit
     assert_equal count, placements.size
   end
 
