@@ -1,0 +1,23 @@
+name: Diagnose tmux
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tmux:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install sdl2 freetype harfbuzz sdl2_image tmux
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+      - run: |
+          tmux -V; ruby -v
+          seq 1 60 | xargs -P 4 -I{} sh -c 'bundle exec ruby diag/one.rb {} >/dev/null 2>diag/{}.log; echo "exit $?" >>diag/{}.log'
+          grep -hE '^(ok|EARLY|FAIL|FROZEN|exit)' diag/*.log | sort | uniq -c | sort -rn | head -80
+          for f in diag/*.log; do grep -q '^ok' $f || { echo "== $f"; head -c 6000 $f; }; done
+      - run: ls -la ~/Library/Logs/DiagnosticReports; for f in $(ls ~/Library/Logs/DiagnosticReports/ruby* | head -2); do head -c 9000 "$f"; done
+        if: always()
