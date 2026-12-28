@@ -34,7 +34,8 @@ class TerminalFuzzTest < Test::Unit::TestCase
     "\e(A#", "\e[1\"q", "\e[1\"qa弁b", "\e[0\"q", "\e[?J", "\e[?1J", "\e[?2J", "\e[?K", "\e[?1K", "\e[?2K",
     "\e]133;A\a\e]133;C\aa\ecb", "\ec\e]133;D;1\a",
     "\eP$q\"q\e\\", "\e]52;c\a", "\e[2@", "\e[2P", "\e[99P", "\e[4h❤", "\e[4l",
-    " 🏽", "🏽\u200D", "\e[99T", "\e[99L", "\e[99M", "e\u0301\e[30b"
+    " 🏽", "🏽\u200D", "\e[99T", "\e[99L", "\e[99M", "e\u0301\e[30b",
+    "\e[5C\e]133;C\a", "\e[9C\e]133;D\a", "\e]133;A\a$ \e]133;B\a\e[3C\e]133;C\a\e[2C"
   ].freeze
 
   # Text with one of these can reset the program, or change its screen or modes.
@@ -94,13 +95,39 @@ class TerminalFuzzTest < Test::Unit::TestCase
 
   def step(terminal, random, size)
     case random.rand(40)
-    when 0, 1 then terminal.resize(*size.call)
+    when 0, 1 then assert_marks_stay(terminal) { terminal.resize(*size.call) }
     when 2 then terminal.history_limit = random.rand(0..10)
     when 3 then display(terminal, TOKENS.sample(random:))
     when 4 then terminal.screen.clear_above_cursor
     when 5 then terminal.screen.linefeeds(random.rand(0..30))
     else terminal.feed(TOKENS.sample(random:))
     end
+  end
+
+  # A resize keeps the order of the positions of a command. While it has not
+  # finished, they are in the grid and on their side of the cursor. Rows that have
+  # left the history are not known any more.
+  def assert_marks_stay(terminal)
+    screen = terminal.instance_variable_get(:@primary)
+    commands = [*screen.commands.last(3), screen.last_command].compact.uniq
+    before = commands.map { |command| marks(screen, command) }
+    oldest = screen.base - screen.history.size
+    yield
+    commands.zip(before) do |command, old|
+      next unless screen.commands.include?(command) || command.equal?(screen.last_command)
+
+      kept = old.zip(marks(screen, command)).select { |(row, _), _| row >= oldest }
+      assert_true kept.all? { |_, (_, column)| column <= screen.cols }, kept.inspect unless command.finish
+      kept.combination(2) do |(first, new_first), (second, new_second)|
+        assert_true [0, first <=> second].include?(new_first <=> new_second), kept.inspect
+      end
+    end
+  end
+
+  # The positions of a command, and the cursor until it finishes.
+  def marks(screen, command)
+    cursor = [screen.base + screen.y, screen.position[0]] unless command.finish
+    [command.prompt, command.input, command.output, command.finish, cursor].compact
   end
 
   # Reading changes nothing, and what was read looks the same in a new terminal.

@@ -195,19 +195,35 @@ module Obentou
         @commands.shift while @commands.any? && @commands.first.prompt[0] < first
       end
 
-      def relocate_commands(reflow, first)
+      # More text can come between the cursor and the positions of a command that has
+      # not finished. So those at the cursor stay there, and the others on their side.
+      def relocate_commands(reflow, first, cols)
         return unless @last_command
 
+        cursor = absolute_position
+        new_cursor = relocate_cursor(reflow, first, cols)
         commands = @commands.last.equal?(@last_command) ? @commands : [*@commands, @last_command]
         commands.each do |command|
+          finished = command.finish
           command.move do |position|
             row, column = position
             next position if row < first
 
             row, column = reflow.locate(row - first, column)
-            [first + row, column]
+            next [first + row, column] if finished
+
+            relocated = [first + row, [column, cols].min]
+            order = position <=> cursor
+            order.zero? || (relocated <=> new_cursor) == -order ? new_cursor : relocated
           end
         end
+      end
+
+      # Without automatic wrapping, no wrap can be pending at the cursor.
+      def relocate_cursor(reflow, first, cols)
+        row, column = reflow.locate(@base + @y - first, next_x)
+        column = limit_column(column, reflow.lines[row], cols)
+        [first + row, @autowrap ? column : [column, cols - 1].min]
       end
 
       # The rows from +stop+ on are lost when the screen gets smaller. Other text

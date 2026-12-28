@@ -23,6 +23,8 @@ module Obentou
       SHARED_MEMORY = "/dev/shm"
       # Keys that can be different in every chunk of a transfer.
       CHUNK_KEYS = %w[m q].freeze
+      # The id and the number of an image.
+      ID_KEYS = %w[i I].freeze
       MAX_ID = (1 << 32) - 1
       PNG = 100
       FORMATS = [24, 32, PNG].freeze
@@ -59,14 +61,16 @@ module Obentou
 
       # Whether +command+ is the next chunk of this transfer. By the protocol it
       # has only the keys of a chunk, and the action when it is an animation
-      # frame. Everything else is a new command: this transfer was interrupted.
+      # frame. Some programs add the id of the transfer. Everything else is a new
+      # command: this transfer was interrupted.
       #
       # Some programs repeat the whole header in every chunk, and kitty accepts
       # that. But a user who interrupts a program often runs it again, which
       # sends the same header too. Then the data starts again as well.
       def continued_by?(command)
         keys = command.header
-        return true if keys.empty? || (action == "f" && keys == { "a" => "f" })
+        extra = action == "f" && keys["a"] == "f" ? keys.except("a") : keys
+        return true if extra.empty? || extra == header.slice(*ID_KEYS)
 
         keys == header && command.payload != @first_payload
       end

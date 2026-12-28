@@ -426,20 +426,24 @@ module Obentou
       top = top.clamp(cursor_row - rows + 1, cursor_row)
       keep_view(top - reflow.locate(older - @scroll_offset, 0).first)
       relocate_placements(reflow, first)
-      relocate_commands(reflow, first)
+      relocate_commands(reflow, first, cols)
       split_at(lines, top, cols, rows)
-      positions.map do |x, y|
-        row, x = reflow.locate(older + y, x)
-        row -= top
-        [ends_in_text?(row, x, cols) ? cols : x, row]
-      end
+      positions.map { |x, y| place_on_screen(*reflow.locate(older + y, x), top, cols) }
+    end
+
+    # A saved cursor can be on a row that is not on the screen any more.
+    def place_on_screen(row, x, top, cols)
+      row -= top
+      [limit_column(x, @lines[row.clamp(0, @lines.size - 1)], cols), row]
     end
 
     # Rewrapping drops the blanks at the end of a line. A position after them can
     # be right of a row that is full now: the next character must not replace the
     # last one there, so a wrap is pending.
-    def ends_in_text?(row, x, cols)
-      x > cols && @lines[row.clamp(0, @lines.size - 1)].chars.last != Line::BLANK
+    def limit_column(x, line, cols)
+      return x if x <= cols
+
+      line.chars.last == Line::BLANK ? cols - 1 : cols
     end
 
     # The user goes on reading the same text. At the bottom, the view stays there.

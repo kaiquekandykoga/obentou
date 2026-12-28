@@ -48,20 +48,32 @@ module Obentou
       FIRST_NAME = %r{(?!#{ESCAPED})(?:#{WORD}|(?<!\$)#{BRACKETED}(?=/))++}
       # Inside a name, as in "/data/year=2024". What has a root after it is another path.
       EQUALS = %r{(?<=#{NAME})=(?=#{NAME})(?!~|\.\.?/)}
-      OTHER_NAMES = %r{/(?:#{WORD}|/|#{EQUALS}|#{BRACKETED})*+}
+      # How git writes the old and the new name of what is not the same in two paths.
+      RENAMED_PART = %r{(?:#{NAME}|[/()\[\]$]|\x20(?!=>|[\x20\}]))*+}
+      RENAMED = /\{#{RENAMED_PART}\x20=>\x20#{RENAMED_PART}\}/
+      # Without a directory before it, a slash has to follow. Else it is code.
+      RENAMED_FIRST = %r{(?<![\p{Alnum}_)\]\}$/.-])#{RENAMED}(?=/)}
+      # A slash is left out with a name that has become empty.
+      NEW_NAME = %r{\{[^{}]*\x20=>\x20(?:\}/|([^{}]*)\})}
+      OTHER_NAMES = %r{/(?:#{WORD}|/|#{EQUALS}|#{BRACKETED}|(?<=/)#{RENAMED}(?![\p{Alnum}_]))*+}
       # What logs have after the name that grep prints. It is not the number of a line.
       DATE = %r{\d{4}(?:-\d\d-|/\d\d/)\d\d(?!\d)}
       TIME = /(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?!:?\d)/
       NUMBER = /:(?!#{DATE}|#{TIME})\d+/
-      PATH = /(?:#{FIRST_NAME}(?:#{OTHER_NAMES})?|#{OTHER_NAMES})(?:#{NUMBER}(?:#{NUMBER})?)?/
+      PATH = /(?:#{RENAMED_FIRST}#{OTHER_NAMES}|#{FIRST_NAME}(?:#{OTHER_NAMES})?|#{OTHER_NAMES})
+              (?:#{NUMBER}(?:#{NUMBER})?)?/x
       # An image of a container, with its version or its digest. After the name of a
       # file, or without anything but digits, a version is the number of a line.
       IMAGE_NAME = /[a-z0-9][a-z0-9._-]*+/
       VERSION = /(?!#{DATE}|\d++(?:-\d++)?(?![.-]?\w))\d\w*+(?:[.-]\w++)*+/
+      # A word is a version when a computer comes first, and "latest" always.
+      REGISTRY = %r{(?:(?:[a-z0-9-]++\.)++[a-z][a-z]++|localhost|[a-z0-9][a-z0-9.-]*+:\d{1,5})/}
+      IMAGE_PATH = %r{#{IMAGE_NAME}(?::\d{1,5})?/(?:#{IMAGE_NAME}/)*+}
+      NO_FILE = /(?![a-z0-9._-]*\.[a-z][a-z0-9]*:)/
       IMAGE = %r{(?<![\p{Alnum}_.@%~+\-/\\])(?=[\d._/-]*+(?::\d++/[\d._/-]*+)?[a-z])
-                 #{IMAGE_NAME}(?::\d{1,5})?/(?:#{IMAGE_NAME}/)*+
-                 (?:#{IMAGE_NAME}(?::\w[\w.-]*+)?@sha256:\h++|
-                    (?![a-z0-9._-]*\.[a-z][a-z0-9]*:)#{IMAGE_NAME}:#{VERSION})(?![\w/])}x
+                 (?:#{IMAGE_PATH}(?:#{IMAGE_NAME}(?::\w[\w.-]*+)?@sha256:\h++|
+                                    #{NO_FILE}#{IMAGE_NAME}:(?:#{VERSION}|latest))|
+                    (?=#{REGISTRY})#{IMAGE_PATH}#{NO_FILE}#{IMAGE_NAME}:[A-Za-z_]\w*+(?:[.-]\w++)*+)(?![\w/])}x
       # A file on another computer, as git and scp write it. With a root it looks like
       # the prompt of a shell. The sign before it is the one of a changed line.
       REMOTE = %r{(?:(?<![\p{Alnum}_.@%~+\-/])|(?<=\A[+-]))[\p{Alnum}_][\p{Alnum}_.+-]*+@[\p{Alnum}_.-]++:
@@ -73,6 +85,23 @@ module Obentou
       ADDRESS = %r{://(?:(?:(?![/@])#{LinkFinder::SIGN})++@)?
                    (?:#{ADDRESS_SIGN}|\(#{ADDRESS_SIGN}*+\)|\[#{ADDRESS_SIGN}*+\]|\{#{ADDRESS_SIGN}*+\}|
                       <[\w.-]++>(?=[:@/])|,(?=[\p{Alnum}.-]++:\d++[,/]))++}x
+      # One without a scheme, as "localhost:3000/admin". What looks like the name of a
+      # computer can be a file with the number of a line, but few are that long.
+      COMPUTER = /localhost:\d{1,5}|#{IPV4}:\d{1,5}|
+                  (?:\p{Alnum}[\p{Alnum}-]*+\.)++\p{L}[\p{Alnum}-]++:(?!#{DATE})(?:80|443|\d{4,5})/x
+      PAGE = %r{(?<![\p{Alnum}_.@%~+\-/\\])(?:#{COMPUTER})/
+                (?:#{ADDRESS_SIGN}|\(#{ADDRESS_SIGN}*+\)|\[#{ADDRESS_SIGN}*+\]|\{#{ADDRESS_SIGN}*+\})++}x
+      PAGE_END = /(?<![#{LinkFinder::PUNCTUATION}])[#{LinkFinder::PUNCTUATION}]+\z/
+      # Things with a slash that are no paths: a module inside Node, the port of a
+      # protocol, the version of HTTP, and how much there is in a second.
+      ALONE = %r{(?![\p{Alnum}_/-]|\.\p{Alnum})}
+      NO_PATH = %r{(?<![\p{Alnum}_./-])
+                   (?:node:(?=\p{L})[\w./-]++(?::\d++)*+|
+                      (?:\d{1,5}(?:-\d{1,5})?/(?i:tcp|udp|sctp)|HTTP/\d(?:\.\d)?|
+                         \d(?>[\d.,]{0,15})\x20?\p{L}{1,12}/s)#{ALONE})}x
+      # Where Python was. Without the blanks before it, it can be about something else.
+      TRACE = /(?<!\p{Alnum})(?<blanks>\x20\x20)?+File\x20"(?!<)[^"[:cntrl:]]++",\x20line\x20\d++
+               (?(<blanks>)|(?=,\x20in\x20))/x
       # A path with a root, in quotes that no word is in the middle of. The backslash is
       # there when the quotes are in a string.
       QUOTED = %r{(?<!\p{Alnum})(?<quote>\\?["'])(?<path>(?:~|\.{0,2}|#{VARIABLE})/
@@ -94,7 +123,19 @@ module Obentou
       AFTER_STARS = %r{(?![*/]|\.?\p{Alnum})}
       # What a compiler has before a directory, as in "-I/usr/include".
       OPTION = %r{\A-[A-Za-z](?=(?:~|\.{0,2}|#{VARIABLE})/)}
-      FILE_NAME = /[^.]\.\p{L}[\p{L}\p{N}]*\z/
+      FILE_NAME = /[^.]\.\p{L}[\p{L}\p{N}]*\z|
+                   \A(?:Rake|Gem|GNUmake|[Mm]ake|Docker|Container|Vagrant|Guard|Cap|Proc|Brew|Pod|Fast|
+                         Jenkins|[Jj]ust)file\z/x
+      # What a compiler writes after the name of a file. A call can look the same up to
+      # the colon, and ends the line there when it is a condition.
+      COMPILED = /\A\(\d++(?:,\d++)*+\)(?::\x20\S|\x20:\x20(?:fatal|error|warning|note)\b)/
+      # What pytest writes after it.
+      TESTED = /\A::[\p{L}_]/
+      # Longer than the place in a file that a compiler writes.
+      AFTER_NAME = 40
+      # A line of a diff with names of files, and what git puts before those.
+      DIFF = %r{\A(?:diff\x20--git\x20|Binary\x20files\x20|(?:---|\+\+\+)\x20"?[ab]/)}
+      DIFF_PREFIX = %r{\A[ab]/(?=[^:/])}
 
       # Labels for so many hints, the short ones first. None is the beginning of
       # another one, so nothing has to end them.
@@ -195,20 +236,16 @@ module Obentou
           path = FileAddress.path(passage.part(from, to), local_host: @local_host)
           yield (:path if path), path, from, to
         end
+        traces(passage, &)
         quoted_paths(passage, &)
         passage.each_match(ADDRESS) { |from, to| yield :path, nil, from, to }
         remotes(passage, &)
         passage.each_match(IMAGE) { |from, to| yield :path, passage.part(from, to), from, to }
+        passage.each_match(NO_PATH) { |from, to| yield :path, nil, from, to }
+        pages(passage, &)
         computers(passage, &)
         passage.each_match(TAG) { |from, to| yield nil, nil, from, to }
-        passage.each_match(PATH) do |from, to|
-          next yield nil, nil, from, to if rest?(passage, from, to)
-
-          text = passage.part(from, to)
-          from += text.slice!(OPTION).to_s.bytesize
-          text = path(text)
-          yield :path, text, from, from + text.bytesize if text
-        end
+        paths(passage, &)
         passage.each_match(HASH) do |from, to|
           text = passage.part(from, to)
           yield :hash, text, from, to if text.match?(/\d/) && text.match?(/[a-f]/)
@@ -242,6 +279,14 @@ module Obentou
         end
       end
 
+      def traces(passage)
+        passage.each_match(TRACE) do |from, to|
+          before, path, line = passage.part(from, to).split(/"(?:, line )?/)
+          from += before.bytesize + 1
+          yield :path, "#{path}:#{line}", from, from + path.bytesize
+        end
+      end
+
       # Without a blank in them, they are found as all the others.
       def quoted_paths(passage)
         passage.each_match(QUOTED) do |from, to|
@@ -258,6 +303,13 @@ module Obentou
           text = without_dots(passage.part(from, to))
           path = text[/:(.*)/, 1]
           yield :path, text, from, from + text.bytesize if path.match?(%r{/|\.git\z}) && !path.include?("//")
+        end
+      end
+
+      def pages(passage)
+        passage.each_match(PAGE) do |from, to|
+          text = passage.part(from, to).sub(PAGE_END, "")
+          yield :path, text, from, from + text.bytesize
         end
       end
 
@@ -283,6 +335,26 @@ module Obentou
         groups.all?(/\A\h{1,4}\z/) && more.nil? && (last ? groups.size < 8 : groups.size == 8)
       end
 
+      def paths(passage)
+        diff = passage.text.match?(DIFF)
+        passage.each_match(PATH) do |from, to|
+          next yield nil, nil, from, to if rest?(passage, from, to)
+
+          text = passage.part(from, to)
+          prefix = text.slice!(DIFF_PREFIX) if diff
+          from += (prefix || text.slice!(OPTION)).to_s.bytesize
+          renamed = text.gsub!(NEW_NAME) { Regexp.last_match(1) }
+          text = path(text, file: prefix || renamed || file?(text, passage, to))
+          yield :path, text, from, to if text
+        end
+      end
+
+      # Whether what follows a name shows that it is the one of a file.
+      def file?(name, passage, to)
+        after = passage.part(to, to + AFTER_NAME).scrub
+        after.match?(COMPILED) ? name.match?(FILE_NAME) : after.match?(TESTED) && name.end_with?(".py")
+      end
+
       # Whether a match is only the end of a path. Three stars and a character before
       # or after them have up to 8 bytes.
       def rest?(passage, from, to)
@@ -296,13 +368,16 @@ module Obentou
         stars.nil? || !passage.part(to, to + 8).scrub.match?(/\A#{Regexp.escape(stars)}#{AFTER_STARS}/)
       end
 
-      # A word is a path when it has a slash, or the number of a line.
-      def path(text)
-        name, place = text.match(/\A([^:]+)(:.*)?\z/).captures
+      # A word is a path when it has a slash, or the number of a line, or when it is
+      # known to be a +file+.
+      def path(text, file:)
+        name, place = text.match(/\A([^:]+)(:.*)?\z/)&.captures
+        return unless name
+
         name = without_dots(name) unless place
         return if name.include?("//") || !name.match?(%r{\p{L}|\A[.~]+/})
 
-        "#{name}#{place}" if name.include?("/") || (place && name.match?(FILE_NAME))
+        "#{name}#{place}" if file || name.include?("/") || (place && name.match?(FILE_NAME))
       end
 
       # The end of a sentence does not belong to a path, but "/a/.." does.

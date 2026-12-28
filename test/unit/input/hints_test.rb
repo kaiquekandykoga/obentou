@@ -202,6 +202,46 @@ class HintsTest < Test::Unit::TestCase
     assert_equal [[0, 5, "a", :hint]], hints("cc -I/usr/include").labels
   end
 
+  data(
+    "Node" => ["at Module._compile (node:internal/modules/cjs/loader:1228:14) node:fs/promises", []],
+    "no module" => ["my-node:a/b node:/a/b node/a.js:3", ["a/b", "/a/b", "node/a.js:3"]],
+    "ports" => ["80:80/tcp 53/udp 22/tcp, 80:30080/TCP 8000-8010/tcp.", []],
+    "no ports" => ["lib/80/tcp 80/tcp/x 80/tcp.rb net/tcp", ["lib/80/tcp", "80/tcp/x", "80/tcp.rb", "net/tcp"]],
+    "a request" => ['"GET /index.html HTTP/1.1" 200', ["/index.html"]], "versions" => ["HTTP/2 200 HTTP/1.0.", []],
+    "no version" => ["HTTP/2/x a/HTTP/2 HTTP/a", ["HTTP/2/x", "a/HTTP/2", "HTTP/a"]],
+    "rates" => ["12MB/s 3.4MB/s, 1.2 KB/s (10.0GiB/s) 5 it/s] 100 req/s. 1,234.5 kB/s", []],
+    "no rates" => ["lib/s req/s 5 it/src 5 a/s.rb 5 a/s/b", ["lib/s", "req/s", "it/src", "a/s.rb", "a/s/b"]]
+  )
+  test "a slash does not make a path of" do |(text, paths)|
+    assert_equal paths.map { |path| [:path, path] }, found(text)
+  end
+
+  test "finds the computers before ports with a protocol" do
+    assert_equal [[:ip, "0.0.0.0:80"]], found("0.0.0.0:80->80/tcp, :::80->80/tcp")
+    ips = [[:ip, "127.0.0.1:3000"], [:ip, "172.17.0.2:80"]]
+    assert_equal ips, found("127.0.0.1:3000->172.17.0.2:80/tcp")
+  end
+
+  data(
+    "this computer" => ["Running on localhost:3000/admin.", ["localhost:3000/admin"]],
+    "a name" => ["curl example.com:8080/v1/users", ["example.com:8080/v1/users"]],
+    "a number" => ["10.0.0.1:3000/a/b", ["10.0.0.1:3000/a/b"]],
+    "a query" => ["(localhost:80/a?b=1&c=/d#e), x=a.b-c.de:443/f_(g):",
+                  ["localhost:80/a?b=1&c=/d#e", "a.b-c.de:443/f_(g)"]],
+    "a file" => ["file.rb:12/x a.log:2024/01/02 x", ["file.rb:12", "/x"]],
+    "no port" => ["host:/a/b PATH=/a:/b localhost:/c", ["/a/b", "/a", "/b", "/c"]]
+  )
+  test "finds the whole address without a scheme:" do |(text, paths)|
+    assert_equal paths.map { |path| [:path, path] }, found(text)
+  end
+
+  test "finds the whole address of a socket, which is no link" do
+    paths = ["ws://localhost:8080/ws", "wss://example.com/socket"]
+    assert_equal paths.map { |path| [:path, path] }, found("ws://localhost:8080/ws (wss://example.com/socket)")
+    assert_equal [[:link, "https://a.b"], [:path, "wss://c/d"]], found("https://a.b,wss://c/d")
+    assert_empty found("xws://a/b ws://")
+  end
+
   test "long lines of colons, digits and brackets take no long time" do
     dots = "." * 9000
     ["1:", ":", "a:b:", "1::", "[1::", "file://", "file:///(", "file:///a(b", "file:///a.", "-I/", ".", "::#{dots}1",

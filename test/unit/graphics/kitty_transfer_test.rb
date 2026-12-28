@@ -54,6 +54,34 @@ class KittyTransferTest < Test::Unit::TestCase
     assert_equal ["abcdefghi", "\e_Gi=1;OK\e\\"], [placements.first&.image&.pixels, @replies]
   end
 
+  data("id" => ["i=5", /\A\e_Gi=5;OK\e\\\z/], "number" => ["I=5", /\A\e_G[^;]*I=5;OK\e\\\z/])
+  test "chunks can repeat only the id of the transfer" do |(id, answer)|
+    kitty("a=T,f=24,s=3,v=1,#{id},m=1", "abc")
+    kitty("#{id},m=1", "abc")
+    kitty("#{id},q=0,m=0", "ghi")
+    assert_equal(["abcabcghi"], placements.map { |placement| placement.image.pixels })
+    assert_match answer, @replies
+  end
+
+  data("with the action" => "a=f,i=1", "without the action" => "i=1")
+  test "chunks of an animation frame can repeat the id" do |control|
+    kitty("a=f,f=24,s=2,v=1,i=1,q=2,m=1", "abc")
+    kitty("#{control},m=1", "def")
+    kitty("#{control},m=0", "ghi")
+    assert_empty @replies, "the frame is not quiet any more, so its first chunk was lost"
+  end
+
+  data("another id" => ["i=5", "i=6"], "another number" => ["I=5", "I=6"], "a number for an id" => ["i=5", "I=5"],
+       "an id for no id" => ["q=0", "i=5"], "a frame for an image" => ["i=5", "a=f,i=5"],
+       "the id and a size" => ["i=5", "i=5,s=2"])
+  test "a chunk with other keys than the id of the transfer interrupts it" do |(first, second)|
+    kitty("a=T,f=24,s=2,v=1,#{first},m=1", "abc")
+    kitty("#{second},m=0", "xyz")
+    assert_match(/;EINVAL/, @replies)
+    kitty("m=0", "xyz")
+    assert_empty placements
+  end
+
   test "the same image can be sent again after it was interrupted" do
     2.times { kitty("a=T,f=24,s=3,v=1,i=1,m=1", "abc") }
     kitty("m=1", "def")

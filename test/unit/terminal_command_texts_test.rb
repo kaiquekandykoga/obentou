@@ -156,6 +156,86 @@ class TerminalCommandTextsTest < Test::Unit::TestCase
     assert_equal((1..5).map { |n| [n.to_s, "out12345"] }, commands.map { |command| texts(command) })
   end
 
+  # -- Positions in a blank part of a row -----------------------------------
+
+  def move_right(column) = "\e[1;#{column + 1}H"
+  def output_column = screen.last_command.output[1] - screen.position[0]
+
+  # Input, column of the output, widths of the window.
+  data("a blank last column" => ["x", 49, [40]],
+       "text up to the edge" => ["x" * 38, 49, [40]],
+       "text that wraps up to the edge" => ["x" * 38, 49, [20]],
+       "text that wraps" => ["x" * 38, 49, [30]],
+       "the output at the edge" => ["x", 40, [40]],
+       "the text and the output at the edge" => ["x" * 38, 40, [40]],
+       "a wide character at the edge" => ["#{"x" * 36}弁", 49, [40]],
+       "one column" => ["x", 49, [1]],
+       "several widths" => ["x", 49, [40, 60, 20, 50, 7]],
+       "a pending wrap" => ["x" * 58, 60, [60, 30, 50]])
+  test "an output that begins after blanks is whole in a narrower window, with" do |(typed, column, widths)|
+    @terminal = build(cols: 60, rows: 50, history_limit: 100)
+    feed("#{prompt}#{typed}#{move_right(column) if column < 60}\e]133;C\a")
+    assert_equal "", written_by(commands[0])
+    widths.each do |cols|
+      @terminal.resize(cols, 50)
+      assert_equal [0, ""], [output_column, written_by(commands[0])], cols.to_s
+    end
+    feed("hello\r\nworld\r\n\e]133;D;0\a")
+    [widths.last, 60, 25, 60].each do |cols|
+      @terminal.resize(cols, 50)
+      assert_equal "hello\nworld", written_by(commands[0]), cols.to_s
+    end
+  end
+
+  test "a finished command after blanks keeps its texts in a narrower window" do
+    @terminal = build(cols: 60)
+    feed("#{prompt}ls#{move_right(45)}\e]133;C\a#{move_right(50)}\e]133;D;0\a\r\n#{shell("b")}")
+    [40, 4, 60, 30].each do |cols|
+      @terminal.resize(cols, 6)
+      assert_equal [["ls", ""], %w[b out]], commands.map { |command| texts(command) }, cols.to_s
+    end
+  end
+
+  test "a prompt after blanks stays before its input in a narrower window" do
+    @terminal = build(cols: 60)
+    feed("#{move_right(48)}\e]133;A\a#{move_right(50)}\e]133;B\a")
+    @terminal.resize(40, 6)
+    feed("ls\r\n\e]133;C\aout\r\n\e]133;D\a")
+    assert_equal %w[ls out], texts(commands[0])
+  end
+
+  test "a prompt at the right leaves the texts whole in a narrower window" do
+    right = "\e7#{move_right(55)}\e]133;A;k=r\a[r]\e]133;B\a\e8"
+    @terminal = build(cols: 60)
+    feed("#{prompt}#{right}ls#{move_right(59)}\e]133;C\a")
+    [40, 57, 30].each { |cols| @terminal.resize(cols, 6) }
+    feed("hello\r\nworld\r\n\e]133;D;0\a")
+    assert_equal "hello\nworld", written_by(commands[0])
+  end
+
+  # The cursor cannot wait for a wrap there, so it stays on the last character.
+  data("on the text" => 40, "after blanks" => 49)
+  test "an output is whole in a narrower window without automatic wrapping, with the cursor" do |column|
+    @terminal = build(cols: 60)
+    feed("\e[?7l#{prompt}#{"x" * 38}#{move_right(column)}\e]133;C\a")
+    @terminal.resize(40, 6)
+    assert_equal [0, ""], [output_column, written_by(commands[0])]
+    feed("h\r\nworld\r\n")
+    assert_equal "h\nworld", written_by(commands[0])
+  end
+
+  data("on another row" => ["\r\n", ""], "after them" => ["\e[1;55H", ""], "before them" => ["\e[1;1H", nil])
+  test "positions after blanks keep their order in a narrower window, with the cursor" do |(move, output)|
+    @terminal = build(cols: 60)
+    feed("#{move_right(38)}\e]133;A\a#{move_right(40)}\e]133;B\a#{move_right(45)}\e]133;C\a#{move}")
+    @terminal.resize(40, 6)
+    command = screen.last_command
+    positions = [command.prompt, command.input, command.output]
+    assert_equal positions.sort, positions
+    assert_operator command.output[1], :<=, 40
+    assert_equal ["", output], texts(command)
+  end
+
   # -- Texts that are gone --------------------------------------------------
 
   data("a prompt that replaces it" => "\e[H\e]133;A\a\e]133;B\aother\r\n\e]133;C\aother\r\n",

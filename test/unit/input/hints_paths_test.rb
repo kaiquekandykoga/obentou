@@ -107,7 +107,8 @@ class HintsPathsTest < Test::Unit::TestCase
     "a hash" => ["$(pwd)/x/7e2562d5e", []], "other letters" => ["`é`/弁/y", []],
     "stars" => ["/a/*/b lib/**/x.rb **/*.rb", ["/a/", "lib/"]], "a question mark" => ["/a/b?/c", ["/a/b"]],
     "other stars" => ["**/x.rb* */y.rb** a**/b** /a/**/b** (a)*/b* é*/b* ****/b****", ["/a/"]],
-    "stars before more" => ["*/a/*.rb **/b/**/c **/d**e", []], "a renamed file" => ["lib/{foo => bar}/x.rb", ["lib/"]]
+    "stars before more" => ["*/a/*.rb **/b/**/c **/d**e", []],
+    "a renamed file" => ["lib/{foo => bar}/x.rb", ["lib/bar/x.rb"]]
   )
   test "finds no path that is only the end of one, after" do |(text, paths)|
     assert_paths paths, text
@@ -235,6 +236,101 @@ class HintsPathsTest < Test::Unit::TestCase
     assert_paths paths, text
   end
 
+  data(
+    "Ruby" => ["Rakefile:12:in 'block' Gemfile:3", ["Rakefile:12", "Gemfile:3"]],
+    "make" => ["make: *** [Makefile:12: all] Error 1", ["Makefile:12"]],
+    "others" => ["Dockerfile:12 GNUmakefile:4 Makefile:12:3.", ["Dockerfile:12", "GNUmakefile:4", "Makefile:12:3"]],
+    "no file" => ["Makefile Rakefile: Gemfile:x localhost:3000 error:12 MyMakefile:3 Makefiles:4", []]
+  )
+  test "knows files without an extension by their names:" do |(text, paths)|
+    assert_paths paths, text
+  end
+
+  data(
+    "C" => ["foo.c(12): error C2065", ["foo.c"]], "C#" => ["Program.cs(12,5): error CS0103", ["Program.cs"]],
+    "older ones" => ["foo.c(12) : fatal error C1083 makefile(3) : warning U4", ["foo.c", "makefile"]],
+    "calls" => ["foo.bar(12) foo.bar(12). x ? foo.bar(12) : 3", []], "a condition" => ["if foo.bar(12):", []],
+    "no number" => ["foo.bar(x): y foo.bar(): y foo(12): y", []]
+  )
+  test "finds a file before the place that a compiler writes in brackets:" do |(text, paths)|
+    assert_paths paths, text
+  end
+
+  data(
+    "a directory" => ["rename lib/{a => b}/foo.rb (100%)", ["lib/b/foo.rb"]],
+    "a file" => ["lib/{a.rb => b.rb}", ["lib/b.rb"]],
+    "more of them" => ["lib/{old/deep => new}/a.rb", ["lib/new/a.rb"]],
+    "a new directory" => [" lib/{ => sub}/a.rb | 2 +-", ["lib/sub/a.rb"]],
+    "a directory less" => ["lib/{sub => }/a.rb {sub => }/b.rb", ["lib/a.rb", "b.rb"]],
+    "the first directory" => ["{old => new}/a.rb", ["new/a.rb"]],
+    "blanks and brackets" => ["app/{my x => (y) z}/a.rb", ["app/(y) z/a.rb"]],
+    "the whole name" => ["src/old.rb => src/new.rb", ["src/old.rb", "src/new.rb"]],
+    "a shortened one" => [".../{a => b}/c.rb", []],
+    "code" => ["{a => b} x = {a => 1} f{a => b}/c {a => 1}/2", []], "a value" => ["x = {a => b/c}", ["b/c"]]
+  )
+  test "finds the new path of a file that git renamed:" do |(text, paths)|
+    assert_paths paths, text
+  end
+
+  test "a renamed file has one label, at its beginning" do
+    assert_equal [8, 36], hints(" rename lib/{7e2562d => b/c}/foo.rb x/y").map(&:column)
+  end
+
+  data(
+    "both files" => ["diff --git a/lib/x.rb b/lib/x.rb", { 13 => "lib/x.rb", 24 => "lib/x.rb" }],
+    "the old file" => ["--- a/lib/x.rb", { 6 => "lib/x.rb" }],
+    "the new file" => ["+++ b/lib/x.rb", { 6 => "lib/x.rb" }],
+    "images" => ["Binary files a/lib/x.png and b/lib/x.png differ", { 15 => "lib/x.png", 31 => "lib/x.png" }],
+    "a new image" => ["Binary files /dev/null and b/x.png differ", { 13 => "/dev/null", 29 => "x.png" }],
+    "the root" => ["+++ b/README.md", { 6 => "README.md" }], "no extension" => ["--- a/LICENSE", { 6 => "LICENSE" }],
+    "the same letter" => ["--- a/a/b/x.rb", { 6 => "a/b/x.rb" }], "no name" => ["--- a/", { 4 => "a/" }],
+    "no prefix" => ["--- lib/a/x.rb", { 4 => "lib/a/x.rb" }],
+    "no header" => ["cat a/lib/x.rb +++ b/x.rb", { 4 => "a/lib/x.rb", 19 => "b/x.rb" }]
+  )
+  test "leaves out the prefixes in the header of a diff:" do |(text, paths)|
+    assert_equal(paths, hints(text).to_h { |hint| [hint.column, hint.text] })
+  end
+
+  data(
+    "a name" => ['  File "app.py", line 12, in <module>', ["app.py:12"]],
+    "a root" => ['  File "/usr/lib/python3/a.py", line 12, in f', ["/usr/lib/python3/a.py:12"]],
+    "blanks" => ['  File "/a b/my file.py", line 3, in f', ["/a b/my file.py:3"]],
+    "wrong syntax" => ['  File "my app.py", line 3', ["my app.py:3"]],
+    "no blanks before it" => ['File "a/b.py", line 3, in f', ["a/b.py:3"]],
+    "no file" => ['  File "<stdin>", line 1   File "<frozen importlib._bootstrap>", line 2, in f', []],
+    "no line" => ['  File "app.py", line x, File "", line 1', []]
+  )
+  test "finds the line in a traceback of Python:" do |(text, paths)|
+    assert_paths paths, text
+  end
+
+  test "the label of a file in a traceback is after the quote" do
+    assert_equal [8], hints('  File "app.py", line 12, in f').map(&:column)
+  end
+
+  data(
+    "a file" => ["test_a.py::TestX::test_y FAILED", ["test_a.py"]],
+    "a directory" => ["tests/test_a.py::test_y", ["tests/test_a.py"]],
+    "names" => ["Foo::Bar std::vector a.b::c a.rb::C a.py:: a.py", []]
+  )
+  test "finds the file of a test of Python:" do |(text, paths)|
+    assert_paths paths, text
+  end
+
+  data(
+    "latest" => ["docker.io/library/nginx:latest a/b:latest.", ["docker.io/library/nginx:latest", "a/b:latest"]],
+    "a registry" => ["ghcr.io/a/b:v1.2 ghcr.io/a/b:main: x", ["ghcr.io/a/b:v1.2", "ghcr.io/a/b:main"]],
+    "this computer" => ["localhost/a:dev localhost:5000/b:dev", ["localhost/a:dev", "localhost:5000/b:dev"]],
+    "a port" => ["hub:5000/b:dev-1", ["hub:5000/b:dev-1"]],
+    "a digest" => ["ghcr.io/a/b:main@sha256:#{DIGEST}", ["ghcr.io/a/b:main@sha256:#{DIGEST}"]],
+    "files" => ["lib/a.rb:in src/a:word example.com/a.rb:warning conf.d/a:b",
+                ["lib/a.rb", "src/a", "example.com/a.rb", "conf.d/a"]],
+    "latest after a file" => ["lib/a.rb:latest a/b:latest/c", ["lib/a.rb", "a/b", "latest/c"]]
+  )
+  test "keeps a word as the tag of an image:" do |(text, paths)|
+    assert_equal paths, hints(text, cols: 200).map(&:text)
+  end
+
   # The time limit is far above what it needs, for slow computers.
   test "long lines of the signs in paths take no long time" do
     letters = "a" * 60_000
@@ -248,7 +344,12 @@ class HintsPathsTest < Test::Unit::TestCase
      "a://", "://(", "://{a", "://a,", "://a,b:1", "://a,(", "://<a>:", "://#{letters}", "a://a,#{letters}", "a:1",
      "a:1/", "a/b:1.", "a/b:1-", "a/b:#{"1.a-" * 14_000}", "a/#{"a." * 29_000}", "a/b:#{"1" * 59_000}",
      "@sha256:", "a/b@sha256:1", ".../", "…/", "a.b:12:30:45", ":2024-01-02",
-     "#{letters.tr("a", "s")}ftp://"].each do |part|
+     "#{letters.tr("a", "s")}ftp://", "{a => ", "/{a => b}", "{a => b}/", "/{ => ", "/{#{letters}", "{a #{blanks}",
+     "a.c(1", "a.c(1): e", "a.py::", "node:", "node:a/", "1,", "1.", "1 a/s", "1a", "80/tcp", "1-1", "HTTP/1.",
+     "localhost:1/", "a.bc:8080/", "a.", "a.bc:", "a.bc:8080/a.", "a.bc:8080/#{"." * 59_000}a", "ws://", "  File \"",
+     "  File \"a\", line 1", "  File \"#{letters}", "a.bc/", "a.bc/a:b", "a.bc/#{"a/" * 29_000}",
+     "a.bc/a:#{"a-" * 29_000}",
+     "a.bc/#{"a.b" * 19_000}", "a/b:latest"].each do |part|
       terminal = build_terminal(cols: 1000, rows: 62)
       terminal.feed(part * [60_000 / part.length, 1].max)
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)

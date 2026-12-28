@@ -13,11 +13,11 @@ module Obentou
       # Not in the middle of the name of another scheme, as "sftp" and "svn+ssh".
       WHOLE_SCHEME = /(?<![a-z0-9])(?<![a-z0-9][+.-])/i
       START = %r{(?:https?|#{WHOLE_SCHEME}ftp)://}i
-      # Those of repositories too. No browser opens them.
-      ANY_START = %r{#{START}|(?<!\p{Alnum})(?<!\p{Alnum}[+.-])(?i:(?:git\+)?ssh|git|sftp)://}
+      # Those of repositories and sockets too. No browser opens them.
+      ANY_START = %r{#{START}|(?<!\p{Alnum})(?<!\p{Alnum}[+.-])(?i:(?:git\+)?ssh|git|sftp|wss?)://}
       # Between two addresses of a list. One without such a sign before it, as in
       # "https://a.b/?u=https://c.d", is a part of the other one.
-      JOINT = %r{[,;|](?=(?:https?|s?ftp|file|(?:git\+)?ssh|git)://|mailto:)}i
+      JOINT = %r{[,;|](?=(?:https?|s?ftp|file|(?:git\+)?ssh|git|wss?)://|mailto:)}i
       SIGN = /(?!#{JOINT})[^[:space:]<>"'`\\#{ENDINGS}]/
       # Inside a word, but not before the "s" that a sentence puts after an address.
       APOSTROPHE = %r{(?<=\p{Alnum})'(?=\p{Alnum})(?!s(?![_\-/%.~+=]?\p{Alnum}))}
