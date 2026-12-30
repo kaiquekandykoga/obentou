@@ -18,6 +18,9 @@ module Obentou
       def current = @current ||= detect
       def macos? = current == :macos
 
+      # The other BSDs tell about processes in their own ways.
+      def freebsd?(host_os = RbConfig::CONFIG["host_os"]) = host_os.start_with?("freebsd")
+
       # The program that opens a URL or a file with its default application.
       def opener = macos? ? "open" : "xdg-open"
     end

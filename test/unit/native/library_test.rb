@@ -64,4 +64,10 @@ class PlatformTest < Test::Unit::TestCase
   test "rejects other systems" do
     assert_raise(Obentou::Error) { Obentou::Platform.detect("mswin64") }
   end
+
+  data("freebsd14.1" => true, "freebsd15.0" => true, "openbsd7.6" => false, "netbsd" => false,
+       "dragonfly6.4" => false, "linux-gnu" => false, "darwin25" => false)
+  test "tells FreeBSD from the other BSDs" do |expected|
+    assert_equal expected, Obentou::Platform.freebsd?(data_label)
+  end
 end

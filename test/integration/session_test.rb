@@ -134,7 +134,7 @@ class SessionTest < Test::Unit::TestCase
   end
 
   test "knows the directory of a shell" do
-    omit("this system does not tell") if Obentou::Platform.current == :bsd
+    omit("this system does not tell") if Obentou::Platform.current == :bsd && !Obentou::Platform.freebsd?
     Dir.mktmpdir do |root|
       first, second = %w[弁当 b].map { |name| File.join(File.realpath(root), name).tap { |path| Dir.mkdir(path) } }
       start("/bin/sh", "-i", env: { "PS1" => "ready> ", "ENV" => nil }, directory: first)

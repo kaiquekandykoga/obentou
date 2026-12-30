@@ -182,7 +182,8 @@ as in `obentou -e htop`.
 - **The prompt** of the last shell makes way for that of the new one. When it has several lines, the upper ones stay,
   unless the [shell integration](#shell-integration) marks them.
 - **The directory** counts when you open obentou from the desktop. From a shell in a directory other than `/` and your
-  home, it starts there. On BSD, the shell has to tell its directory, as fish does.
+  home, it starts there. On OpenBSD, NetBSD and DragonFly BSD, the shell has to tell its directory, as
+  fish does.
 - **Your configuration wins.** After a change of its font size, columns or rows, the window gets the new size.
 - **With several windows,** the last one that you close counts. The next window that opens gets its text, and others
   that open meanwhile start fresh.
