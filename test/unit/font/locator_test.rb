@@ -158,6 +158,52 @@ class LocatorTest < Test::Unit::TestCase
     ENV["HOME"] = home
   end
 
+  def files_below(directory)
+    Obentou::Font::Locator.new(platform: :macos).send(:files_below, directory)
+  end
+
+  data("brackets" => "ho[m]e", "braces" => "{a,b}", "star" => "a*", "question mark" => "a?", "backslash" => "a\\b",
+       "open bracket" => "a[", "open brace" => "a{", "ordinary" => "home")
+  test "finds the fonts of a home directory whatever its name" do |name|
+    home = Dir.home
+    Dir.mktmpdir do |directory|
+      ENV["HOME"] = File.join(directory, name)
+      fonts = File.join(directory, name, "Library/Fonts")
+      FileUtils.mkdir_p(File.join(fonts, "Sub"))
+      expected = %w[Sub/b.otf a.ttf].map { |file| File.join(fonts, file) }
+      expected.each { |path| File.write(path, "") }
+      found = Obentou::Font::Locator.new(platform: :macos).send(:font_files)
+      assert_equal expected, found.select { |path| path.start_with?(directory) }.sort
+    end
+  ensure
+    ENV["HOME"] = home
+  end
+
+  test "finds the fonts of a directory that is a symbolic link, but not those behind a link inside it" do
+    Dir.mktmpdir do |directory|
+      %w[real other].each { |name| FileUtils.mkdir_p(File.join(directory, name)) }
+      %w[real/a.ttf other/b.ttf].each { |name| File.write(File.join(directory, name), "") }
+      File.symlink(File.join(directory, "other"), File.join(directory, "real/inner"))
+      File.symlink(File.join(directory, "real"), File.join(directory, "link"))
+      assert_equal [File.join(directory, "link/a.ttf")], files_below(File.join(directory, "link"))
+    end
+  end
+
+  # With the locale C, the name of the directory is not valid in its own encoding.
+  test "joins names with different encodings" do
+    Dir.mktmpdir do |directory|
+      fonts = File.join(directory, "café")
+      FileUtils.mkdir_p(fonts)
+      File.write(File.join(fonts, "日本.ttf"), "")
+      found = files_below(fonts.dup.force_encoding(Encoding::US_ASCII))
+      assert_equal([File.join(fonts, "日本.ttf").b], found.map(&:b))
+    end
+  end
+
+  test "finds nothing in a directory that is missing" do
+    assert_equal [], files_below("/no/such/directory")
+  end
+
   # Answers like fontconfig for one family: with the closest style it has.
   class FakeStylesOfFontconfig < Obentou::Font::Locator
     def initialize(answers)

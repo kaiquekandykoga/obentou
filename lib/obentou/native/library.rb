@@ -47,7 +47,9 @@ module Obentou
       def installed
         return [] unless @platform == :bsd
 
-        files = @directories.flat_map { |directory| Dir[File.join(directory, "lib#{@name}{,-2.0}.so*")] }
+        files = @directories.flat_map do |directory|
+          Dir.glob("lib#{@name}{,-2.0}.so*", base: directory).map { |file| File.join(directory, file) }
+        end
         files.sort_by { |file| file[/\.so\.?(.*)\z/, 1].split(".").map(&:to_i) }.reverse
       end
 

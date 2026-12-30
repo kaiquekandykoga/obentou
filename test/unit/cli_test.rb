@@ -132,7 +132,8 @@ class CliTest < Test::Unit::TestCase
        "a name that begins as the one of a picture" => "<svgs></svgs>", "a page" => "<!DOCTYPE html><html></html>",
        "a comment without an end" => "<!-- <svg>", "text with a P" => "P1 is a report", "P and a word" => "P6\nwidth 5",
        "P and an ordinal" => "P3 2nd draft", "P and a number without a space" => "P41 5", "P7" => "P7 the last\nWIDTH",
-       "P and only a comment" => "P2\n# 5 5\n")
+       "P and only a comment" => "P2\n# 5 5\n",
+       "a film" => "\0\0\0\x18ftypisom\0\0\0\0")
   test "icat reports a file that is no picture" do |content|
     Dir.mktmpdir do |directory|
       path = File.join(directory, "notes.txt")
@@ -152,7 +153,9 @@ class CliTest < Test::Unit::TestCase
        "SVG after its type" => "<!-- x --><!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\"\n\"http://a.b/c.dtd\">\n<svg>",
        "SVG after a type with entities" => "<!DOCTYPE svg [\n<!ENTITY a \"b\">\n]>\n<svg>",
        "PBM" => "P1 3 3\n", "PPM after comments" => "P6\n# by hand\n#\n 12 5\n255\n", "PAM" => "P7\nWIDTH 5\n",
-       "PAM after a comment" => "P7\n# by hand\nWIDTH 5\n")
+       "PAM after a comment" => "P7\n# by hand\nWIDTH 5\n",
+       **%w[avif avis heic heix heim heis hevc hevx hevm hevs mif1 msf1]
+         .to_h { |brand| ["the brand #{brand}", "\0\0\0\x18ftyp#{brand}\0\0\0\0"] })
   test "icat knows other pictures by their first bytes" do |content|
     Dir.mktmpdir do |directory|
       path = File.join(directory, "picture")

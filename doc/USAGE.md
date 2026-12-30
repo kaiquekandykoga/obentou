@@ -283,7 +283,7 @@ Other languages do not need this command. The variable `OBENTOU_SOCKET` has the 
 JSON object on one line, and so is its answer:
 
 ```sh
-printf '%s\n' '{"command":"set-theme","arguments":{"name":"sushi"}}' | nc -U "$OBENTOU_SOCKET"
+printf '%s\n' '{"command":"set-theme","arguments":{"name":"gruvbox"}}' | nc -U "$OBENTOU_SOCKET"
 ```
 
 The reference has [the arguments and the answers](REFERENCE.md#the-socket).

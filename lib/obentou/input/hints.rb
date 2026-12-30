@@ -24,7 +24,11 @@ module Obentou
       # What a sentence puts after an address, but not the "::" at its end.
       IPV6_END = /(?<!\.)\.+\z|(?<!:):\z/
       IPV6_LENGTH = 45
-      HASH = /(?<![\p{Alnum}_-])(?:[0-9a-f]{64}|[0-9a-f]{7,40})(?![\p{Alnum}_-])/
+      HASH = /(?<![\p{Alnum}_-])(?:[0-9a-f]{128}|[0-9a-f]{96}|[0-9a-f]{64}|[0-9a-f]{7,40})(?![\p{Alnum}_-])/
+      # In a diff, all of them are hashes, and one of a merge has more.
+      HASHES = /(?<=\Aindex\x20)(?:#{HASH},)*+#{HASH}\.\.#{HASH}|#{HASH}(?:\.\.\.?#{HASH})?/
+      # What git writes for a file that does not exist.
+      NULL_ID = /\A0+\z/
       NAME = '[\p{L}\p{M}\p{N}_.@%+~\-]'
       # Of a shell. A path that begins without it would be another one.
       VARIABLE = /\$(?:[A-Za-z_]\w*+|\{[A-Za-z_]\w*+\})/
@@ -60,7 +64,12 @@ module Obentou
       DATE = %r{\d{4}(?:-\d\d-|/\d\d/)\d\d(?!\d)}
       TIME = /(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?!:?\d)/
       NUMBER = /:(?!#{DATE}|#{TIME})\d+/
-      PATH = /(?:#{RENAMED_FIRST}#{OTHER_NAMES}|#{FIRST_NAME}(?:#{OTHER_NAMES})?|#{OTHER_NAMES})
+      # What grep prints before a line that is near one it has found, as "lib/a.rb-12-".
+      # A dash can be in a name too, so only a file with an extension counts.
+      CONTEXT_END = %r{(?<=[^./])\.\p{L}[\p{L}\p{N}]*+-(?!#{DATE})\d++-}
+      CONTEXT_NAME = /(?!#{CONTEXT_END})(?:#{WORD}|#{BRACKETED})/
+      CONTEXT = %r{\A(?:#{CONTEXT_NAME})*+/(?:#{CONTEXT_NAME}|/)*+#{CONTEXT_END}}
+      PATH = /#{CONTEXT}|(?:#{RENAMED_FIRST}#{OTHER_NAMES}|#{FIRST_NAME}(?:#{OTHER_NAMES})?|#{OTHER_NAMES})
               (?:#{NUMBER}(?:#{NUMBER})?)?/x
       # An image of a container, with its version or its digest. After the name of a
       # file, or without anything but digits, a version is the number of a line.
@@ -99,9 +108,10 @@ module Obentou
                    (?:node:(?=\p{L})[\w./-]++(?::\d++)*+|
                       (?:\d{1,5}(?:-\d{1,5})?/(?i:tcp|udp|sctp)|HTTP/\d(?:\.\d)?|
                          \d(?>[\d.,]{0,15})\x20?\p{L}{1,12}/s)#{ALONE})}x
-      # Where Python was. Without the blanks before it, it can be about something else.
-      TRACE = /(?<!\p{Alnum})(?<blanks>\x20\x20)?+File\x20"(?!<)[^"[:cntrl:]]++",\x20line\x20\d++
-               (?(<blanks>)|(?=,\x20in\x20))/x
+      # Where Python or OCaml was. Without the blanks before it, it can be about
+      # something else.
+      TRACE = /(?<!\p{Alnum})(?<blanks>\x20\x20)?+File\x20"(?!<)[^"[:cntrl:]]++",\x20lines?\x20\d++
+               (?(<blanks>)|(?=,\x20in\x20|(?:-\d++)?,\x20characters\x20))/x
       # A path with a root, in quotes that no word is in the middle of. The backslash is
       # there when the quotes are in a string.
       QUOTED = %r{(?<!\p{Alnum})(?<quote>\\?["'])(?<path>(?:~|\.{0,2}|#{VARIABLE})/
@@ -121,6 +131,9 @@ module Obentou
       # Around bold text in Markdown. More text after them shows a pattern of a shell.
       STARS = /(?<![\p{Alnum}\/)\]}*])\*{1,3}\z/
       AFTER_STARS = %r{(?![*/]|\.?\p{Alnum})}
+      # After it, two slashes are as good as one. Two at the beginning are a comment, or
+      # come before the name of a computer.
+      ROOT = %r{\A(?:/(?!/)|(?:~|\.\.?|#{VARIABLE})/)}
       # What a compiler has before a directory, as in "-I/usr/include".
       OPTION = %r{\A-[A-Za-z](?=(?:~|\.{0,2}|#{VARIABLE})/)}
       FILE_NAME = /[^.]\.\p{L}[\p{L}\p{N}]*\z|
@@ -131,8 +144,28 @@ module Obentou
       COMPILED = /\A\(\d++(?:,\d++)*+\)(?::\x20\S|\x20:\x20(?:fatal|error|warning|note)\b)/
       # What pytest writes after it.
       TESTED = /\A::[\p{L}_]/
-      # Longer than the place in a file that a compiler writes.
+      # Longer than the place in a file that a program writes.
       AFTER_NAME = 40
+      # As long as the longest word of MESSAGES, with a blank and a letter around it.
+      BEFORE_NAME = 8
+      LAST_WORD = /\p{Alnum}++\x20\z/
+      LINE = /((?>\d{1,9}))(?![\p{Alnum}_])/
+      WITH_EXTENSION = %r{[^/]*+/.*#{EXTENSION}}
+      # The place in a file, as the messages of programs write it after the name. In
+      # a sentence it can be about something else, so the name, with the word before
+      # it when there is one, has to look like the second pattern.
+      MESSAGES = {
+        # bash and dash, but not one without a script.
+        /\A:\x20(?:line\x20#{LINE}(?=:)|#{LINE}:\x20(?=\S))/ => %r{(?<!/sh|/bash|/dash|/ksh|/zsh)\z},
+        /\A:line\x20#{LINE}/ => //, # .NET
+        /\A\x20on\x20line\x20#{LINE}/ => /\A(?:in\x20|#{WITH_EXTENSION})/, # PHP
+        /\A\x20line\x20#{LINE}/ => /\A(?:(?:at|on)\x20|#{WITH_EXTENSION})/, # Perl and Terraform
+        /\A\#L(?:#{LINE}|((?>\d{1,9}))C#{LINE})/ => EXTENSION, # GitHub
+        /\A(?::\[#{LINE},#{LINE}\]|:\x20\(#{LINE},\x20#{LINE}\)(?=:))/ => %r{/} # Maven and Kotlin
+      }.freeze
+      # With the number of a line. A dot after a bracket or a quote is the one of a call.
+      DOTFILE = /\A\.\p{L}[\p{L}\p{N}_-]*+:\d/
+      BEFORE_DOTFILE = /(?<![^[:space:](\[<=`"'])(?<![^[:space:](\[<=][`"'])\z/
       # A line of a diff with names of files, and what git puts before those.
       DIFF = %r{\A(?:diff\x20--git\x20|Binary\x20files\x20|(?:---|\+\+\+)\x20"?[ab]/)}
       DIFF_PREFIX = %r{\A[ab]/(?=[^:/])}
@@ -246,10 +279,7 @@ module Obentou
         computers(passage, &)
         passage.each_match(TAG) { |from, to| yield nil, nil, from, to }
         paths(passage, &)
-        passage.each_match(HASH) do |from, to|
-          text = passage.part(from, to)
-          yield :hash, text, from, to if text.match?(/\d/) && text.match?(/[a-f]/)
-        end
+        hashes(passage, &)
       end
 
       # The text of one that leads to another computer can still be a path.
@@ -281,9 +311,13 @@ module Obentou
 
       def traces(passage)
         passage.each_match(TRACE) do |from, to|
-          before, path, line = passage.part(from, to).split(/"(?:, line )?/)
+          before, path, line = passage.part(from, to).split(/"(?:, lines? )?/)
           from += before.bytesize + 1
           yield :path, "#{path}:#{line}", from, from + path.bytesize
+        end
+        passage.each_match(CONTEXT) do |from, to|
+          text = path(passage.part(from, to).sub(/-(\d+)-\z/, ':\1'), file: true)
+          yield :path, text, from, to if text
         end
       end
 
@@ -344,8 +378,41 @@ module Obentou
           prefix = text.slice!(DIFF_PREFIX) if diff
           from += (prefix || text.slice!(OPTION)).to_s.bytesize
           renamed = text.gsub!(NEW_NAME) { Regexp.last_match(1) }
-          text = path(text, file: prefix || renamed || file?(text, passage, to))
+          text << place(text, passage, from, to)
+          text = path(text, file: prefix || renamed || file?(text, passage, to) || dotfile?(text, passage, from))
           yield :path, text, from, to if text
+        end
+      end
+
+      # The place that a message has after a name, as ":12" or ":12:5".
+      def place(name, passage, from, to)
+        return "" if name.match?(/:|\.\z/)
+
+        after = passage.part(to, to + AFTER_NAME).scrub
+        form, known = MESSAGES.find { |form, _| after.match?(form) }
+        return "" unless form && "#{before(passage, from)[LAST_WORD]}#{name}".match?(known)
+
+        ":#{after.match(form).captures.compact.join(":")}"
+      end
+
+      def before(passage, from) = passage.part([from - BEFORE_NAME, 0].max, from).scrub
+
+      def dotfile?(name, passage, from)
+        name.match?(DOTFILE) && before(passage, from).match?(BEFORE_DOTFILE)
+      end
+
+      def hashes(passage)
+        diff = passage.text.start_with?("index ")
+        passage.each_match(HASHES) do |from, to|
+          text = passage.part(from, to)
+          hashes = text.scan(HASH)
+          # One without a letter, or without a digit, is seldom a hash.
+          next unless (diff && hashes.size > 1) || hashes.any? { |hash| hash.match?(/\d/) && hash.match?(/[a-f]/) }
+
+          text.scan(HASH) do |hash|
+            first, last = Regexp.last_match.offset(0)
+            yield :hash, hash, from + first, from + last unless hash.match?(NULL_ID)
+          end
         end
       end
 
@@ -361,7 +428,7 @@ module Obentou
         return true if passage.part(from, from + SHORTENED.bytesize) == SHORTENED
         return false unless passage.part(from, from + 1) == "/"
 
-        before = passage.part([from - 8, 0].max, from).scrub
+        before = before(passage, from)
         return false unless before.match?(REST)
 
         stars = before[STARS]
@@ -375,7 +442,7 @@ module Obentou
         return unless name
 
         name = without_dots(name) unless place
-        return if name.include?("//") || !name.match?(%r{\p{L}|\A[.~]+/})
+        return if (name.include?("//") && !name.match?(ROOT)) || !name.match?(%r{\p{L}|\A[.~]+/})
 
         "#{name}#{place}" if file || name.include?("/") || (place && name.match?(FILE_NAME))
       end

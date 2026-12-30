@@ -187,9 +187,17 @@ module Obentou
 
       def font_files
         @font_files ||= DIRECTORIES.fetch(@platform).flat_map do |directory|
-          Dir[File.join(File.expand_path(directory), "**", "*.*")].select do |path|
+          files_below(File.expand_path(directory)).select do |path|
             EXTENSIONS.include?(File.extname(path).scrub.downcase.delete_prefix("."))
           end
+        end
+      end
+
+      # The directory is no part of the pattern, as its name can have characters
+      # with a meaning there. Joined as bytes: encodings can differ.
+      def files_below(directory)
+        Dir.glob("**/*.*", base: directory).map do |file|
+          File.join(directory.b, file.b).force_encoding(file.encoding)
         end
       end
 

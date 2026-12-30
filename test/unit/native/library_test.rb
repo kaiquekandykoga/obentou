@@ -37,6 +37,16 @@ class NativeLibraryTest < Test::Unit::TestCase
     end
   end
 
+  test "finds the installed files of a directory whatever its name" do
+    Dir.mktmpdir do |parent|
+      directory = File.join(parent, "l[i]b{a,b}")
+      FileUtils.mkdir_p(directory)
+      FileUtils.touch(File.join(directory, "libDemo.so.3"))
+      library = Library.new("Demo", linux: "libDemo.so.3", platform: :bsd, directories: [directory])
+      assert_equal [File.join(directory, "libDemo.so.3")], library.installed
+    end
+  end
+
   test "explains how to install a missing library" do
     library = Library.new("NoSuchLibrary", linux: "libNoSuchLibrary.so.1", package: "nosuch")
     error = assert_raise(Obentou::Native::MissingLibrary) { library.open }

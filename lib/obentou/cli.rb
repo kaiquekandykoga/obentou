@@ -16,8 +16,9 @@ module Obentou
     # What pictures begin with. The terminal can be on another computer, and
     # show more of them than this one can read.
     PICTURE = /\A(?:
-      \x89PNG | GIF8[79]a | \xFF\xD8\xFF | BM | RIFF.{4}WEBP | II\*\x00 | MM\x00\* | .{4}ftyp(?:avi[fs]|hei[cx]|mif1) |
-      \xFF\x0A | \x00{3}\x0CJXL | qoif | \x00\x00\x01\x00 | #{NETPBM} | #{SVG}
+      \x89PNG | GIF8[79]a | \xFF\xD8\xFF | BM | RIFF.{4}WEBP | II\*\x00 | MM\x00\* |
+      .{4}ftyp(?:avi[fs]|hei[cxms]|hev[cxms]|m[is]f1) | \xFF\x0A | \x00{3}\x0CJXL | qoif |
+      \x00\x00\x01\x00 | #{NETPBM} | #{SVG}
     )/mnx
     # So many bytes are enough to know a picture.
     BEGINNING = 64 * 1024
