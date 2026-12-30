@@ -23,6 +23,7 @@ module Obentou
 
         state = @saved_state.take or return
         @first_directory = state.directory if started_by_desktop?
+        @attached = state.tmux
         restore_size(state)
         @terminal.restore(state.history, state.screen)
         redraw
@@ -69,7 +70,8 @@ module Obentou
         contents = @terminal.contents(limit: ROWS, prompt: !waits_at_prompt)
         @saved_state.write(SavedState::State.new(geometry: @window.geometry, font_size: @font_size,
                                                  settings: SavedState::Settings.of(@config),
-                                                 directory: @directory || @terminal.cwd, **contents.to_h))
+                                                 directory: @directory || @terminal.cwd, tmux: attached_session,
+                                                 **contents.to_h))
       rescue StandardError => e
         warn "obentou: cannot save what the window shows: #{e.message}"
       end

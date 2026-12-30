@@ -1,20 +1,27 @@
 # frozen_string_literal: true
 
+require_relative "app/pane_actions"
+require_relative "app/quitting"
 require_relative "app/remote"
 require_relative "app/saved_looks"
 require_relative "app/scripts"
 require_relative "app/sizes"
 require_relative "app/status_bar"
 require_relative "app/title_and_clipboard"
+require_relative "app/tmux_link"
+require_relative "app/tmux_places"
+require_relative "app/with_tmux"
 
 module Obentou
   # A terminal in a window: connects the program, the emulator, the renderer
   # and the user. Everything here runs on the main thread.
   class App
+    include Quitting
     include SavedLooks
     include Scripts
     include Sizes
     include TitleAndClipboard
+    include WithTmux
 
     # How long output is processed before the window gets a turn.
     OUTPUT_BUDGET = 0.006
@@ -28,8 +35,6 @@ module Obentou
     PROGRESS_LIMIT = 15
     # What the text of the status bar can depend on.
     STATUS_EVENTS = %i[title cwd command_started command_finished].freeze
-    # What the menu that SDL makes on macOS has for Quit and Close.
-    MENU_KEYS = %w[cmd+q cmd+w].map { |chord| Input::KeyPress.parse(chord) }.freeze
 
     attr_reader :config, :terminal, :api, :font_size
 
@@ -52,6 +57,7 @@ module Obentou
       @timers = []
       @status_bar = StatusBar.new(self)
       @remote = Remote.new(self) { @window.wake_up }
+      @tmux = TmuxLink.new { @window.wake_up }
       @font_size = config.font_size
       @shown_title = TITLE
       @focused = true
@@ -67,6 +73,7 @@ module Obentou
       open_window
       restore_state
       start_session
+      offer_session
       @problems.each { |message| show_error(message) }
       start_timers
       run_hooks(:start)
@@ -92,8 +99,13 @@ module Obentou
     end
 
     def focused? = @focused
-    def quit = @done = true
-    def send_bytes(bytes) = @session&.write(bytes)
+
+    # What the program gets from the user, or from a script in their place.
+    def send_bytes(bytes)
+      @typed = true
+      @session&.write(bytes)
+    end
+
     def selection = @input.selection
     def toggle_fullscreen = @window.toggle_fullscreen
     def binding_for(press) = @config.binding_for(press)
@@ -190,6 +202,7 @@ module Obentou
     def close
       save_state
     ensure
+      @tmux.close
       @remote.close
       @session&.close
       @themes&.close
@@ -206,6 +219,7 @@ module Obentou
       read_output
       @input.step
       @remote.step
+      step_tmux
       run_timers
       @dirty = true if @status_bar.step(now)
       update_blink
@@ -220,7 +234,7 @@ module Obentou
 
     # Milliseconds until something has to happen, or nil.
     def timeout
-      return 0 if @session.output? || @input.dialog&.waiting? || @remote.request?
+      return 0 if @session.output? || @input.dialog&.waiting? || @remote.request? || @tmux.result?
 
       times = @timers.map(&:time)
       times << @next_blink if blinking?
@@ -240,13 +254,8 @@ module Obentou
       @input.end_batch
     end
 
-    def quits?((name, press, action)) = name == :key && action != :release && binding_for(press) == :quit
-
-    def in_menu?((name, press, action))
-      Platform.macos? && name == :key && action != :release && MENU_KEYS.include?(press)
-    end
-
     def handle_event(event)
+      answer_by_typing(event) if @input.asks?(:reattach)
       case event
       in [:key, press, :release] then @input.key(press, :release)
       in [:key, press, action] then show_cursor { @input.key(press, action) }
@@ -262,13 +271,6 @@ module Obentou
       in [:focus, focused] then change_focus(focused)
       in [:quit] then request_quit
       end
-    end
-
-    # The user wants to quit. Asking twice is an answer.
-    def request_quit
-      return quit if !@config.confirms_quit || @input.asks?(:quit) || !@session&.busy?
-
-      ask(:quit, "A program is still running.  return: quit   escape: cancel") { quit }
     end
 
     def to_grid(x, y)
@@ -319,7 +321,7 @@ module Obentou
       when :progress then @progress_end = (now + PROGRESS_LIMIT if arguments.first)
       end
       @status_bar.change if STATUS_EVENTS.include?(name)
-      arguments.map! { |argument| argument.is_a?(Command) ? Api::Command.new(@terminal, argument) : argument }
+      arguments.map! { |argument| Api::Command.wrap(@terminal, argument) }
       run_hooks(name, *arguments)
     end
 

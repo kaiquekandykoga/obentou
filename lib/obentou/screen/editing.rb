@@ -8,15 +8,19 @@ module Obentou
       # does not continue in the next one.
       def insert_chars(count, style)
         @at_end = false
-        count = count.clamp(0, @cols - @x)
-        @lines[@y].insert(@x, count, style)
+        return unless between_side_margins?
+
+        count = count.clamp(0, row_end - @x)
+        @lines[@y].insert(@x, count, style, row_end)
         @lines[@y].unwrap if @x + count == @cols
       end
 
       def delete_chars(count, style)
         @at_end = false
-        @lines[@y].delete(@x, count.clamp(0, @cols - @x), style)
-        @lines[@y].unwrap
+        return unless between_side_margins?
+
+        @lines[@y].delete(@x, count.clamp(0, row_end - @x), style, row_end)
+        @lines[@y].unwrap if row_end == @cols
       end
 
       def erase_chars(count, style)
@@ -73,7 +77,7 @@ module Obentou
         unwrap_above(0)
         erase_commands(0, @rows - 1) if @last_command
         erase_images(0...@rows, kitty: false)
-        set_region(0, @rows - 1)
+        reset_margins
         move_to(0, 0)
       end
 
@@ -93,6 +97,15 @@ module Obentou
       end
 
       private
+
+      # Deleting at the first row is an edit: nothing goes to the history.
+      def cut_lines(count, style)
+        move_marks(@y, -count)
+        unwrap_above(@y)
+        @lines[@bottom].unwrap
+        lost = @lines.slice!(@y, count)
+        @lines.insert(@bottom - count + 1, *renew_lines(lost, Line::BLANK, style))
+      end
 
       # Only selective erasing remembers what it has found and done.
       def erase_cells(line, x, count, style, selective:)

@@ -45,6 +45,10 @@ end
 
 require_relative "graphics/image"
 require_relative "graphics/placement"
+require_relative "graphics/placeholder"
+require_relative "graphics/virtual_placement"
+require_relative "graphics/virtual_placements"
+require_relative "graphics/placeholder_reader"
 require_relative "graphics/store"
 require_relative "graphics/png"
 require_relative "graphics/gif"

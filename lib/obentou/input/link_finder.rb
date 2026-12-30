@@ -34,15 +34,17 @@ module Obentou
       # The beginning of an address, and something after it.
       COMPLETE = %r{://.}
 
-      # +x+ and +y+ are visible cells.
-      def self.find(screen, x, y)
+      # +x+ and +y+ are visible cells. In a +pane+, an address can go on in its next row.
+      def self.find(screen, x, y, pane: nil)
         row = screen.viewport_top + y
-        line = screen.line_at(row) or return
+        area = pane || screen
+        x -= pane.left if pane
+        line = area.line_at(row) or return
         link = line.styles[x]&.link
         return link[SAFE] && link if link
 
-        before = text_before(screen, row)
-        address_at(before + text_of(line) + text_after(screen, row), before.length + line.text(0, x + 1).length - 1)
+        before = text_before(area, row)
+        address_at(before + text_of(line) + text_after(area, row), before.length + line.text(0, x + 1).length - 1)
       end
 
       # Yields every address in a text that begins with +start+, and its place in bytes.

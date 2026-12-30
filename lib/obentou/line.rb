@@ -158,18 +158,58 @@ module Obentou
       gap.nil? || gap > x || gap + size < x + count
     end
 
-    def insert(x, count, style)
+    # The cells from the column +stop+ on stay where they are.
+    def insert(x, count, style, stop = size)
       split_wide(x)
-      split_wide(size - count)
-      kept = size - x - count
+      split_wide(stop)
+      split_wide(stop - count)
+      kept = stop - x - count
       shift(x, @chars[x, kept], @styles[x, kept], count, style, blank_first: true)
     end
 
-    def delete(x, count, style)
+    def delete(x, count, style, stop = size)
+      split_wide(x)
+      split_wide(stop)
+      split_wide(x + count)
+      kept = stop - x - count
+      shift(x, @chars[x + count, kept], @styles[x + count, kept], count, style, blank_first: false)
+    end
+
+    # The characters and the styles of some cells. The half of a wide character
+    # whose other one is not among them is a blank.
+    def cells(x, count)
+      chars = @chars[x, count]
+      chars[-1] = BLANK if spacer?(x + count)
+      chars[0] = BLANK if spacer?(x)
+      [chars, @styles[x, count]]
+    end
+
+    # Replaces cells by those that #cells has returned.
+    def paste(x, chars, styles)
+      split_wide(x)
+      split_wide(x + chars.size)
+      @chars[x, chars.size] = chars
+      @styles[x, styles.size] = styles
+      @changed = true
+      @cache = nil
+    end
+
+    # Prepares cells for #take_cells, in all lines that take part. They continue
+    # nowhere, and no wide character reaches over the edges.
+    def separate(x, count)
       split_wide(x)
       split_wide(x + count)
-      kept = size - x - count
-      shift(x, @chars[x + count, kept], @styles[x + count, kept], count, style, blank_first: false)
+      unwrap
+      @cache = nil
+    end
+
+    # Takes over the same cells of another line. This runs for every row of a pane
+    # that scrolls.
+    def take_cells(line, x, count)
+      @chars[x, count] = line.chars[x, count]
+      @styles[x, count] = line.styles[x, count]
+      @changed = true
+      @cache = nil
     end
 
     def resize(cols)
@@ -265,9 +305,10 @@ module Obentou
     def shift(x, chars, styles, count, style, blank_first:)
       blanks = [BLANK] * count
       blank_styles = [style] * count
-      @chars[x..] = blank_first ? blanks + chars : chars + blanks
-      @styles[x..] = blank_first ? blank_styles + styles : styles + blank_styles
-      @gap = false
+      width = count + chars.size
+      @chars[x, width] = blank_first ? blanks + chars : chars + blanks
+      @styles[x, width] = blank_first ? blank_styles + styles : styles + blank_styles
+      @gap = false if x + width == size
       @changed = true
       @cache = nil
     end

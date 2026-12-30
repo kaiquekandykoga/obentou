@@ -40,6 +40,16 @@ module Obentou
         placement
       end
 
+      # The images on the visible rows: those that are placed there, and those that
+      # placeholders in the text stand for. This runs for every frame.
+      def shown_placements
+        placed = @screen.visible_placements
+        return placed if @images.virtual.empty?
+
+        @placeholder_reader ||= Graphics::PlaceholderReader.new(@images.virtual)
+        placed + @placeholder_reader.placements(@screen.visible_lines, @screen.viewport_top, @cell_width, @cell_height)
+      end
+
       private
 
       # Rounding errors of the length must not add another cell.
@@ -49,16 +59,18 @@ module Obentou
       # after the line feeds, where it belongs then.
       def place_like_text(placement, move)
         start = @screen.y
+        # No line feed scrolls below the region or beside its side margins.
+        scrolls = start <= @screen.bottom && @screen.x.between?(@screen.left, @screen.right)
         move_past(placement, move)
-        scrolled = start > @screen.bottom ? 0 : placement.rows - 1 - (@screen.y - start)
+        scrolled = scrolls ? placement.rows - 1 - (@screen.y - start) : 0
         parts_after_scrolling(placement, scrolled).each { |part| add_placement(part) }
         placement
       end
 
-      # The rows that leave a region below the first row of the screen are lost.
+      # The rows that leave a region are lost, unless they go to the history.
       def parts_after_scrolling(placement, count)
         last = @screen.base + @screen.rows - 1
-        return [placement.part_on(placement.row, last)].compact if count.zero? || @screen.top.zero?
+        return [placement.part_on(placement.row, last)].compact if count.zero? || @screen.scrolls_into_history?
 
         margin = @screen.base + @screen.top
         above = placement.part_on(placement.row, margin - 1)
@@ -272,7 +284,8 @@ module Obentou
       end
 
       def shown_image_ids
-        [@primary, @alternate].flat_map { |screen| screen.placements.map { |placement| placement.image.id } }
+        placed = [@primary, @alternate].flat_map { |screen| screen.placements.map { |placement| placement.image.id } }
+        placed.concat(@images.virtual.image_ids)
       end
 
       def find_kitty_image(command)
@@ -281,15 +294,18 @@ module Obentou
       end
 
       def place_kitty_image(image, command)
-        if command.integer("U") == 1
-          raise Graphics::KittyCommand::Failure.new("EINVAL", "Unicode placeholders are not supported")
-        end
         if command.positive("P")
           raise Graphics::KittyCommand::Failure.new("EINVAL", "relative placements are not supported")
         end
 
         id = command.positive("p") if image.id # Without an image id, it means nothing.
-        source = kitty_source(image, command) or return remove_placement(image, id)
+        source = kitty_source(image, command)
+        virtual = command.integer("U") == 1
+        @images.virtual.delete(image.id, id || 0) if virtual || id
+        remove_placement(image, id) if virtual || source.nil?
+        return unless source
+        return place_virtually(image, id, source, command) if virtual
+
         width, height = kitty_size(source, command)
         offset_x = (command.integer("X") || 0).clamp(0, @cell_width - 1)
         offset_y = (command.integer("Y") || 0).clamp(0, @cell_height - 1)
@@ -299,6 +315,18 @@ module Obentou
                            covered_height: covered_length(height, offset_y, command.positive("r"), @cell_height),
                            move: command.integer("C") == 1 ? :stay : :after,
                            z: command.integer("z"), id:)
+      end
+
+      # Without a given size, the box has the cells that the image needs. The text
+      # is written for those, so they stay when the size of a cell changes. Without
+      # an id, no text can name the image.
+      def place_virtually(image, id, source, command)
+        return unless image.id
+
+        _, _, width, height = source
+        cols = command.positive("c") || width.ceildiv(@cell_width)
+        rows = command.positive("r") || height.ceildiv(@cell_height)
+        @images.virtual.add(image, id || 0, cols: [cols, MAX_CELLS].min, rows: [rows, MAX_CELLS].min, source:)
       end
 
       # Something that shows nothing replaces a placement with its id too.
@@ -340,10 +368,10 @@ module Obentou
       def delete_kitty_images(command)
         target = command["d"] || "a"
         kind = target.downcase
-        selected = remove_kitty_placements(kind, command)
+        ids = remove_kitty_placements(kind, command).map { |placement| placement.image.id }
+        ids.concat(remove_virtual_placements(kind, command))
         return if target == kind
 
-        ids = selected.map { |placement| placement.image.id }
         # With a placement id, only the placement was meant.
         ids << command.id if target == "I" && !command.positive("p")
         ids << @images.find_by_number(command.number)&.id if target == "N" && !command.positive("p")
@@ -362,6 +390,21 @@ module Obentou
           selected << placement if kitty_target?(placement, target, command)
         end
         selected
+      end
+
+      # Virtual placements are nowhere on the screen, so only the targets that name an
+      # image reach them. Returns the ids of the images that had one.
+      def remove_virtual_placements(target, command)
+        virtual = @images.virtual
+        case target
+        when "i", "n"
+          image_id = target == "i" ? command.id : @images.find_by_number(command.number)&.id
+          id = command.positive("p")
+          [image_id].select { id ? virtual.delete(image_id, id) : virtual.delete_all(image_id) }
+        when "r"
+          virtual.image_ids.grep(Range.new(*id_range(command))).each { |image_id| virtual.delete_all(image_id) }
+        else []
+        end
       end
 
       def kitty_target?(placement, target, command)

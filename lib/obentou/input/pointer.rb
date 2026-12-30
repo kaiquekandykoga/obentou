@@ -112,7 +112,7 @@ module Obentou
 
         case button
         when :left
-          start_selection(clicks)
+          start_selection(modifiers.anybits?(KeyPress::ALT) ? :block : CLICK_MODES.fetch(clicks % 3))
           clicks == 1 && modifiers.zero? ? :click : :selection
         when :middle
           @controller.paste
@@ -167,15 +167,19 @@ module Obentou
         wanted = Platform.macos? ? KeyPress::SUPER : KeyPress::CTRL
         return false unless button == :left && modifiers.anybits?(wanted)
 
-        link = LinkFinder.find(terminal.screen, *@last_cell) or return false
+        link = LinkFinder.find(terminal.screen, *@last_cell, pane: panes&.area(*@last_cell)) or return false
         @app.api.open_link(link)
         true
       end
 
-      def start_selection(clicks)
-        self.selection = Selection.new(terminal.screen, *@last_cell, mode: CLICK_MODES.fetch(clicks % 3))
+      # A block can go over any panes.
+      def start_selection(mode)
+        pane = panes&.at(*@last_cell) unless mode == :block
+        self.selection = Selection.new(terminal.screen, *@last_cell, mode:, pane:)
         @app.redraw
       end
+
+      def panes = Panes.of(terminal)
 
       # Returns nil when no button is held for a selection. A click is one from now on.
       def extend_selection

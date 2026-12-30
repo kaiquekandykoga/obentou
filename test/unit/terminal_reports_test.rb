@@ -11,7 +11,7 @@ class TerminalReportsTest < Test::Unit::TestCase
   data("ESC Z" => "\eZ", "C1 control" => "\u009A", "CSI c" => "\e[c")
   test "tells its attributes after" do |request|
     @terminal.feed(request)
-    assert_equal "\e[?62;4;22;52c", @replies
+    assert_equal "\e[?62;4;21;22;28;52c", @replies
   end
 
   data("primary" => "c", "secondary" => ">c")

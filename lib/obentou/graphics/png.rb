@@ -25,6 +25,9 @@ module Obentou
       TRANSPARENT = "\0".b.freeze
       OPAQUE = "\xFF".b.freeze
 
+      DEFLATE_TRIES = 20
+      private_constant :DEFLATE_TRIES
+
       class << self
         def decode(data) = new(data).decode
 
@@ -36,12 +39,24 @@ module Obentou
           stride = width * channels
           rows = Array.new(height) { |y| "\0".b << pixels.byteslice(y * stride, stride) }
           header = [width, height, 8, channels == 4 ? 6 : 2, 0, 0, 0].pack("NNC5")
-          SIGNATURE + chunk("IHDR", header) + chunk("IDAT", Zlib.deflate(rows.join)) + chunk("IEND", "")
+          SIGNATURE + chunk("IHDR", header) + chunk("IDAT", deflate(rows.join.b)) + chunk("IEND", "")
         end
 
         def chunk(type, data)
           body = type.b + data.b
           [data.bytesize].pack("N") + body + [Zlib.crc32(body)].pack("N")
+        end
+
+        private
+
+        # In Ruby 4.1.0, a signal that arrives meanwhile, such as that of a child that
+        # ends, can make this fail, or return only a part of the data without an error.
+        def deflate(data)
+          tries ||= 0
+          packed = Zlib.deflate(data)
+          Zlib.inflate(packed) == data ? packed : raise(Zlib::DataError, "damaged compressed data")
+        rescue Zlib::Error
+          (tries += 1) < DEFLATE_TRIES ? retry : raise
         end
       end
 

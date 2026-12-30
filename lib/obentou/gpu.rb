@@ -8,5 +8,6 @@ module Obentou
   end
 end
 
+require_relative "gpu/image_parts"
 require_relative "gpu/row_builder"
 require_relative "gpu/view"

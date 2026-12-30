@@ -6,6 +6,12 @@ module Obentou
   class Terminal
     # Operating system commands: "OSC code ; text".
     module Osc
+      # Code => method that receives the text.
+      COMMANDS = {
+        "0" => :change_title, "2" => :change_title, "4" => :palette_colors, "7" => :change_cwd, "8" => :change_link,
+        "9" => :notify_or_progress, "52" => :write_clipboard, "99" => :notify_in_parts, "104" => :reset_palette,
+        "133" => :mark_command, "777" => :notify_with_title, "1337" => :iterm_command, "8133" => :mark_pane_command
+      }.freeze
       DYNAMIC_COLORS = { 10 => :foreground, 11 => :background, 12 => :cursor, 17 => :selection }.freeze
       LAST_DYNAMIC_COLOR = DYNAMIC_COLORS.keys.max
       # Entries in one command: as many as there are colors.
@@ -29,20 +35,11 @@ module Obentou
         @tail = @last_char = nil
         code, text = body.split(";", 2)
         text ||= ""
-        case code&.sub(/\A0+(?=\d)/, "")
-        when "0", "2" then change_title(text)
-        when "4" then palette_colors(text)
-        when "7" then change_cwd(text)
-        when "8" then change_link(text)
-        when "9" then notify_or_progress(text)
+        code = code&.sub(/\A0+(?=\d)/, "")
+        case code
         when "10", "11", "12", "17" then dynamic_colors(code.to_i, text)
-        when "52" then write_clipboard(text)
-        when "99" then notify_in_parts(text)
-        when "104" then reset_palette(text)
         when "110", "111", "112", "117" then @palette.reset(DYNAMIC_COLORS.fetch(code.to_i - 100))
-        when "133" then mark_command(text)
-        when "777" then notify_with_title(text)
-        when "1337" then iterm_command(text)
+        else (name = COMMANDS[code]) && send(name, text)
         end
       end
 

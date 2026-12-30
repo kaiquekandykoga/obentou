@@ -10,7 +10,8 @@ class SavedStateTest < Test::Unit::TestCase
   GEOMETRY = Obentou::Window::Geometry.new(x: -5, y: 40, width: 800, height: 500, fullscreen: true)
   SETTINGS = SavedState::Settings.new(font_size: 13.5, columns: 100, rows: 30)
   STATE = SavedState::State.new(geometry: GEOMETRY, font_size: 18, settings: SETTINGS, directory: "/弁当",
-                                history: "\e[31ma\e[0m\r\n", screen: "👩‍🍳 b")
+                                history: "\e[31ma\e[0m\r\n", screen: "👩‍🍳 b",
+                                tmux: SavedState::Attached.new(socket: %w[-L lunch], session: "弁 当"))
 
   setup do
     @root = Dir.mktmpdir
@@ -120,6 +121,11 @@ class SavedStateTest < Test::Unit::TestCase
     "settings" => [:settings, nil,
                    [nil, 1, [], {}, { **SETTINGS.to_h, font_size: "a" }, { **SETTINGS.to_h, rows: 1.5 }]],
     "directory" => [:directory, nil, [nil, 1, "", "lunch", "~", "/a\0b", []]],
+    "tmux" => [:tmux, nil,
+               [nil, 1, [], {},
+                *[nil, "", 1, [], "a\nb", "a\e", "a" * 201].map { |name| { socket: %w[-L a], session: name } },
+                *[nil, "-L", [], %w[-L], %w[-f a], ["-L", ""], ["-L", 1], ["-S", "a"], ["-S", "/a\0"], ["-L", "a\r"],
+                  %w[-L a b], ["-S", "/#{"a" * 1024}"]].map { |socket| { socket:, session: "a" } }]],
     "history" => [:history, "", [nil, 1, [], {}]],
     "screen" => [:screen, "", [nil, 1, [], {}]]
   )
@@ -130,6 +136,17 @@ class SavedStateTest < Test::Unit::TestCase
       write_file(JSON.generate({ **document, name.to_s => value }))
       assert_equal STATE.with(name => empty), @saved.take, value.inspect
     end
+  end
+
+  test "understands a file without a session of tmux" do
+    @saved.write(STATE)
+    write_file(JSON.generate(JSON.parse(File.read(@path)).except("tmux")))
+    assert_equal STATE.with(tmux: nil), @saved.take
+  end
+
+  test "does not write a session that it would not read" do
+    @saved.write(STATE.with(tmux: SavedState::Attached.new(socket: %w[-L a], session: "a" * 201)))
+    assert_equal STATE.with(tmux: nil), @saved.take
   end
 
   # -- What is written ---------------------------------------------------

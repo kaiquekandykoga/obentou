@@ -345,19 +345,6 @@ class GraphicsProtocolsTest < Test::Unit::TestCase
     assert_empty placements
   end
 
-  data("transmit and show" => "T", "show" => "p")
-  test "kitty: refuses Unicode placeholders" do |action|
-    kitty("a=t,f=24,s=1,v=1,i=1,q=2", "abc")
-    kitty("a=#{action},f=24,s=1,v=1,i=1,U=1", "abc")
-    assert_match(/\A\e_Gi=1;EINVAL:.*Unicode placeholders are not supported\e\\\z/, @replies)
-    assert_empty placements
-    assert_equal [0, 0], cursor(@terminal)
-    @replies.clear
-    kitty("a=#{action},f=24,s=1,v=1,i=1,U=1,q=2", "abc")
-    assert_empty @replies
-    assert_not_nil @terminal.images[1]
-  end
-
   test "the store forgets the oldest unused images when it is full" do
     store = Obentou::Graphics::Store.new(limit: 10)
     first = Obentou::Graphics::Image.new(width: 2, height: 1, channels: 3, pixels: "123456")

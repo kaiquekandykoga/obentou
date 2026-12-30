@@ -5,16 +5,21 @@ module Obentou
     # Text that the user marked with the mouse. Rows are kept as absolute line
     # numbers, so the selection stays on its text while the screen scrolls. While
     # it follows the screen, it also goes with rows that get other numbers.
+    #
+    # In a pane, it has only the text of that one, and columns are the ones of the pane.
     class Selection
       WORD = %r{[[:word:]\-./~:@%+?=&\#]}
 
-      # +x+ and +y+ are visible cells. +mode+ is :cell, :word or :line.
-      def initialize(screen, x, y, mode: :cell)
+      # +x+ and +y+ are visible cells. +mode+ is :cell, :word, :line, or :block for a
+      # rectangle.
+      def initialize(screen, x, y, mode: :cell, pane: nil)
         @screen = screen
+        @area = pane || screen # What has the lines.
+        @left = pane&.left || 0
         @mode = mode
         @anchor = @head = position(x, y)
         @bounds = nil
-        @extended = mode != :cell
+        @extended = %i[word line].include?(mode)
         @lost = false
       end
 
@@ -54,9 +59,9 @@ module Obentou
 
         first, last = bounds
         (first[0]..last[0]).map do |row|
-          line = @screen.line_at(row) or next ""
+          line = @area.line_at(row) or next ""
           from, count = cells(row, first, last)
-          next "#{line.text(from, count).rstrip}\n" unless line.wrapped && row < last[0]
+          next "#{line.text(from, count).rstrip}\n" if !line.wrapped || row == last[0] || @mode == :block
 
           line.text(from, line.gap? ? count - 1 : count)
         end.join.chomp
@@ -69,7 +74,12 @@ module Obentou
         first, last = bounds
         top = @screen.viewport_top
         rows = ([first[0], top].max..[last[0], top + @screen.rows - 1].min)
-        rows.map { |row| [row - top, *cells(row, first, last)] }.select { |_, _, count| count.positive? }
+        rows.filter_map do |row|
+          from, count = cells(row, first, last)
+          from += @left
+          count = [count, @screen.cols - from].min
+          [row - top, from, count] if count.positive?
+        end
       end
 
       private
@@ -93,7 +103,8 @@ module Obentou
       end
 
       def position(x, y)
-        [@screen.viewport_top + y.clamp(0, @screen.rows - 1), x.clamp(0, @screen.cols - 1)]
+        top = @area.viewport_top
+        [(@screen.viewport_top + y).clamp(top, top + @area.rows - 1), (x - @left).clamp(0, @area.cols - 1)]
       end
 
       # Kept, because a word or a line can go on over the whole history, and
@@ -102,39 +113,41 @@ module Obentou
 
       def find_bounds(first, last)
         case @mode
-        when :line then [[line_start(first[0]), 0], [line_end(last[0]), @screen.cols - 1]]
+        when :line then [[line_start(first[0]), 0], [line_end(last[0]), @area.cols - 1]]
         when :word then [word_start(*first), word_end(*last)]
+        when :block then [[first[0], [first[1], last[1]].min], [last[0], [first[1], last[1]].max]]
         else [first, last]
         end
       end
 
       def cells(row, first, last)
-        from = row == first[0] ? first[1] : 0
-        to = row == last[0] ? last[1] : @screen.cols - 1
-        if (line = @screen.line_at(row))
+        block = @mode == :block
+        from = block || row == first[0] ? first[1] : 0
+        to = block || row == last[0] ? last[1] : @area.cols - 1
+        if (line = @area.line_at(row))
           from -= 1 if line.spacer?(from)
-          to += 1 if to + 1 < @screen.cols && line.spacer?(to + 1)
+          to += 1 if to + 1 < @area.cols && line.spacer?(to + 1)
         end
         [from, to - from + 1]
       end
 
       def line_start(row)
-        row -= 1 while @screen.line_at(row - 1)&.wrapped
+        row -= 1 while @area.line_at(row - 1)&.wrapped
         row
       end
 
       def line_end(row)
-        row += 1 while @screen.line_at(row)&.wrapped && @screen.line_at(row + 1)
+        row += 1 while @area.line_at(row)&.wrapped && @area.line_at(row + 1)
         row
       end
 
       def word_start(row, x)
-        line = @screen.line_at(row)
+        line = @area.line_at(row)
         return [row, x] unless line && word?(line, x)
 
         loop do
           x -= 1 while x.positive? && word?(line, x - 1)
-          line = @screen.line_at(row - 1)
+          line = @area.line_at(row - 1)
           return [row, x] unless x.zero? && line&.wrapped && word?(line, last_cell(line))
 
           row -= 1
@@ -143,13 +156,13 @@ module Obentou
       end
 
       def word_end(row, x)
-        line = @screen.line_at(row)
+        line = @area.line_at(row)
         return [row, x] unless line && word?(line, x)
 
         loop do
           last = last_cell(line)
           x += 1 while x < last && word?(line, x + 1)
-          line = (@screen.line_at(row + 1) if line.wrapped)
+          line = (@area.line_at(row + 1) if line.wrapped)
           return [row, x] unless x == last && line && word?(line, 0)
 
           row += 1

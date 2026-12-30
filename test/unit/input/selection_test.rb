@@ -193,3 +193,110 @@ class SelectionTest < Test::Unit::TestCase
 
   def screen(text) = build_terminal(cols: 10, rows: 4).tap { |terminal| terminal.feed(text) }.screen
 end
+
+# A block of cells, and what stays in a pane.
+class SelectionInPaneTest < Test::Unit::TestCase
+  include TerminalHelpers
+
+  setup do
+    @terminal = build_terminal(cols: 17, rows: 6)
+    @terminal.feed("\e[?1049h")
+    show("one two │see http", "three   │://a.b/c", "/x/long/│", "path b  │  z", "弁当弁当│end", "status")
+  end
+
+  def show(*rows) = @terminal.feed(rows.map.with_index(1) { |row, y| "\e[#{y};1H\e[K#{row}" }.join)
+
+  def select(from, to = from, mode: :cell, alone: false)
+    pane = Obentou::Input::Panes.of(@terminal).at(*from) unless mode == :block || alone
+    Obentou::Input::Selection.new(@terminal.screen, *from, mode:, pane:).tap { |selection| selection.extend_to(*to) }
+  end
+
+  test "stays in the columns of its pane" do
+    selection = select([4, 0], [2, 1])
+    assert_equal ["two\nthr", [[0, 4, 4], [1, 0, 3]]], [selection.text, selection.visible_ranges]
+    selection = select([13, 0], [10, 3])
+    assert_equal "http://a.b/c\n\n", selection.text
+    assert_equal [[0, 13, 4], [1, 9, 8], [2, 9, 8], [3, 9, 2]], selection.visible_ranges
+  end
+
+  test "stays in its pane when the mouse leaves it" do
+    assert_equal "two\nthree", select([4, 0], [16, 1]).text
+    assert_equal [[0, 9, 5]], select([13, 0], [2, 0]).visible_ranges
+    assert_equal("end", select([9, 4], [3, 5]).then { |selection| selection.extend_to(16, 5) && selection.text })
+    assert_equal 4, select([9, 3], [3, 5]).visible_ranges.last[0]
+  end
+
+  test "a line is the rows that it fills in the pane" do
+    assert_equal "one two", select([1, 0], mode: :line).text
+    selection = select([10, 1], mode: :line)
+    assert_equal ["see http://a.b/c", [[0, 9, 8], [1, 9, 8]]], [selection.text, selection.visible_ranges]
+    assert_equal "弁当弁当", select([1, 4], mode: :line).text
+  end
+
+  test "a word ends at the border, or goes on in the next row of the pane" do
+    assert_equal "/x/long/path", select([3, 2], mode: :word).text
+    assert_equal "http://a.b/c", select([10, 1], mode: :word).text
+    assert_equal "end", select([10, 4], mode: :word).text
+    assert_equal [[4, 9, 3]], select([10, 4], mode: :word).visible_ranges
+  end
+
+  test "follows its text and stays in its columns" do
+    selection = select([9, 0], [10, 1])
+    selection.move { |row, column| [row + 1, column] }
+    assert_equal [[1, 9, 8], [2, 9, 2]], selection.visible_ranges
+    assert_true selection.on?(@terminal.screen)
+  end
+
+  test "without panes, only wrapped rows join, and horizontal lines are text" do
+    full = "x" * 17
+    show("one two", full, "yy z", "─" * 17, "end", "")
+    assert_equal "two\n#{full}\nyy z\n#{"─" * 17}\nend", select([4, 0], [16, 4]).text
+    assert_equal full, select([3, 1], mode: :word).text
+    assert_equal full, select([3, 1], mode: :line).text
+    show("", full, "", "", "", "")
+    @terminal.feed("\e[2;1H#{full}yy z")
+    assert_equal "#{full}yy z", select([3, 1], mode: :line).text
+  end
+
+  test "a block is a rectangle of any cells, in all directions" do
+    [[[4, 0], [10, 1]], [[10, 1], [4, 0]], [[10, 0], [4, 1]], [[4, 1], [10, 0]]].each do |from, to|
+      selection = select(from, to, mode: :block)
+      assert_equal "two │se\ne   │:/", selection.text
+      assert_equal [[0, 4, 7], [1, 4, 7]], selection.visible_ranges
+    end
+    assert_equal "one\nthr\n/x/\npat", select([0, 0], [2, 3], mode: :block).text
+  end
+
+  test "a block leaves out the blanks at the end of its rows, and has both halves of wide characters" do
+    assert_equal "two\ne\nong/\n b\n弁当", select([4, 0], [7, 4], mode: :block).text
+    selection = select([1, 3], [2, 4], mode: :block)
+    assert_equal ["at\n弁当", [[3, 1, 2], [4, 0, 4]]], [selection.text, selection.visible_ranges]
+  end
+
+  test "a block is empty until it is extended, and goes with its text" do
+    selection = Obentou::Input::Selection.new(@terminal.screen, 2, 0, mode: :block)
+    assert_true selection.empty?
+    selection.extend_to(0, 1)
+    selection.move { |row, column| [row + 1, column] }
+    assert_equal [[1, 0, 3], [2, 0, 3]], selection.visible_ranges
+    selection.move { |row, column| [row, column] if row == 1 }
+    assert_true selection.empty?
+  end
+
+  test "a block does not join the rows of a wrapped line" do
+    terminal = build_terminal(cols: 5, rows: 3)
+    terminal.feed("abcdefgh")
+    selection = Obentou::Input::Selection.new(terminal.screen, 1, 0, mode: :block)
+    selection.extend_to(4, 1)
+    assert_equal "bcde\ngh", selection.text
+  end
+
+  test "a window that became smaller cuts it off" do
+    selection = select([9, 0], [16, 1])
+    @terminal.resize(12, 6)
+    assert_equal [[0, 9, 3], [1, 9, 3]], selection.visible_ranges
+    @terminal.resize(5, 6)
+    assert_equal [], selection.visible_ranges
+    assert_nothing_raised { selection.extend_to(3, 3) && selection.text }
+  end
+end

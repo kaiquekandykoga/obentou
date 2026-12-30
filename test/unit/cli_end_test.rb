@@ -28,7 +28,7 @@ class CliEndTest < Test::Unit::TestCase
   end
 
   test "a broken pipe of the application is no end of the output" do
-    assert_raise(Errno::EPIPE) { Obentou::Cli.new(["--no-config"], app: app_that_raises(Errno::EPIPE)).run }
+    assert_raise(Errno::EPIPE) { Obentou::Cli.new(["--no-config"], environment: {}, app: app_that_raises(Errno::EPIPE)).run }
   end
 
   data("icat" => %w[icat a.png], "doctor" => ["doctor"], "the terminal" => ["--no-config"])
@@ -39,7 +39,8 @@ class CliEndTest < Test::Unit::TestCase
     Dir.mktmpdir do |directory|
       File.binwrite(File.join(directory, "a.png"), "GIF89a")
       arguments = arguments.map { |word| word == "a.png" ? File.join(directory, word) : word }
-      assert_equal 130, Obentou::Cli.new(arguments, output:, errors:, app: app_that_raises(Interrupt)).run
+      assert_equal 130,
+                   Obentou::Cli.new(arguments, output:, errors:, environment: {}, app: app_that_raises(Interrupt)).run
     end
     assert_empty errors.string
   end
@@ -60,7 +61,7 @@ class CliEndTest < Test::Unit::TestCase
     reading.close
     writing.sync = sync
     errors = StringIO.new
-    [Obentou::Cli.new(arguments, output: writing, errors:).run, errors.string]
+    [Obentou::Cli.new(arguments, output: writing, errors:, environment: {}).run, errors.string]
   ensure
     begin
       writing.close

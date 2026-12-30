@@ -115,6 +115,10 @@ module Obentou
     # does not tell.
     def directory = (WorkingDirectory.of(@pid) if !@closed && @waiter.alive?)
 
+    # The device of the terminal that the program sees, such as "/dev/ttys003".
+    # Ruby names its end after the other one.
+    def tty = @tty ||= @reading.path
+
     # Returns nil when the program still runs, and 128 more than the signal when
     # one ended it, as shells do. The end of its output is noticed a little
     # before its own end.

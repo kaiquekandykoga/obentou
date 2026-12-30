@@ -161,4 +161,45 @@ class RowBuilderTest < Test::Unit::TestCase
     assert_equal [10, 0, 13, 20, 103, 52, 13, 20], first.to_h.values.first(8)
     assert_equal [17, 0, 13, 20, 100, 52, 13, 20], second.to_h.values.first(8)
   end
+
+  # -- Placeholders of images ----------------------------------------------
+
+  PLACEHOLDERS = { "alone" => "\u{10EEEE}", "with numbers" => "\u{10EEEE}\u0305\u030D" }.freeze
+
+  data(PLACEHOLDERS)
+  test "shows only the background of a placeholder" do |placeholder|
+    build("#{placeholder}#{placeholder}", "4;9;53;5;38;5;1;58;5;7;42")
+    assert_equal([[0, 20, rgba(@palette[2])]], quads(@row.backgrounds).map { |quad| [quad.x, quad.width, quad.color] })
+    assert_empty @row.glyphs
+    assert_empty @fonts.requests
+    assert_false @row.blinking
+  end
+
+  data(PLACEHOLDERS)
+  test "decorates only the text beside a placeholder" do |placeholder|
+    build("ab#{placeholder}#{placeholder}c", "4;5")
+    glyphs = quads(@row.glyphs)
+    lines, letters = glyphs.partition { |quad| quad.v.zero? && quad.width != 5 }
+    assert_equal([[0, 20], [40, 10]], lines.map { |quad| [quad.x, quad.width] })
+    assert_equal [97, 98, 99], letters.map(&:u)
+    assert_true @row.blinking
+    build("a#{placeholder}b", "4:3")
+    assert_equal([1, 21], quads(@row.glyphs).select { |quad| quad.u == 1 }.map(&:x))
+  end
+
+  data(PLACEHOLDERS)
+  test "ligatures stay whole beside a placeholder, and none reaches over it" do |placeholder|
+    build("=>#{placeholder}=>")
+    assert_equal([[1, 999], [31, 999]], quads(@row.glyphs).map { |quad| [quad.x, quad.u] })
+    build("=#{placeholder}>")
+    assert_equal ["=".ord, ">".ord], quads(@row.glyphs).map(&:u)
+  end
+
+  data(PLACEHOLDERS)
+  test "a placeholder shows nothing on the cursor and the selection" do |placeholder|
+    build("a#{placeholder}", "4")
+    line = @terminal.screen.lines[0]
+    assert_empty @builder.cell_text(line.chars[1], line.styles[1], 0, 10, 10)
+    assert_equal([10], quads(@builder.run_text(line, 0, 2, 0)).reject { |quad| quad.width == 5 }.map(&:width))
+  end
 end

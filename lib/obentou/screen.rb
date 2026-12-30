@@ -6,7 +6,10 @@ require_relative "screen/following"
 require_relative "screen/image_cutting"
 require_relative "screen/last_character"
 require_relative "screen/linefeeds"
+require_relative "screen/margins"
 require_relative "screen/page"
+require_relative "screen/positions"
+require_relative "screen/rectangles"
 require_relative "screen/renewal"
 require_relative "screen/repetition"
 
@@ -19,6 +22,9 @@ module Obentou
     include ImageCutting
     include LastCharacter
     include Linefeeds
+    include Margins
+    include Positions
+    include Rectangles
     include Renewal
     include Repetition
 
@@ -58,9 +64,7 @@ module Obentou
     end
     private_constant :ReflowWithImages
 
-    # Where the cursor was when a program saved it.
-    attr_accessor :saved_position
-    attr_reader :cols, :rows, :lines, :history, :x, :y, :top, :bottom, :scroll_offset, :base,
+    attr_reader :cols, :rows, :lines, :history, :x, :y, :scroll_offset, :base,
                 :history_limit, :autowrap
 
     # +base+ is the absolute number of the first line of the grid. It grows
@@ -78,7 +82,7 @@ module Obentou
       @autowrap = true
       @at_end = false
       @saved_position = [0, 0]
-      set_region(0, rows - 1)
+      reset_margins
     end
 
     # The last column was written and the cursor has not moved since: the next
@@ -89,7 +93,11 @@ module Obentou
 
     # Writes codepoints that are one cell wide each.
     def write(codes, style, insert: false)
+      return write_between_margins(codes, style, insert) if @margins
+
       total = codes.size
+      return write_inside(codes, total, style) unless insert || @at_end || @x + total >= @cols
+
       offset = 0
       while offset < total
         wrap(style) if @at_end && @autowrap
@@ -108,9 +116,11 @@ module Obentou
 
     # Writes one character that can be wide or made of several codepoints.
     def put(char, width, style, insert: false)
+      return put_between_margins(char, width, style, insert) if @margins
+
       wrap(style) if @at_end && @autowrap
       if @x + width > @cols
-        return @last_x = nil if width > @cols || !room_at_end?(width)
+        return @last_x = nil if width > @cols || !room_at_end?(width, @cols)
 
         @autowrap ? wrap(style, gap: gap_at_end?) : @x = @cols - width
       end
@@ -138,66 +148,48 @@ module Obentou
 
     # Puts the cursor after something that ends right before column +x+. At the
     # end of the row, a wrap is pending, as after a character there.
-    def move_after(x) = place([x, @cols].min, @y)
+    def move_after(x) = x < row_end ? move_to(x, @y) : place(row_end - 1, @y, pending: true)
 
     # Starts the next row now if a wrap is pending, as the next character would.
     def complete_wrap(style = Style::DEFAULT)
       wrap(style) if pending_wrap
     end
 
-    # Vertical movement stops at the scroll region when it starts inside.
+    # Movement stops at a margin unless it starts behind it.
     def move_by(dx, dy)
       low = @y >= @top ? @top : 0
       high = @y <= @bottom ? @bottom : @rows - 1
-      move_to(@x + dx, (@y + dy).clamp(low, high))
+      x = @x + dx
+      x = x.clamp(row_start, row_end - 1) if @margins
+      move_to(x, (@y + dy).clamp(low, high))
     end
 
-    def carriage_return = move_to(0, @y)
-
-    # Like xterm, this also saves whether a wrap is pending.
-    def save_position = @saved_position = position
-
-    # Takes over the cursor and the scroll region of another screen of the same
-    # size: as in xterm, both belong to the terminal.
-    def continue_at(other)
-      place(*other.position)
-      set_region(other.top, other.bottom)
-    end
-
-    def position = [next_x, @y]
-
-    def restore_position = place(*@saved_position)
-
-    # Whether the cursor is still where it was saved. A wrap that was pending then
-    # can be cancelled now.
-    def at_saved_position?
-      x, y = @saved_position
-      @x == [x, @cols - 1].min && @y == y
+    def carriage_return
+      @x = @margins ? row_start : 0
+      @at_end = false
     end
 
     def linefeed(style = Style::DEFAULT)
       @at_end = false
-      if @y == @bottom then scroll_up(1, style)
+      if @y == @bottom then scroll_up(1, style) unless @margins && !between_side_margins?
       elsif @y < @rows - 1 then @y += 1
       end
     end
 
     def reverse_linefeed(style = Style::DEFAULT)
       @at_end = false
-      if @y == @top then scroll_down(1, style)
+      if @y == @top then scroll_down(1, style) unless @margins && !between_side_margins?
       elsif @y.positive? then @y -= 1
       end
     end
 
     # -- Scrolling ---------------------------------------------------------
 
-    def set_region(top, bottom)
-      @top = top
-      @bottom = bottom
-    end
-
     # The new lines at the bottom are +blank+ and copies of it.
-    def scroll_up(count, style, from: @top, blank: Line.new(@cols, style))
+    def scroll_up(count, style, from: @top, blank: nil)
+      return scroll_cells(from, count, style) if @margins
+
+      blank ||= Line.new(@cols, style)
       count = count.clamp(0, @bottom - from + 1)
       return if count.zero?
 
@@ -213,6 +205,8 @@ module Obentou
     end
 
     def scroll_down(count, style, from: @top)
+      return scroll_cells(from, -count, style) if @margins
+
       count = count.clamp(0, @bottom - from + 1)
       return if count.zero?
 
@@ -224,22 +218,16 @@ module Obentou
     end
 
     def insert_lines(count, style)
-      return unless @y.between?(@top, @bottom)
+      return unless between_margins?
 
       scroll_down(count, style, from: @y)
       carriage_return
     end
 
     def delete_lines(count, style)
-      return unless @y.between?(@top, @bottom)
+      return unless between_margins?
 
-      # Deleting at the first row is an edit: nothing goes to the history.
-      count = count.clamp(0, @bottom - @y + 1)
-      move_marks(@y, -count)
-      unwrap_above(@y)
-      @lines[@bottom].unwrap
-      lost = @lines.slice!(@y, count)
-      @lines.insert(@bottom - count + 1, *renew_lines(lost, Line::BLANK, style))
+      @margins ? scroll_cells(@y, count, style) : cut_lines(count.clamp(0, @bottom - @y + 1), style)
       carriage_return
     end
 
@@ -262,7 +250,7 @@ module Obentou
       @history = page.history
       @lines = page.lines
       @base = page.base
-      place(*page.position)
+      self.position = page.position
     end
 
     # -- Viewport ----------------------------------------------------------
@@ -302,15 +290,23 @@ module Obentou
       saved, cursor = reflow ? resize_with_reflow(cols, rows, positions) : resize_grid(cols, rows, positions)
       @cols = cols
       @rows = rows
-      set_region(0, rows - 1)
+      reset_margins
       forget_images
       trim_history
-      place(*saved)
+      self.position = saved
       save_position
-      place(*cursor)
+      self.position = cursor
     end
 
     private
+
+    # Most text ends before the row does, and then nothing else has to happen.
+    def write_inside(codes, count, style)
+      cut_images(@x, count) unless @placements.empty?
+      @lines[@y].write(@x, codes, style)
+      @x += count
+      @last_x = @x - 1
+    end
 
     # Whether a wide character that goes to the next row leaves an empty cell.
     def gap_at_end? = !@at_end && @lines[@y].chars[-1] == Line::BLANK
@@ -323,17 +319,17 @@ module Obentou
       line.write(@x, [codes[-1]], style)
     end
 
-    # Where the next character goes: past the last column while a wrap is pending.
-    def next_x = pending_wrap ? @cols : @x
+    # Where the next character goes: past the end of the row while a wrap is pending.
+    def next_x = pending_wrap ? @x + 1 : @x
 
-    def place(x, y)
+    def place(x, y, pending: false)
       move_to(x, y)
-      @at_end = @autowrap && x == @cols
+      @at_end = @autowrap && (x == @cols || (pending && @x == row_end - 1))
     end
 
     # Without automatic wrapping, a wide character that does not fit moves back
     # over blanks. As in xterm, it is lost instead of replacing other characters.
-    def room_at_end?(width) = @autowrap || @lines[@y].chars.last(width).all?(Line::BLANK)
+    def room_at_end?(width, edge) = @autowrap || @lines[@y].chars[edge - width, width].all?(Line::BLANK)
 
     def advance(count)
       @x += count
@@ -346,12 +342,14 @@ module Obentou
 
     # The line is marked last, since scrolling separates it from what follows.
     # On the last row below a scroll region nothing moves, and the text goes on
-    # in the same line.
+    # in the same line. Text between side margins fills no line of the grid.
     def wrap(style, gap: false)
       line = @lines[@y]
       linefeed(style.erased)
-      line.wrap(gap:) unless line.equal?(@lines[@y])
-      @x = 0
+      if @margins then line.unwrap
+      elsif !line.equal?(@lines[@y]) then line.wrap(gap:)
+      end
+      @x = @left
     end
 
     # The text of +row+ does not continue the row above it any more.

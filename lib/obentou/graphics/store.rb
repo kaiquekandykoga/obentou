@@ -7,12 +7,16 @@ module Obentou
       LIMIT = 320 * 1024 * 1024
       COUNT_LIMIT = 4096
 
+      # The placements that show an image in place of text. They go with the image.
+      attr_reader :virtual
+
       def initialize(limit: LIMIT)
         @limit = limit
         @images = {}
         @numbers = {} # The ids of all images with a number, the newest one last.
         @bytesize = 0
         @next_id = 1 << 31
+        @virtual = VirtualPlacements.new
       end
 
       def [](id) = @images[id]
@@ -20,7 +24,8 @@ module Obentou
       # Numbers are chosen by the program, ids for them by the terminal.
       def find_by_number(number) = @images[@numbers[number]&.last]
 
-      # When there is no space, images whose ids are not +shown+ go first.
+      # When there is no space, images whose ids are not +shown+, and that have no
+      # virtual placement, go first.
       def add(image, id: nil, number: nil, shown: [])
         id ||= free_id
         delete(id)
@@ -29,7 +34,7 @@ module Obentou
         @images[id] = image
         @bytesize += image.bytesize
         (@numbers[number] ||= []) << id if number
-        make_space([*shown, id]) if full?
+        make_space([*shown, *@virtual.image_ids, id]) if full?
         image
       end
 
@@ -38,6 +43,7 @@ module Obentou
       def delete(id)
         image = @images.delete(id) or return
         @bytesize -= image.bytesize
+        @virtual.delete_all(id)
         forget_number(image.number, id) if image.number
         image
       end
@@ -45,6 +51,7 @@ module Obentou
       def clear
         @images.clear
         @numbers.clear
+        @virtual.clear
         @bytesize = 0
       end
 

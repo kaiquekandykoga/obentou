@@ -8,6 +8,8 @@ module Obentou
       # Writes a character many times. The first and the last row can be full only in
       # part, and the last one leaves behind what #rewrite needs.
       def repeat(char, width, count, style, insert: false)
+        return repeat_between_margins(char, width, count, style, insert) if @margins
+
         in_row = @cols / width
         first = (@cols - next_x) / width
         full = @autowrap && in_row.positive? ? (count - first - 1) / in_row : 0
@@ -28,6 +30,33 @@ module Obentou
       end
 
       private
+
+      def repeat_between_margins(char, width, count, style, insert)
+        full_row = cells_of(char, width, (@right - @left + 1) / width)
+        while count.positive?
+          start_row(count * width, style.erased) if @autowrap && next_x + width > row_end
+          fitting = [count, ((insert ? shifting_end : row_end) - next_x) / width].min
+          if fitting > 1
+            cells = fitting * width == full_row.size ? full_row : cells_of(char, width, fitting)
+            write_cells(cells, style, insert)
+          else
+            put(char, width, style, insert:)
+          end
+          count -= [fitting, 1].max
+        end
+      end
+
+      def start_row(cells, style)
+        @y == @bottom && between_side_margins? ? make_rows(cells, style) : wrap(style)
+      end
+
+      # Scrolls once for all of the next +cells+, as far as they fill the region, and
+      # goes to the first of the new rows.
+      def make_rows(cells, style)
+        rows = [cells.ceildiv(@right - @left + 1), @bottom - @top + 1].min
+        scroll_cells(@top, rows, style)
+        move_to(@left, @bottom - rows + 1)
+      end
 
       # Returns as many lines that are full of one character. A program can ask for
       # the same again and again, so those that are still like that stay.
@@ -55,9 +84,10 @@ module Obentou
         count = cells.size
         cut_images(@x, count) unless @placements.empty?
         line = @lines[@y]
-        line.insert(@x, count, style.erased) if insert
+        edge = row_end
+        line.insert(@x, count, style.erased, edge) if insert && between_side_margins?
         line.write(@x, cells, style)
-        advance(count)
+        advance_to(@x + count, edge)
       end
 
       # Writes the same cells into each of the next +count+ rows. They fill them, apart

@@ -5,6 +5,8 @@ require "optparse"
 module Obentou
   # The command line.
   class Cli
+    autoload :PaneImages, "#{__dir__}/cli/pane_images"
+
     # XML can be anything: its first element has to be a picture. Each part that
     # can come before it is read once, whatever follows.
     SVG = %r{(?:\xEF\xBB\xBF)?(?>
@@ -59,15 +61,17 @@ module Obentou
     # Ruby reads more than people write, as 0x10 and 1_0.
     NUMBER = /\A[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?\z/i
 
-    # Without +app+ and +remote+, the application and the client of a running
-    # one are loaded when they are needed.
-    def initialize(arguments, output: $stdout, errors: $stderr, environment: ENV, app: nil, remote: nil)
+    # Without +app+, +remote+ and +tmux+, the application, the client of a running
+    # one and the questions to tmux are loaded when they are needed.
+    def initialize(arguments, output: $stdout, errors: $stderr, environment: ENV, app: nil, remote: nil,
+                   tmux: nil)
       @arguments = arguments.dup
       @output = output
       @errors = errors
       @environment = environment
       @app = app
       @remote = remote
+      @tmux = tmux
     end
 
     # Returns the exit status.
@@ -94,6 +98,7 @@ module Obentou
       status = case @arguments.first
                when "icat" then show_images(@arguments.drop(1))
                when "shell-integration" then print_shell_integration(@arguments.drop(1))
+               when "tmux-config" then print_tmux_config(@arguments.drop(1))
                when "@" then control_terminal(@arguments.drop(1))
                when "doctor" then run_doctor(@arguments.drop(1))
                else read_options
@@ -173,6 +178,7 @@ module Obentou
         options.banner = "Usage: obentou [options] [--] [command]\n       " \
                          "obentou icat FILE...    show images in the terminal\n       " \
                          "obentou shell-integration SHELL    mark prompts and commands, for zsh and bash\n       " \
+                         "obentou tmux-config     print what ~/.tmux.conf needs for this terminal\n       " \
                          "obentou @ COMMAND       control the terminal from a program inside it\n       " \
                          "obentou doctor          check the system libraries"
         options.separator ""
@@ -209,18 +215,32 @@ module Obentou
       0
     end
 
+    def print_tmux_config(arguments)
+      rest = parse(help_parser("Usage: obentou tmux-config    print what tmux has to know about the terminal\n\n" \
+                               "Once: obentou tmux-config >> ~/.tmux.conf"), :permute, arguments)
+      return 0 if @finished
+      raise Error, "tmux-config takes no arguments" if rest.any?
+
+      @output.puts Tmux::Configuration::TEXT
+      0
+    end
+
     # A mistake in the command line is found without the terminal.
     def control_terminal(arguments)
       name, *words = parse(help_parser(REMOTE_HELP), :order, arguments)
       request = remote_request(name, words) unless @finished
       return 0 if @finished
 
-      path = @environment.fetch(RemoteControl::VARIABLE, "")
+      path = (Tmux::WindowSocket.path(@environment, tmux: tmux) if in_tmux?) ||
+             @environment.fetch(RemoteControl::VARIABLE, "")
       raise Error, "@ only works inside obentou: #{RemoteControl::VARIABLE} is not set" if path.empty?
 
       print_result((@remote || RemoteControl::Client).new(path).call(name, request))
       0
     end
+
+    def tmux = @tmux || Tmux
+    def in_tmux? = !@environment.fetch("TMUX", "").empty?
 
     # Returns the arguments of a command for the terminal.
     def remote_request(name, words)
@@ -291,7 +311,7 @@ module Obentou
       return 0 if @finished
       raise Error, "doctor takes no arguments" if rest.any?
 
-      Doctor.new(@output).run
+      Doctor.new(@output, environment: @environment).run
     end
 
     # As with cat, a file that cannot be read does not hide the others.
@@ -300,6 +320,7 @@ module Obentou
       return 0 if @finished
       raise Error, "icat needs at least one file" if paths.empty?
 
+      @pane_images = PaneImages.new(tmux.server(@environment), tmux.pane(@environment), @output) if in_tmux?
       paths.map { |path| show_image(path) }.all? ? 0 : 1
     end
 
@@ -312,8 +333,18 @@ module Obentou
 
     def show_image(path)
       data = read_image(path) or return false
+      return show_in_pane(path, data) if @pane_images
+
       @output.print "\e]1337;File=inline=1;size=#{data.bytesize}:#{[data].pack("m0")}\a\n"
       true
+    end
+
+    def show_in_pane(path, data)
+      @pane_images.show(data)
+      true
+    rescue Graphics::DecodeError => e
+      @errors.puts "obentou: #{path}: #{e.message}"
+      false
     end
 
     def read_image(path)

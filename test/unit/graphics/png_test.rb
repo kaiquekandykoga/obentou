@@ -178,4 +178,54 @@ class PngTest < Test::Unit::TestCase
     valid = Png.encode(4, 4, "\0" * 64)
     assert_raise(Obentou::Graphics::DecodeError) { Png.decode(valid.byteslice(0, 45)) }
   end
+
+  # Damages the results of Zlib.deflate so many times before it works: the block
+  # gets the right one. Yields a list with an entry for every call.
+  def with_failing_deflate(failures, damage)
+    calls = []
+    original = Zlib.method(:deflate)
+    replace_deflate do |data|
+      calls << data.bytesize
+      packed = original.call(data)
+      calls.size <= failures ? damage.call(packed) : packed
+    end
+    yield calls
+  ensure
+    replace_deflate(&original)
+  end
+
+  # Ruby would warn about a method that is defined twice.
+  def replace_deflate(&)
+    Zlib.singleton_class.remove_method(:deflate)
+    Zlib.define_singleton_method(:deflate, &)
+  end
+
+  test "encodes pixels in any encoding" do
+    pixels = "\xFF\x00\u00E9"
+    assert_equal Encoding::UTF_8, pixels.encoding
+    assert_equal pixels.b, Png.decode(Png.encode(1, 1, pixels)).pixels
+  end
+
+  DAMAGES = {
+    "an error" => ->(_) { raise Zlib::DataError, "data error" },
+    "a part of the data" => ->(packed) { packed.byteslice(0...-10) },
+    "other data" => ->(_) { "x\x9C\x03\x00\x00\x00\x00\x01".b }
+  }.freeze
+
+  data(DAMAGES)
+  test "compresses again when a signal has led to" do |damage|
+    pixels = Random.new(1).bytes(64)
+    with_failing_deflate(2, damage) do |calls|
+      assert_equal pixels, Png.decode(Png.encode(4, 4, pixels)).pixels
+      assert_equal 3, calls.size
+    end
+  end
+
+  data(DAMAGES)
+  test "gives up when compressing always leads to" do |damage|
+    with_failing_deflate(Float::INFINITY, damage) do |calls|
+      assert_raise_kind_of(Zlib::Error) { Png.encode(1, 1, "abcd") }
+      assert_equal 20, calls.size
+    end
+  end
 end

@@ -47,6 +47,11 @@ class SessionTest < Test::Unit::TestCase
     assert_equal expected, read_until(/never/)
   end
 
+  test "knows the device of its terminal" do
+    start("/bin/sh", "-c", "tty")
+    assert_equal "#{@session.tty}\r\n", read_until(/never/)
+  end
+
   test "the path of a program can have spaces" do
     Dir.mktmpdir do |directory|
       path = File.join(directory, "my (own) shell")

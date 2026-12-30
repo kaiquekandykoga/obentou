@@ -11,7 +11,7 @@ module Obentou
         @at_end = false
         steps = [count, (@y > @bottom ? @rows - 1 : @bottom) - @y].min
         @y += steps
-        scroll_far(count - steps, style) if count > steps && @y == @bottom
+        scroll_far(count - steps, style) if count > steps && @y == @bottom && between_side_margins?
       end
 
       private
@@ -23,7 +23,7 @@ module Obentou
         return unless rest.positive?
 
         # A kitty image can be higher than the region, and then goes on moving.
-        @top.zero? ? scroll_blank_lines(rest, style) : move_placements(@top, -rest)
+        scrolls_into_history? ? scroll_blank_lines(rest, style) : move_placements(@top, -rest)
       end
 
       # They stay the same while as many go to the history. Only those that it can

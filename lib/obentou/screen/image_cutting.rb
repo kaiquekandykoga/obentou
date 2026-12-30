@@ -75,8 +75,8 @@ module Obentou
 
         first = @base + from
         last = @base + @bottom
-        change_images(:move, [first, last, count.negative?]) do |placement|
-          next placement unless placement.covers?(first..last)
+        change_images(:move, [first, last, count.negative?, @left, @right]) do |placement|
+          next placement unless placement.covers?(first..last) && scrolls_with_cells?(placement)
 
           # A kitty image that is placed at the lower margin reaches over it until
           # it has scrolled the region. Erasable ones are placed after that.

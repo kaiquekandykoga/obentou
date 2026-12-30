@@ -12,7 +12,7 @@ module Obentou
         super()
         @terminal = terminal
         @choose = choose
-        @hints = Hints.new(terminal.screen, patterns:)
+        @hints = Hints.new(terminal.screen, patterns:, panes: Panes.of(terminal))
         @view = view
         close if @hints.empty?
       end
