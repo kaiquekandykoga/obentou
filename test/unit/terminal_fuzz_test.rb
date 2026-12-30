@@ -35,7 +35,12 @@ class TerminalFuzzTest < Test::Unit::TestCase
     "\e]133;A\a\e]133;C\aa\ecb", "\ec\e]133;D;1\a",
     "\eP$q\"q\e\\", "\e]52;c\a", "\e[2@", "\e[2P", "\e[99P", "\e[4h❤", "\e[4l",
     " 🏽", "🏽\u200D", "\e[99T", "\e[99L", "\e[99M", "e\u0301\e[30b",
-    "\e[5C\e]133;C\a", "\e[9C\e]133;D\a", "\e]133;A\a$ \e]133;B\a\e[3C\e]133;C\a\e[2C"
+    "\e[5C\e]133;C\a", "\e[9C\e]133;D\a", "\e]133;A\a$ \e]133;B\a\e[3C\e]133;C\a\e[2C",
+    "\e[?69h", "\e[?69h\e[2;4s", "\e[?69h\e[3;9s\e[H", "\e[2;5s", "\e[s", "\e[?69l", "\e[?69s", "\e[?69r", "\eP$qs\e\\",
+    "\e[88$x", "\e[88;2;2;3;4$x", "\e[233;1;3;9;3$x", "\e[7$x", "\e[$z", "\e[1;2;2;3$z", "\e[1;3;4;9${", "\e[${",
+    "\e[1;1;2;3;1;2;2;1$v", "\e[2;2;9;9;1;1;1;1$v", "\e[1;1;9;5;1;1;2;1$v", "\e[3;3;1;1$v", "\e[$v",
+    "\e[>4;2m", "\e[>4m", "\e[>4n", "\e[?4m", "\e[>m",
+    "\e]8133;C;%1;ls%20-l;/a\a", "\e]8133;C;%2;%FF%0A;%\a", "\e]8133;D;%1;1\a", "\e]8133;D;%2\a", "\e]8133;C;x\a"
   ].freeze
 
   # Text with one of these can reset the program, or change its screen or modes.
@@ -43,6 +48,22 @@ class TerminalFuzzTest < Test::Unit::TestCase
 
   test "random input keeps the grid consistent" do
     150.times { |seed| run_seed(seed) }
+  end
+
+  test "sequences do the same when they arrive in pieces" do
+    100.times do |seed|
+      random = Random.new(seed)
+      size = { cols: random.rand(2..12), rows: random.rand(1..6), history_limit: 5 }
+      whole, pieces = Array.new(2) { Obentou::Terminal.new(**size) }
+      # Text is left out, since a cluster can end in another way when it is cut.
+      tokens = TOKENS.select { |token| token.start_with?("\e") }
+      60.times do
+        token = tokens.sample(random:)
+        whole.feed(token)
+        token.each_byte { |byte| pieces.feed(byte.chr) }
+        assert_equal cells(whole.screen), cells(pieces.screen), "seed #{seed} #{token.dump}"
+      end
+    end
   end
 
   test "any terminal can be shown again" do
@@ -89,6 +110,8 @@ class TerminalFuzzTest < Test::Unit::TestCase
       assert_true consistent_commands?(terminal), "seed #{seed}"
       known = (known | terminal.commands).last(12)
       assert_true consistent_texts?(terminal, known), "seed #{seed}"
+      assert_true consistent_margins?(terminal.screen), "seed #{seed}"
+      assert_true consistent_pane_commands?(terminal), "seed #{seed}"
     end
     assert_true resets?(terminal), "seed #{seed}"
   end
@@ -179,14 +202,33 @@ class TerminalFuzzTest < Test::Unit::TestCase
       (command.nil? || (command.running? && command.output_cut? && command.output == [0, 0]))
   end
 
+  def cells(screen)
+    [screen.position, screen.left, screen.right, screen.base,
+     screen.lines.map { |line| [line.chars, line.styles, line.wrapped, line.gap?] }]
+  end
+
   def state(screen)
     lines = screen.lines.map { |line| [line.chars, line.styles, line.wrapped, line.gap?] }
-    [screen.position, screen.saved_position, screen.base, screen.top, screen.bottom, screen.scroll_offset,
+    [screen.position, screen.saved_position, screen.base, screen.top, screen.bottom, screen.left, screen.right,
+     screen.scroll_offset,
      screen.autowrap, screen.history, screen.placements, screen.commands, lines]
   end
 
+  def consistent_margins?(screen)
+    screen.left < screen.right && screen.right < screen.cols && screen.top <= screen.bottom &&
+      screen.bottom < screen.rows
+  end
+
+  def consistent_pane_commands?(terminal)
+    commands = terminal.pane_commands
+    running = commands.select(&:running?).map(&:pane)
+    running.uniq == running && commands.all? do |command|
+      [command.text, command.cwd].compact.all? { |text| clean?(text) } && terminal.output_of(command).nil?
+    end
+  end
+
   def consistent?(screen)
-    screen.history.size <= screen.history_limit && (!screen.pending_wrap || screen.x == screen.cols - 1) &&
+    screen.history.size <= screen.history_limit && (!screen.pending_wrap || screen.x == screen.row_end - 1) &&
       screen.lines.size == screen.rows && screen.visible_lines.size == screen.rows &&
       screen.x.between?(0, screen.cols - 1) && screen.y.between?(0, screen.rows - 1) &&
       !screen.lines.last.wrapped && screen.lines.all? { |line| consistent_line?(line, screen.cols) }

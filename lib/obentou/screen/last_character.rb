@@ -15,17 +15,17 @@ module Obentou
 
         @x = @last_x
         @at_end = false
-        if @x == @cols - 1 then restore_edge(line)
-        elsif insert then line.delete(@x, 1, style.erased)
+        if @x == row_end - 1 then restore_edge(line)
+        elsif insert && between_side_margins? then line.delete(@x, 1, style.erased, row_end)
         end
         put(char, width, style, insert:)
       end
 
       # Adds a combining mark to the character before the cursor. As in xterm, the
-      # first column has one too: its own.
+      # first column of a row has one too: its own.
       def combine(mark)
         @combined_x = nil
-        x = @at_end ? @x : [@x - 1, 0].max
+        x = @at_end ? @x : [@x - 1, row_start].max
         x -= 1 if x.positive? && @lines[@y].spacer?(x)
         @combined_x = x
         @combined_char = @lines[@y].chars[x]
@@ -41,11 +41,11 @@ module Obentou
 
       private
 
-      # A narrow character is about to be written into the last column, after
+      # A narrow character is about to be written into the last column of a row, after
       # +count+ - 1 others. More codepoints can make it wide, and then it moves to
       # the next row, or is lost, and leaves behind what was there before.
       def remember_edge(line, count, insert)
-        last = @cols - 1
+        last = @x + count - 1
         from = insert ? @x : last
         @edge_char = line.chars[from]
         @edge_style = line.styles[from]
@@ -61,11 +61,11 @@ module Obentou
       # The images before the last column is written, if that cuts one of them.
       def placements_at_edge(count)
         cut_images(@x, count - 1)
-        @placements.dup if image_to_cut?(@base + @y, @cols - 1, 1)
+        @placements.dup if image_to_cut?(@base + @y, @x + count - 1, 1)
       end
 
       def restore_edge(line)
-        last = @cols - 1
+        last = @x
         @at_end = @edge_end
         line.restore(last - 1, @edge_wide, line.styles[last - 1]) if @edge_wide
         line.restore(last, @edge_char, @edge_style, gap: @edge_gap)

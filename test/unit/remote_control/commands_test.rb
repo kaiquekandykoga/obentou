@@ -3,7 +3,7 @@
 require "test_helper"
 
 class RemoteControlCommandsTest < Test::Unit::TestCase
-  Ran = Struct.new(:text, :output, :exit_status, :failed, :running, :duration, :started_at, :cwd) do
+  Ran = Struct.new(:text, :output, :exit_status, :failed, :running, :duration, :started_at, :cwd, :pane) do
     alias_method :failed?, :failed
     alias_method :running?, :running
   end
@@ -85,12 +85,20 @@ class RemoteControlCommandsTest < Test::Unit::TestCase
 
   test "lists the commands without their output" do
     time = Time.new(2026, 7, 4, 12, 30, 15.25, "+09:00")
-    @api.commands = [Ran.new("make", "text", 2, true, false, 1.5, time, "/tmp"), Ran.new("top", nil, nil, false, true)]
+    @api.commands = [Ran.new("make", "text", 2, true, false, 1.5, time, "/tmp"),
+                     Ran.new("top", nil, nil, false, true, nil, nil, nil, "%3")]
     assert_equal [
       { text: "make", exit_status: 2, running: false, failed: true, duration: 1.5,
-        started_at: "2026-07-04T12:30:15+09:00", cwd: "/tmp" },
-      { text: "top", exit_status: nil, running: true, failed: false, duration: nil, started_at: nil, cwd: nil }
+        started_at: "2026-07-04T12:30:15+09:00", cwd: "/tmp", pane: nil },
+      { text: "top", exit_status: nil, running: true, failed: false, duration: nil, started_at: nil, cwd: nil,
+        pane: "%3" }
     ], run_command("list-commands")
+  end
+
+  # What came before it is not what the user means.
+  test "says that tmux keeps the output of its commands" do
+    @api.commands = [Ran.new(output: "old"), Ran.new(pane: "%3")]
+    assert_match(/tmux/, message_of("get-text", { "source" => "last-output" }))
   end
 
   data("unknown" => "nope", "a method" => "instance_eval", "the clipboard" => "paste", "another" => "copy")

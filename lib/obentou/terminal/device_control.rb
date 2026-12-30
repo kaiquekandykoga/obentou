@@ -35,6 +35,7 @@ module Obentou
         value = case name
                 when "m" then Sgr.describe(@style)
                 when "r" then "#{@screen.top + 1};#{@screen.bottom + 1}"
+                when "s" then "#{@screen.left + 1};#{@screen.right + 1}"
                 when " q" then cursor_style_code
                 when "\"q" then @style.protected? ? 1 : 0
                 end

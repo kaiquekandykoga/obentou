@@ -141,6 +141,77 @@ class PointerTest < Test::Unit::TestCase
   end
 end
 
+# Panes, as tmux draws them, and Alt, which selects a block.
+class PointerInPanesTest < Test::Unit::TestCase
+  ALT = Obentou::Input::KeyPress::ALT
+  SHIFT = Obentou::Input::KeyPress::SHIFT
+
+  setup do
+    @terminal = Obentou::Terminal.new(cols: 20, rows: 4)
+    @terminal.set_cell_size(10, 20)
+    @app = ControllerFakes::FakeApp.new(@terminal, Obentou::Config.new)
+    @input = Obentou::Input::Controller.new(@app)
+  end
+
+  def show = @terminal.feed((1..4).map { |row| "\e[#{row};1Hleft#{row}    │right#{row}" }.join)
+
+  def drag(from, to, modifiers = 0, clicks: 1)
+    @input.mouse_down(:left, (from[0] * 10) + 5, (from[1] * 20) + 5, clicks, modifiers)
+    @input.mouse_move((to[0] * 10) + 5, (to[1] * 20) + 5, modifiers)
+    @input.mouse_up(:left, (to[0] * 10) + 5, (to[1] * 20) + 5, modifiers)
+    @input.selection.text
+  end
+
+  test "a selection stays in its pane on the alternate screen only" do
+    show
+    assert_equal "ght1\nleft2    │ri", drag([12, 0], [11, 1])
+    @terminal.feed("\e[?1049h")
+    show
+    assert_equal "ght1\nri", drag([12, 0], [11, 1])
+    assert_equal "left1", drag([2, 0], [2, 0], clicks: 2)
+    assert_equal "right2", drag([12, 1], [12, 1], clicks: 3)
+  end
+
+  test "a horizontal line of a program does not stop a selection" do
+    @terminal.feed("\e[?1049habc\e[2;1H#{"─" * 20}\e[3;1H#{"d" * 20}\e[4;1Hend")
+    assert_equal "bc\n#{"─" * 20}\n#{"d" * 20}\nen", drag([1, 0], [1, 3])
+    assert_equal "d" * 20, drag([4, 2], [4, 2], clicks: 3)
+  end
+
+  data("the primary screen" => "", "the alternate screen" => "\e[?1049h")
+  test "Alt selects a block on" do |mode|
+    @terminal.feed(mode)
+    show
+    assert_equal "t1    │ri\nt2    │ri", drag([3, 0], [11, 1], ALT)
+    assert_empty @app.sent
+  end
+
+  test "Shift is needed too when a program wants the mouse" do
+    @terminal.feed("\e[?1049h\e[?1002h\e[?1006h")
+    show
+    @input.mouse_down(:left, 5, 5, 1, ALT)
+    @input.mouse_up(:left, 5, 5, ALT)
+    assert_equal ["\e[<8;1;1M\e[<8;1;1m", nil], [@app.sent, @input.selection]
+    assert_equal "t1    │ri\nt2    │ri", drag([3, 0], [11, 1], ALT | SHIFT)
+    assert_equal "ght1\nri", drag([12, 0], [11, 1], SHIFT)
+  end
+
+  test "a click with Alt selects nothing, and does not move the cursor of a shell" do
+    @terminal.feed("\e]133;A;cl=line\a$ \e]133;B\ahello")
+    [1, 2, 3].each { |clicks| assert_equal "", drag([3, 0], [3, 0], ALT, clicks:) }
+    assert_empty @app.sent
+  end
+
+  test "opens a link that goes on in the next row of the pane" do
+    @terminal.feed("\e[?1049h")
+    4.times { |row| @terminal.feed("\e[#{row + 1};10H│") }
+    @terminal.feed("\e[2;11Hhttp://a.b\e[3;11H/c d")
+    wanted = Obentou::Platform.macos? ? Obentou::Input::KeyPress::SUPER : Obentou::Input::KeyPress::CTRL
+    [[12, 1], [10, 2]].each { |x, y| @input.mouse_down(:left, (x * 10) + 5, (y * 20) + 5, 1, wanted) }
+    assert_equal ["http://a.b/c"] * 2, @app.api.calls
+  end
+end
+
 # A wheel that goes to the sides, and one that the system turns there.
 class SidewaysWheelTest < Test::Unit::TestCase
   SHIFT = Obentou::Input::KeyPress::SHIFT

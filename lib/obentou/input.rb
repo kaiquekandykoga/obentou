@@ -8,8 +8,11 @@ end
 
 require_relative "input/key_press"
 require_relative "input/kitty_keys"
+require_relative "input/modified_keys"
 require_relative "input/key_encoder"
 require_relative "input/mouse_encoder"
+require_relative "input/pane"
+require_relative "input/panes"
 require_relative "input/selection"
 require_relative "input/link_finder"
 require_relative "input/file_address"

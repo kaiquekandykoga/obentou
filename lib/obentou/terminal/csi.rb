@@ -11,10 +11,11 @@ module Obentou
         "I" => :tabs, "J" => :erase_display, "K" => :erase_line, "L" => :insert_lines, "M" => :delete_lines,
         "P" => :delete_chars, "S" => :scroll_up, "T" => :scroll_down_or_track, "^" => :scroll_down,
         "X" => :erase_chars, "Z" => :back_tabs,
-        "`" => :cursor_column, "a" => :cursor_right, "b" => :repeat, "c" => :primary_attributes,
+        "`" => :cursor_column, "a" => :cursor_column_forward, "b" => :repeat, "c" => :primary_attributes,
         "d" => :cursor_row, "e" => :cursor_row_forward, "f" => :cursor_position, "g" => :clear_tabs,
         "h" => :enable_modes, "l" => :disable_modes, "n" => :status_report, "r" => :scroll_region,
-        "s" => :save_cursor_sequence,
+        "s" => :side_margins_or_save_cursor, "$x" => :fill_rectangle, "$z" => :erase_rectangle,
+        "${" => :erase_rectangle_selectively, "$v" => :copy_rectangle,
         "t" => :window_operation, "u" => :restore_cursor_sequence, "?h" => :enable_private_modes,
         "?l" => :disable_private_modes, "?s" => :save_private_modes,
         "?r" => :restore_private_modes, "?n" => :private_status_report, "?J" => :erase_display_selectively,
@@ -22,7 +23,8 @@ module Obentou
         "?S" => :graphics_attributes, "?$p" => :report_private_mode,
         "$p" => :report_mode, ">c" => :secondary_attributes, ">q" => :report_version, " q" => :select_cursor,
         "!p" => :soft_reset, "?u" => :report_keyboard_flags, ">u" => :push_keyboard_flags,
-        "<u" => :pop_keyboard_flags, "=u" => :change_keyboard_flags
+        "<u" => :pop_keyboard_flags, "=u" => :change_keyboard_flags,
+        ">m" => :change_modified_keys, ">n" => :disable_modified_keys, "?m" => :report_modified_keys
       }.freeze
 
       PARAMETER_LIMIT = 65_535
@@ -66,12 +68,13 @@ module Obentou
       def cursor_down(params) = @screen.move_by(0, count(params))
       def cursor_right(params) = @screen.move_by(count(params), 0)
       def cursor_left(params) = @screen.move_by(-count(params), 0)
-      def cursor_column(params) = @screen.move_to(count(params) - 1, @screen.y)
-      def cursor_row(params) = move_cursor(@screen.x, count(params) - 1)
+      def cursor_column(params) = move_cursor(count(params) - 1, reported_row)
+      def cursor_row(params) = move_cursor(reported_column, count(params) - 1)
       def cursor_position(params) = move_cursor([params[1].to_i, 1].max - 1, count(params) - 1)
 
-      # Like in xterm, this sets the row, so the scroll region does not stop it.
-      def cursor_row_forward(params) = move_cursor(@screen.x, reported_row + count(params))
+      # Like in xterm, these set the position, so the margins do not stop them.
+      def cursor_row_forward(params) = move_cursor(reported_column, reported_row + count(params))
+      def cursor_column_forward(params) = move_cursor(reported_column + count(params), reported_row)
 
       def cursor_next_line(params)
         cursor_down(params)
@@ -81,12 +84,6 @@ module Obentou
       def cursor_previous_line(params)
         cursor_up(params)
         @screen.carriage_return
-      end
-
-      # In origin mode, rows count from the top of the scroll region.
-      def move_cursor(x, y)
-        y = (y + @screen.top).clamp(@screen.top, @screen.bottom) if mode?(:origin)
-        @screen.move_to(x, y)
       end
 
       def tabs(params) = tab_forward(count(params))
@@ -147,21 +144,11 @@ module Obentou
 
       # Once the screen is full, only the place where the last row ends changes.
       def visible_count(count, width)
-        in_row = cols / width
-        full = in_row * (rows + 1)
+        in_row = (@screen.right - @screen.left + 1) / width
+        full = (cols / width) + (in_row * rows)
         count > full ? full + ((count - full) % in_row) : count
       end
 
-      def scroll_region(params)
-        top = count(params) - 1
-        bottom = params[1].to_i.zero? ? rows - 1 : [params[1], rows].min - 1
-        return if top >= bottom
-
-        @screen.set_region(top, bottom)
-        move_cursor(0, 0)
-      end
-
-      def save_cursor_sequence(_params) = save_cursor
       def restore_cursor_sequence(_params) = restore_cursor
 
       # -- Modes -----------------------------------------------------------
@@ -178,9 +165,15 @@ module Obentou
         @modes.subtract(Modes::MOUSE_TRACKING) if Modes::MOUSE_TRACKING.include?(name)
         @modes.subtract(Modes::MOUSE_ENCODING) if enabled && Modes::MOUSE_ENCODING.include?(name)
         enabled ? @modes.add(name) : @modes.delete(name)
+        apply_mode(name, enabled)
+      end
+
+      # Does what follows from the new value of a mode.
+      def apply_mode(name, enabled)
         case name
         when :reverse_video then @palette.reversed = enabled
         when :origin then move_cursor(0, 0)
+        when :side_margins then reset_side_margins unless enabled
         when :autowrap then [@primary, @alternate].each { |screen| screen.autowrap = enabled }
         when :cursor_blink then @blink_chosen = true
         when :resize_reports then report_size
@@ -261,8 +254,9 @@ module Obentou
 
       # -- Reports ---------------------------------------------------------
 
-      # A VT220 with sixel images (4), colors (22) and a clipboard to write (52).
-      def primary_attributes(params) = params[0].to_i.zero? && reply("\e[?62;4;22;52c")
+      # A VT220 with sixel images (4), side margins (21), colors (22), rectangles (28)
+      # and a clipboard to write (52).
+      def primary_attributes(params) = params[0].to_i.zero? && reply("\e[?62;4;21;22;28;52c")
       def secondary_attributes(params) = params[0].to_i.zero? && reply("\e[>1;100;0c")
       def report_version(params) = params[0].to_i.zero? && reply("\eP>|obentou #{VERSION}\e\\")
 
@@ -285,12 +279,6 @@ module Obentou
 
       # The theme counts, and not a background that a program chose.
       def reply_color_scheme = reply("\e[?997;#{@palette.theme.dark? ? 1 : 2}n")
-
-      # A program can restore a cursor that is above the scroll region.
-      def cursor_report = "#{[reported_row, 0].max + 1};#{@screen.x + 1}"
-
-      # The row as programs count it: see #move_cursor.
-      def reported_row = mode?(:origin) ? @screen.y - @screen.top : @screen.y
 
       def window_operation(params)
         case params[0]
@@ -343,7 +331,8 @@ module Obentou
         reset_text_state
         @saved_cursors.delete(@screen)
         toggle_mode(:autowrap, true)
-        @screen.set_region(0, rows - 1)
+        @screen.reset_margins
+        reset_modified_keys
         reset_cursor_shape
       end
     end

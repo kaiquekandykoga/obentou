@@ -9,7 +9,10 @@ module Obentou
         "screen" => lambda(&:text),
         # From the shell, the command that still runs is the one that asks.
         "last-output" => lambda do |api|
-          api.commands.reverse_each.find { |command| !command.running? }&.output or
+          command = api.commands.reverse_each.find { |known| !known.running? }
+          raise Error, "the last command ran in tmux, which keeps its output" if command&.pane
+
+          command&.output or
             raise Error, "there is no output of a command: the shell needs the integration (see " \
                          "obentou shell-integration --help)"
         end,
@@ -83,7 +86,7 @@ module Obentou
         def describe(command)
           { text: command.text, exit_status: command.exit_status, running: command.running?, failed: command.failed?,
             duration: command.duration, started_at: command.started_at&.strftime("%Y-%m-%dT%H:%M:%S%:z"),
-            cwd: command.cwd }
+            cwd: command.cwd, pane: command.pane }
         end
       end
     end

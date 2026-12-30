@@ -22,6 +22,9 @@ module Obentou
       UNCHANGED = 0xFFFFFFFF
       DIMMED = 0xFFFFFF00 | (FAINT_AMOUNT * 255).round
       LIGATURE = %r{[!#$%&*+\-./:;<=>?@\\^_|~]{2,}}
+      PLACEHOLDER = Graphics::Placeholder::CODEPOINT
+      PLACEHOLDER_TEXT = Graphics::Placeholder::CHARACTER
+      private_constant :PLACEHOLDER, :PLACEHOLDER_TEXT
       SPRITES = { 3 => :curly, 4 => :dotted, 5 => :dashed }.freeze
 
       def initialize(fonts, palette)
@@ -48,7 +51,7 @@ module Obentou
       # Draws what a cell shows in one color, for the cursor on top of it. What
       # leaves the cell is left out: there, it would hide the text itself.
       def cell_text(char, style, color, x, width)
-        return "" if style.hidden?
+        return "" if style.hidden? || placeholder?(char)
 
         @glyphs = []
         @color_tint = color_tint(style)
@@ -121,18 +124,44 @@ module Obentou
         end
         return if style.hidden?
 
-        @blinking ||= style.blink?
         add_run(line, first, count, style, foreground)
+        @blinking = true if style.blink? && text?(line.chars, first, count)
       end
 
       def add_run(line, first, count, style, color)
         blink = style.blink? ? BLINK : 0
         @color_tint = color_tint(style)
         add_text(line.chars, first, count, variant(style), rgba(color), blink)
-        add_decorations(first * @fonts.cell_width, count, style, color, blink) if style.decorated?
+        return unless style.decorated?
+        return add_decorations(first * @fonts.cell_width, count, style, color, blink) unless @placeholders
+
+        each_text(line.chars, first, count) do |start, length|
+          add_decorations(start * @fonts.cell_width, length, style, color, blink)
+        end
       end
 
+      # Whether an image is shown in place of the character.
+      def placeholder?(char)
+        char.is_a?(String) ? char.start_with?(PLACEHOLDER_TEXT) : char == PLACEHOLDER
+      end
+
+      # Whether the run that was just added has more than placeholders.
+      def text?(chars, first, count) = !@placeholders || !chars[first, count].all? { |char| placeholder?(char) }
+
+      # Yields the first column and the number of neighbours that are no placeholders.
+      def each_text(chars, first, count)
+        stop = first + count
+        while first < stop
+          last = first
+          last += 1 while last < stop && !placeholder?(chars[last])
+          yield first, last - first if last > first
+          first = last + 1
+        end
+      end
+
+      # Notes whether there were placeholders, so that other rows need no search for them.
       def add_text(chars, first, count, variant, color, blink)
+        @placeholders = false
         width = @fonts.cell_width
         ligatures = find_ligatures(chars, first, count, variant)
         index = first
@@ -172,6 +201,9 @@ module Obentou
       end
 
       def add_character(char, variant, color, blink, x)
+        # The same as placeholder?, without another call for every character.
+        return @placeholders = true if char.is_a?(String) ? char.start_with?(PLACEHOLDER_TEXT) : char == PLACEHOLDER
+
         @fonts.glyphs(char, variant).each { |glyph| add_glyph(glyph, color, blink, x) }
       end
 

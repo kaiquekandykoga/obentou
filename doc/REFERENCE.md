@@ -36,10 +36,11 @@ The exit status is the one of the program that ran in the window, 1 after an err
 
 | Command | Description |
 | --- | --- |
-| `obentou icat FILE...` | Shows images, inside the terminal. A file can have up to 48 MB. The exit status is 1 when one of them could not be shown. |
+| `obentou icat FILE...` | Shows images, inside the terminal. A file can have up to 48 MB. The exit status is 1 when one of them could not be shown. Inside tmux, this needs its option `allow-passthrough`. |
 | `obentou shell-integration SHELL` | Prints what `zsh` or `bash` has to run to mark prompts and commands. For `fish`, which does it by itself, only a comment. |
+| `obentou tmux-config` | Prints the lines that [tmux](USAGE.md#tmux) needs in `~/.tmux.conf`. Loading them again changes nothing. |
 | `obentou @ COMMAND` | Controls the terminal, inside it. See [remote control](#remote-control). |
-| `obentou doctor` | Checks the system libraries, the graphics driver and the font. The exit status is 1 when something required is missing. |
+| `obentou doctor` | Checks the system libraries, the graphics driver and the font. The exit status is 1 when something required is missing. Also shows what the settings of tmux lack. |
 
 ## Keys
 
@@ -140,7 +141,7 @@ For `config.bind`, as symbols or strings. All but `command_palette` are in the c
 | --- | --- |
 | `copy` | Copies the selection. |
 | `paste` | Pastes the clipboard. |
-| `clear` | Removes everything but the line of the cursor. Does nothing while a program uses the full screen. |
+| `clear` | Removes everything but the line of the cursor. In [tmux](USAGE.md#tmux), removes the history of the pane. Does nothing while another program uses the full screen. |
 | `quit` | Closes the window, after a question when a program still runs. |
 | `reload_config` | Reads the configuration again. |
 | `increase_font_size`, `decrease_font_size` | Changes the size of the font by one point. |
@@ -148,9 +149,10 @@ For `config.bind`, as symbols or strings. All but `command_palette` are in the c
 | `scroll_page_up`, `scroll_page_down` | Scrolls by a page. |
 | `scroll_to_top`, `scroll_to_bottom` | Goes to the beginning or the end of the history. |
 | `toggle_fullscreen` | Enters or leaves the full screen. |
-| `search` | Searches the scrollback. |
+| `search` | Searches the scrollback, or that of the active pane of tmux. |
 | `hints` | Puts labels on links, paths, git hashes, IP addresses and what `config.hint` adds. |
-| `previous_prompt`, `next_prompt` | Goes to another prompt. |
+| `previous_prompt`, `next_prompt` | Goes to another prompt, also in the active pane of tmux. |
+| `tmux_sessions` | Lists the windows and panes of tmux to go to, or the sessions to attach to. |
 | `select_output`, `copy_output` | Selects or copies the output of the last command that has ended. |
 | `command_palette` | Opens the command palette. |
 
@@ -190,7 +192,7 @@ is seen at once.
 
 | Method | Description |
 | --- | --- |
-| `commands` | The [commands](#commands-of-the-shell) that are still in the history, oldest first. |
+| `commands` | The [commands](#commands-of-the-shell) that are still in the history, and the last 100 in panes of tmux, oldest first. |
 | `last_command` | The newest one, or `nil`. |
 | `choose(items, title: "Choose") { \|item\| ... }` | Shows a list, and runs the block with the item that the user picks. Nothing happens when the list is empty or the user leaves it. |
 | `selection` | The selected text, or `nil`. |
@@ -226,6 +228,10 @@ What `terminal.commands`, `terminal.last_command` and two [events](#events) give
 | `duration` | Seconds, up to now while it runs. |
 | `started_at` | The `Time` when it began. |
 | `cwd` | The directory in which it began, or `nil` when the shell does not tell. |
+| `pane` | The pane of tmux in which it ran, such as `"%3"`, or `nil`. |
+
+Of a command in [tmux](USAGE.md#tmux), only tmux has the `output`: here it is `nil`. One whose shell was replaced or
+killed seems to run on.
 
 `text` and `output` are read from the screen and the history when you ask for them. Any program can write what looks
 like a command, so never run the text of one.
@@ -260,7 +266,7 @@ It needs `config.remote_control true`. Read [what that allows](USAGE.md#remote-c
 | `screenshot FILE` | `path`, which has to be absolute | Saves what the window shows as a PNG file. |
 
 `source` and `title` are optional. The objects of `list-commands` have `text`, `exit_status`, `running`, `failed`,
-`duration`, `started_at` and `cwd`.
+`duration`, `started_at`, `cwd` and `pane`.
 
 ### The socket
 
@@ -290,7 +296,7 @@ So is the answer. `result` is a text for `get-text`, an array for `list-commands
 | File | Description |
 | --- | --- |
 | `~/.config/obentou/config.rb` | The configuration. With `XDG_CONFIG_HOME`, `$XDG_CONFIG_HOME/obentou/config.rb`. |
-| `~/.local/state/obentou/session.json` | The last window that was closed, with its text. With `XDG_STATE_HOME`, `$XDG_STATE_HOME/obentou/session.json`. |
+| `~/.local/state/obentou/session.json` | The last window that was closed, with its text and the name of its tmux session. With `XDG_STATE_HOME`, `$XDG_STATE_HOME/obentou/session.json`. |
 | `~/Library/Logs/obentou.log` | What the app for macOS reports. |
 
 Programs in the terminal get these variables, unless `config.env` changes them:
@@ -301,7 +307,7 @@ Programs in the terminal get these variables, unless `config.env` changes them:
 | `COLORTERM` | `truecolor` |
 | `TERM_PROGRAM` | `obentou` |
 | `TERM_PROGRAM_VERSION` | The version of obentou. |
-| `OBENTOU_SOCKET` | Where the [socket](#the-socket) is, or would be while remote control is off. |
+| `OBENTOU_SOCKET` | Where the [socket](#the-socket) is, or would be while remote control is off. In a pane of tmux it can be that of an earlier window: `obentou @` finds the right one. |
 | `LANG` | `en_US.UTF-8`, only when neither `LANG`, `LC_ALL` nor `LC_CTYPE` is set. |
 
 The installer reads `OBENTOU_REF`, a branch, tag or commit, and `OBENTOU_RUBY`, the Ruby to use.

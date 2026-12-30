@@ -33,7 +33,7 @@ jobs:
       - run: >
           sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libsdl2-2.0-0
           libsdl2-image-2.0-0 libfreetype6 libharfbuzz0b libgl1-mesa-dri fontconfig fonts-dejavu-core
-          fonts-noto-color-emoji zsh
+          fonts-noto-color-emoji zsh tmux
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
@@ -61,12 +61,13 @@ jobs:
           zypper --non-interactive install --no-recommends git-core tar gzip gcc make gawk
           ${{ matrix.ruby }} ${{ matrix.ruby }}-devel libffi-devel libyaml-devel
           libSDL2-2_0-0 libSDL2_image-2_0-0 libfreetype6 libharfbuzz0 Mesa-dri Mesa-libGL1
-          xvfb-run xorg-x11-server-Xvfb xauth fontconfig dejavu-fonts google-noto-coloremoji-fonts zsh
+          xvfb-run xorg-x11-server-Xvfb xauth fontconfig dejavu-fonts google-noto-coloremoji-fonts zsh tmux
       - uses: actions/checkout@v7
       # Shells and permissions are different for root, which nobody uses for a terminal.
       - run: |
           useradd --create-home tester
           install -d -o tester -m 700 /run/tester
+          install -d -m 1777 /run/tmux # For the sockets of tmux. systemd makes it, which a container does not have.
           chown -R tester .
       - shell: runuser -u tester -- sh -e {0}
         env:
@@ -92,7 +93,7 @@ jobs:
           envs: OBENTOU_REQUIRE_DISPLAY OBENTOU_REQUIRE_SHELLS
           prepare: |
             pkg install -y ruby rubygem-bundler gmake pkgconf libffi libyaml sdl2 sdl2_image freetype2 harfbuzz \
-              mesa-dri libglvnd xorg-vfbserver fontconfig dejavu noto-emoji bash zsh git curl
+              mesa-dri libglvnd xorg-vfbserver fontconfig dejavu noto-emoji bash zsh tmux git curl
             pw useradd tester -m -s /bin/sh
           run: |
             chown -R tester .
@@ -115,7 +116,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - run: brew install sdl2 freetype harfbuzz sdl2_image
+      - run: brew install sdl2 freetype harfbuzz sdl2_image tmux
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "4.0"

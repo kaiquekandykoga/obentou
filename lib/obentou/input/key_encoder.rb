@@ -3,7 +3,8 @@
 module Obentou
   module Input
     # Encodes keys the way xterm does, or the one of kitty when a program asked
-    # for it with +flags+.
+    # for it with +flags+. With +modify_other_keys+, those that have no sequence of
+    # their own tell their modifiers too, see ModifiedKeys.
     class KeyEncoder
       CURSOR_KEYS = { up: "A", down: "B", right: "C", left: "D", home: "H", end: "F", begin: "E" }.freeze
       FUNCTION_KEYS = { f1: "P", f2: "Q", f3: "R", f4: "S" }.freeze
@@ -25,14 +26,15 @@ module Obentou
       # What a key sends to the program of +terminal+ now.
       def self.for(terminal, config)
         new(alt_sends_escape: config.alt_sends_escape, flags: terminal.keyboard_flags,
-            modes: MODES.select { |name| terminal.mode?(name) })
+            modify_other_keys: terminal.modify_other_keys, modes: MODES.select { |name| terminal.mode?(name) })
       end
 
       # Without +alt_sends_escape+, Alt only composes characters.
-      def initialize(alt_sends_escape: true, flags: 0, modes: [])
+      def initialize(alt_sends_escape: true, flags: 0, modify_other_keys: 0, modes: [])
         @modes = modes
         @alt_sends_escape = alt_sends_escape
         @kitty = KittyKeys.new(flags)
+        @modified = ModifiedKeys.new(flags.zero? ? modify_other_keys : 0, alt_sends_escape:)
       end
 
       # +action+ is :press, :repeat or :release, and +text+ what the key typed,
@@ -79,9 +81,20 @@ module Obentou
 
       def encode_like_xterm(press, modes, text)
         return if press.super?
+
+        sign = sign(press, text) if press.key.is_a?(String)
+        modified = @modified.encode(press, sign)
+        return modified if modified
         return encode_named(press, modes) if press.key.is_a?(Symbol)
 
         text && press.alt? && !press.ctrl? && !press.right_alt ? "\e#{text}" : encode_character(press)
+      end
+
+      # What the key would type without Ctrl and Alt.
+      def sign(press, text)
+        return press.character if press.ctrl?
+
+        text && !press.right_alt ? text : character_with_locks(press)
       end
 
       def encode_named(press, modes)

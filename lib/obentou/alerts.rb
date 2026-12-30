@@ -49,6 +49,11 @@ module Obentou
       text.length > COMMAND_LIMIT ? "#{text[0, COMMAND_LIMIT - 1]}…" : text
     end
 
-    def long?(command) = command.input && command.output && command.output[0] - command.input[0] > COMMAND_ROWS
+    # The text of a command in a pane of tmux is known already.
+    def long?(command)
+      return false if command.is_a?(Terminal::PaneCommand)
+
+      command.input && command.output && command.output[0] - command.input[0] > COMMAND_ROWS
+    end
   end
 end

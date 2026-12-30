@@ -230,3 +230,46 @@ class LinkFinderTest < Test::Unit::TestCase
   def wrapped_screen(text) = build_terminal(cols: 20, rows: 3).tap { |terminal| terminal.feed(text) }.screen
   def find(screen, x, y) = Obentou::Input::LinkFinder.find(screen, x, y)
 end
+
+# Programs such as tmux draw every row on its own.
+class LinkInPaneTest < Test::Unit::TestCase
+  include TerminalHelpers
+
+  def link_at(x, y, *rows, cols: 21, before: "\e[?1049h")
+    terminal = build_terminal(cols:, rows: rows.size)
+    terminal.feed(before + rows.map.with_index(1) { |row, y| "\e[#{y};1H#{row}" }.join)
+    pane = Obentou::Input::Panes.of(terminal)&.area(x, y)
+    Obentou::Input::LinkFinder.find(terminal.screen, x, y, pane:)
+  end
+
+  ROWS = ["http://a.b│https://cd", "/one two  │.ef/gh/ijk", "x         │/l and mor", "http://m.n│e http://o"].freeze
+
+  test "an address goes on in the next row of its pane" do
+    [[3, 0], [2, 1]].each { |x, y| assert_equal "http://a.b/one", link_at(x, y, *ROWS) }
+    [[12, 0], [11, 1], [20, 1], [12, 2]].each { |x, y| assert_equal "https://cd.ef/gh/ijk/l", link_at(x, y, *ROWS) }
+    assert_equal "http://m.n", link_at(1, 3, *ROWS)
+    assert_equal "http://o", link_at(20, 3, *ROWS)
+    [[6, 1], [0, 2], [14, 2], [10, 1]].each { |x, y| assert_nil link_at(x, y, *ROWS) }
+  end
+
+  test "an address ends in a row that is not filled, and before a blank" do
+    assert_equal "http://a.b/", link_at(3, 0, "http://a.b/ │", "c           │", "            │", cols: 14)
+    assert_equal "http://a.b/", link_at(3, 0, "http://a.b/│", " c         │", "           │", cols: 14)
+  end
+
+  test "an address goes on over the whole screen only while it is the alternate one" do
+    rows = ["see http://a.b", "/c d", "", ""]
+    assert_equal "http://a.b/c", link_at(6, 0, *rows, cols: 14)
+    assert_equal "http://a.b", link_at(6, 0, *rows, cols: 14, before: "")
+  end
+
+  test "a hyperlink is found in a pane" do
+    row = "ab  │\e]8;;http://a.b\alink\e]8;;\a"
+    assert_equal "http://a.b", link_at(6, 1, row, row, row)
+    assert_nil link_at(1, 1, row, row, row)
+  end
+
+  test "an address has only so many rows in each direction" do
+    assert_equal 330, link_at(1, 0, "http://a.b", *["x" * 10] * 50, cols: 10).length
+  end
+end

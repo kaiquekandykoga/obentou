@@ -42,7 +42,14 @@ class TerminalFloodTest < Test::Unit::TestCase
     "a repeated character" => ["", "a\e[9999b", 1.8],
     "a repeated wide character" => ["", "一\e[9999b", 1.8],
     "a repeated character in a region" => ["\e[2;50r\e[9H", "a\e[9999b", 0.9],
-    "a repeated character in insert mode" => ["\e[4h", "a\e[9999b", 1.8]
+    "a repeated character in insert mode" => ["\e[4h", "a\e[9999b", 1.8],
+    "line feeds between side margins" => ["\e[?69h\e[2;150s\e[60;5H", "\n", 2],
+    "scrolling between side margins" => ["\e[?69h\e[2;150s", "\e[99S", 1],
+    "a repeated character between side margins" => ["\e[?69h\e[2;150s", "a\e[9999b", 5],
+    "a rectangle that is filled" => ["", "\e[88$x", 1],
+    "a rectangle that is erased" => ["", "\e[$z", 1],
+    "a rectangle that is erased selectively" => ["\e[1\"qa\e[0\"q", "\e[${", 1],
+    "a rectangle that is copied" => ["", "\e[$v", 2.5]
   )
   test "rows that are all alike are not built cell by cell for" do |(before, sequence, limit)|
     rows = BYTES / sequence.bytesize * ROWS

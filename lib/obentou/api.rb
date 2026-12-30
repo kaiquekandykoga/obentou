@@ -10,8 +10,8 @@ module Obentou
     # Actions that a key can be bound to by name.
     ACTIONS = %i[
       copy paste clear quit reload_config increase_font_size decrease_font_size reset_font_size scroll_page_up
-      scroll_page_down scroll_to_top scroll_to_bottom toggle_fullscreen search hints previous_prompt next_prompt
-      select_output copy_output command_palette
+      scroll_page_down scroll_to_top scroll_to_bottom toggle_fullscreen search hints tmux_sessions
+      previous_prompt next_prompt select_output copy_output command_palette
     ].freeze
     FONT_SIZES = (4..200)
 
@@ -76,14 +76,8 @@ module Obentou
     def cwd = @app.terminal.cwd
 
     # Removes everything but the line of the cursor. A program that uses the
-    # full screen would not draw it again.
-    def clear
-      return if @app.terminal.alternate?
-
-      screen.clear_above_cursor
-      @app.selection = nil
-      @app.redraw
-    end
+    # full screen would not draw it again. In a pane of tmux, its history goes too.
+    def clear = @app.in_pane(:clear) { clear_screen }
 
     # Positive numbers of lines go back in history. Parts of a line do not count.
     def scroll(lines)
@@ -99,21 +93,16 @@ module Obentou
 
     # -- Commands: for shells that mark their prompts ----------------------
 
-    # Those that have begun and are still in the history, oldest first.
-    def commands = @app.terminal.commands.map { |command| Command.new(@app.terminal, command) }
+    # Those that have begun and are still in the history, and the last ones in the
+    # panes of tmux, oldest first.
+    def commands = Command.known(@app.terminal).map { |command| Command.wrap(@app.terminal, command) }
 
     # The newest one, or nil.
     def last_command = commands.last
 
-    def previous_prompt
-      prompt = prompt_rows.reverse_each.find { |row| row < screen.viewport_top }
-      scroll(screen.viewport_top - prompt) if prompt
-    end
-
-    def next_prompt
-      prompt = prompt_rows.find { |row| row > screen.viewport_top }
-      prompt ? scroll(screen.viewport_top - prompt) : scroll_to_bottom
-    end
+    # These go through the pane when tmux runs in the window.
+    def previous_prompt = @app.in_pane(:previous_prompt) { scroll_to_previous_prompt }
+    def next_prompt = @app.in_pane(:next_prompt) { scroll_to_next_prompt }
 
     # Selects what the last command that has ended has written.
     def select_output
@@ -131,9 +120,14 @@ module Obentou
 
     # -- What takes the keyboard -------------------------------------------
 
-    def search = @app.search
+    # In a pane of tmux, this is the search of tmux, which knows its history.
+    def search = @app.in_pane(:search) { @app.search }
     def hints = @app.hints
     def command_palette = @app.command_palette
+
+    # Goes to a session, window or pane of the tmux in the window. When none runs
+    # there, the shell attaches to the session that the user picks.
+    def tmux_sessions = @app.tmux_sessions
 
     # Shows a list to pick from, and runs the block with the item that the user
     # chooses. Nothing happens when the list is empty or the user leaves it.
@@ -223,6 +217,24 @@ module Obentou
 
       show_input
       @app.send_bytes(bracketed_paste? ? "\e[200~#{text}\e[201~" : text)
+    end
+
+    def clear_screen
+      return if @app.terminal.alternate?
+
+      screen.clear_above_cursor
+      @app.selection = nil
+      @app.redraw
+    end
+
+    def scroll_to_previous_prompt
+      prompt = prompt_rows.reverse_each.find { |row| row < screen.viewport_top }
+      scroll(screen.viewport_top - prompt) if prompt
+    end
+
+    def scroll_to_next_prompt
+      prompt = prompt_rows.find { |row| row > screen.viewport_top }
+      prompt ? scroll(screen.viewport_top - prompt) : scroll_to_bottom
     end
 
     def prompt_rows = screen.commands.map { |command| command.prompt[0] }

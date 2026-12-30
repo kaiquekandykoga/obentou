@@ -11,6 +11,9 @@ module Obentou
     TEXT_LIMIT = 1024 * 1024
     # JSON needs six bytes for an escape character, and there are two texts.
     SIZE_LIMIT = 13 * TEXT_LIMIT
+    # Characters of the name of a tmux session, and bytes of the socket of its server.
+    SESSION_LIMIT = 200
+    SOCKET_LIMIT = 1024
 
     # The part of the configuration that decides about the size of the window.
     Settings = Data.define(:font_size, :columns, :rows) do
@@ -21,8 +24,14 @@ module Obentou
 
     # What a window looked like, and the +settings+ that it had been opened with.
     # The +history+ and the +screen+ are those of Terminal#contents, and any other
-    # part is nil when it is not known.
-    State = Data.define(:geometry, :font_size, :settings, :directory, :history, :screen)
+    # part is nil when it is not known. +tmux+ is what was Attached.
+    State = Data.define(:geometry, :font_size, :settings, :directory, :history, :screen, :tmux) do
+      def initialize(tmux: nil, **) = super
+    end
+
+    # The session of tmux that the window showed. +socket+ has the arguments that lead
+    # to its server, such as ["-L", "default"].
+    Attached = Data.define(:socket, :session)
 
     class << self
       # Nil when nobody knows the home of the user.
@@ -83,7 +92,8 @@ module Obentou
       JSON.generate({ version: VERSION, geometry: state.geometry&.to_h,
                       font_size: state.font_size && self.class.plain(state.font_size),
                       settings: state.settings&.to_h, directory: directory_text(state.directory),
-                      history: newest(state.history), screen: newest(state.screen) })
+                      history: newest(state.history), screen: newest(state.screen),
+                      tmux: state.tmux&.to_h })
     end
 
     # Names of files can have any bytes, but JSON cannot.
@@ -137,7 +147,8 @@ module Obentou
 
       State.new(geometry: geometry(document["geometry"]), font_size: font_size(document["font_size"]),
                 settings: settings(document["settings"]), directory: directory(document["directory"]),
-                history: string(document["history"]) || "", screen: string(document["screen"]) || "")
+                history: string(document["history"]) || "", screen: string(document["screen"]) || "",
+                tmux: attached(document["tmux"]))
     end
 
     def geometry(value)
@@ -157,6 +168,23 @@ module Obentou
       columns, rows = value.values_at("columns", "rows")
       Settings.new(font_size: size, columns:, rows:) if size && [columns, rows].all?(Integer)
     end
+
+    # Its parts end up in the line of a shell.
+    def attached(value)
+      return unless value.is_a?(Hash)
+
+      session = line(value["session"])
+      socket = value["socket"]
+      return unless session && session.length <= SESSION_LIMIT && socket.is_a?(Array) && socket.size == 2
+
+      option, place = socket.map { |word| line(word) }
+      return unless place && place.bytesize <= SOCKET_LIMIT
+      return unless option == "-L" || (option == "-S" && place.start_with?("/"))
+
+      Attached.new(socket: [option, place], session:)
+    end
+
+    def line(value) = string(value)&.then { |text| text unless text.empty? || text.match?(/[[:cntrl:]]/) }
 
     def font_size(value) = (value if value.is_a?(Numeric) && Api::FONT_SIZES.cover?(value))
     def directory(value) = string(value)&.then { |path| path if path.start_with?("/") && !path.include?("\0") }

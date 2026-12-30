@@ -8,8 +8,10 @@ module Obentou
       ["HarfBuzz", false, "ligatures and joined emoji"], ["SDL2_image", false, "JPEG, WebP, large PNG and other images"]
     ].freeze
 
-    def initialize(output)
+    def initialize(output, environment: ENV, tmux: Tmux)
       @output = output
+      @environment = environment
+      @tmux = tmux
     end
 
     # Returns 0 when everything required works.
@@ -18,7 +20,9 @@ module Obentou
       libraries = [Native::Sdl::LIBRARY, Native::FreeType::LIBRARY, Native::HarfBuzz::LIBRARY,
                    Native::SdlImage::LIBRARY]
       found = libraries.zip(LIBRARIES).map { |library, (name, required, use)| check(library, name, required, use) }
-      found.all? && check_graphics ? 0 : 1
+      works = found.all? && check_graphics
+      check_tmux
+      works ? 0 : 1
     end
 
     private
@@ -41,6 +45,15 @@ module Obentou
       false
     ensure
       window&.close
+    end
+
+    # The terminal works without it: nothing here changes the result.
+    def check_tmux
+      server = @tmux.server(@environment)
+      pane = @tmux.pane(@environment) if server
+      Tmux::Check.new(server || @tmux.default_server(@environment), pane).run do |state, detail|
+        report(state, "tmux", detail)
+      end
     end
 
     def gl_string(name) = Native::Gl.get_string(Native::Gl.const_get(name)).to_s

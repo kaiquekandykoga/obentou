@@ -77,4 +77,13 @@ class AlertsTest < Test::Unit::TestCase
     @app.terminal.define_singleton_method(:text_of) { |_| raise "read" }
     assert_equal ["A command", "finished in 20.0s"], run_command("x\r\n" * 501, 20).first
   end
+
+  test "tells the end of a command in a pane of tmux" do
+    ["make%20all", ""].each do |text|
+      @app.terminal.feed("\e[?1049h\e]8133;C;%1;#{text};/\a")
+      @time += 120
+      @app.terminal.feed("\e]8133;D;%1;0\a")
+    end
+    assert_equal [["make all", "finished in 2m 0s"], ["A command", "finished in 2m 0s"]], @shown
+  end
 end

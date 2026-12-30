@@ -27,8 +27,8 @@ module Obentou
       # come last, since only looking at them takes time.
       def untouched?
         @x.zero? && @y.zero? && @base.zero? && !@at_end && @autowrap && @saved_position == [0, 0] &&
-          @top.zero? && @bottom == @rows - 1 && @history.empty? && @placements.empty? && @commands.empty? &&
-          !@follower && @lines.none?(&:changed)
+          @top.zero? && @bottom == @rows - 1 && !@margins && @history.empty? && @placements.empty? &&
+          @commands.empty? && !@follower && @lines.none?(&:changed)
       end
     end
   end

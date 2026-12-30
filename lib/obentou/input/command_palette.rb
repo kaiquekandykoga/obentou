@@ -39,7 +39,7 @@ module Obentou
       # at the prompt, and the user decides.
       def history
         terminal = @app.terminal
-        known = terminal.commands.last(LOOKS).reverse.to_h { |command| [command, terminal.text_of(command)] }
+        known = Api::Command.known(terminal).last(LOOKS).reverse.to_h { |command| [command, terminal.text_of(command)] }
         known.reject { |_, text| text.nil? || text.empty? }.uniq(&:last).map do |command, text|
           ListDialog::Entry.new(text:, note: RUN_BEFORE, value: -> { @app.api.paste(with_lines(command, text)) })
         end

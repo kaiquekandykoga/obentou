@@ -32,6 +32,9 @@ Obentou.configure do |config|
   config.bind "ctrl+shift+l", :clear
   config.bind("ctrl+shift+g") { |terminal| terminal.send_text("git status\n") }
 
+  # The windows of tmux to pick from. It has no key of its own.
+  config.bind "ctrl+shift+j", :tmux_sessions
+
   themes = Obentou::Theme.names.cycle
   config.bind("ctrl+shift+t") { |terminal| terminal.theme = themes.next }
 

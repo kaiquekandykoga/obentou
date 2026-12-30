@@ -25,10 +25,13 @@ module Obentou
       # What the user typed, in one line, or with its line breaks when the +lines+
       # matter. This and the output are read from the primary screen, and nil when
       # they are not there any more.
-      def text_of(command, lines: false) = @primary.input_text(command, lines:)
+      def text_of(command, lines: false)
+        command.is_a?(PaneCommand) ? command.text : @primary.input_text(command, lines:)
+      end
 
-      # What the command wrote, or what is left of it.
-      def output_of(command) = @primary.output_text(command)
+      # What the command wrote, or what is left of it. Only tmux knows that of a
+      # command in one of its panes.
+      def output_of(command) = (@primary.output_text(command) unless command.is_a?(PaneCommand))
 
       private
 

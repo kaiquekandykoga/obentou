@@ -187,15 +187,16 @@ module Obentou
       attr_reader :all
 
       # +patterns+ are regular expressions for other things to find.
-      # +local_host+ tells whether a name is the one of this computer.
-      def initialize(screen, patterns: [], local_host: FileAddress::LOCAL_HOST)
+      # +local_host+ tells whether a name is the one of this computer. With +panes+,
+      # a text can go on in the next row of its pane, and ends at the border.
+      def initialize(screen, patterns: [], panes: nil, local_host: FileAddress::LOCAL_HOST)
         @screen = screen
         @local_host = local_host
         @patterns = patterns.to_h do |pattern|
           [pattern, Regexp.new(pattern.source, pattern.options & 7, timeout: PATTERN_LIMIT)]
         end
         @typed = ""
-        @all = label(find)
+        @all = label(panes ? panes.all.flat_map { |pane| find(pane, pane.left) } : find(screen))
       end
 
       def empty? = @all.empty?
@@ -234,19 +235,20 @@ module Obentou
         hints.map { |hint| hint.with(label: names[hint.text]) }
       end
 
-      def find
-        row = @screen.viewport_top
-        visible = (row..(row + @screen.rows - 1))
+      # +area+ is the screen or a pane, and +left+ its first column.
+      def find(area, left = 0)
+        row = area.viewport_top
+        visible = (row..(row + area.rows - 1))
         hints = []
-        while visible.cover?(row) && (passage = Passage.at(@screen, row))
-          find_in(passage, visible, hints)
+        while visible.cover?(row) && (passage = Passage.at(area, row))
+          find_in(passage, visible) { |hint| hints << hint.with(column: hint.column + left) }
           row = passage.last + 1
         end
         hints
       end
 
       # What comes first takes its text away from the others.
-      def find_in(passage, visible, hints)
+      def find_in(passage, visible)
         taken = Array.new(passage.text.bytesize)
         candidates(passage) do |kind, text, from, to, pattern|
           next from.upto(to - 1) { |offset| taken[offset] ||= kind || :all } unless text
@@ -255,7 +257,7 @@ module Obentou
           taken.fill(:all, from...to)
 
           row, column = passage.cells(from, to).find { |cells| visible.cover?(cells[0]) }
-          hints << Hint.new(label: "", kind:, text:, row:, column:, pattern:) if row
+          yield Hint.new(label: "", kind:, text:, row:, column:, pattern:) if row
         end
       end
 

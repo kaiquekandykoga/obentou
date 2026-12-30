@@ -26,6 +26,11 @@ class ApiTest < Test::Unit::TestCase
     def reload_config = @calls << :reload_config
     def after(seconds, &block) = @calls << [seconds, block]
     def search = @calls << :search
+    def tmux_sessions = @calls << :tmux_sessions
+
+    # A tmux in the window does it, unless there is none.
+    def in_pane(action) = @tmux ? @calls << [:pane, action] : yield
+    def use_tmux = @tmux = true
     def hints = @calls << :hints
     def command_palette = @calls << :command_palette
     def choose(items, title, &block) = @calls << [:choose, items, title, block]
@@ -438,6 +443,28 @@ class ApiCommandsTest < Test::Unit::TestCase
     @terminal = Obentou::Terminal.new(cols: 20, rows: 3)
     @app = ApiTest::FakeApp.new(@terminal)
     @api = Obentou::Api.new(@app)
+  end
+
+  test "acts on the pane of tmux" do
+    @terminal.feed("a\r\nb")
+    @app.use_tmux
+    %i[search clear previous_prompt next_prompt].each { |action| @api.public_send(action) }
+    assert_equal [%i[pane search], %i[pane clear], %i[pane previous_prompt], %i[pane next_prompt]], @app.calls
+    assert_equal "a\nb", @api.text.strip
+  end
+
+  test "knows the commands in the panes of tmux too, in their order" do
+    @terminal.feed("\e]133;A\a$ \e]133;B\atmux\r\n\e]133;C\a\e[?1049h")
+    @terminal.feed("\e]8133;C;%1;make%20all;/tmp\a\e]8133;C;%2;;\a\e]8133;D;%1;2\a\e[?1049l")
+    @terminal.feed("\e]133;D;0\a\e]133;A\a$ \e]133;B\als\r\n\e]133;C\aout\r\n\e]133;D;0\a")
+    commands = @api.commands
+    assert_equal ["tmux", "make all", nil, "ls"], commands.map(&:text)
+    assert_equal [nil, "%1", "%2", nil], commands.map(&:pane)
+    make = commands[1]
+    assert_equal [2, true, "/tmp", nil], [make.exit_status, make.failed?, make.cwd, make.output]
+    assert_true commands[2].running? # As after "exec": nobody tells its end.
+    assert_match(/running/, commands[2].inspect)
+    assert_equal "ls", @api.last_command.text
   end
 
   test "goes from prompt to prompt" do

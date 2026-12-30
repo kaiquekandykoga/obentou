@@ -9,7 +9,7 @@ class CliTest < Test::Unit::TestCase
   def run_cli(*arguments)
     @output = StringIO.new
     @errors = StringIO.new
-    Obentou::Cli.new(arguments, output: @output, errors: @errors).run
+    Obentou::Cli.new(arguments, output: @output, errors: @errors, environment: {}).run
   end
 
   test "prints its version and help" do

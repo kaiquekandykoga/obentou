@@ -10,6 +10,7 @@ method, see the [reference](REFERENCE.md).
 - [Shell integration](#shell-integration)
 - [Opening it again](#opening-it-again)
 - [Configuration](#configuration)
+- [tmux](#tmux)
 - [Remote control](#remote-control)
 - [Limits](#limits)
 
@@ -30,6 +31,8 @@ method, see the [reference](REFERENCE.md).
   show lists of their own to pick from, and a status bar.
 - **Remote control.** Programs inside the terminal can type, read the screen and change its looks through a socket that
   only you can open. It is off until you turn it on.
+- **Made for tmux.** Search, prompts and commands of its panes, a selection that stays in one pane, images, and a list
+  of its windows to switch to.
 - **Opens as you left it.** The size and place of the window, the text with its scrollback, and the directory of the
   shell come back.
 - **The rest.** Scrollback that rewraps, mouse support, hyperlinks, input methods, synchronized updates, the kitty
@@ -162,7 +165,7 @@ fish and new versions of bash do, and becomes one line otherwise.
 
 Prompts, exit statuses and notifications about commands need a shell that marks them. fish does so by itself from 4.1
 on; 4.0 tells neither the text of a command nor what to do with a click. For the others, add a line at the end of the
-file; it does nothing in other terminals.
+file; it does nothing in other terminals. It works [inside tmux](#tmux) too.
 
 ```sh
 eval "$(obentou shell-integration zsh)"     # in ~/.zshrc
@@ -178,7 +181,8 @@ text on the screen and up to 3000 rows above it, and the directory of the shell.
 as in `obentou -e htop`.
 
 - **Programs are not started again.** The last screen of one that filled the window, such as tmux or vim, comes back as
-  text. Images and the marks of earlier commands do not come back.
+  text. Images and the marks of earlier commands do not come back. When the window showed tmux and its session still
+  exists, obentou offers to [attach to it again](#tmux).
 - **The prompt** of the last shell makes way for that of the new one. When it has several lines, the upper ones stay,
   unless the [shell integration](#shell-integration) marks them.
 - **The directory** counts when you open obentou from the desktop. From a shell in a directory other than `/` and your
@@ -290,6 +294,47 @@ config.status_bar { |terminal| "#{terminal.cwd}  #{Time.now.strftime("%H:%M")}" 
 It runs once a second, and soon after the directory, the title, a command, the focus, the size or the theme has changed.
 The terminal waits for it, so keep it quick. Without a block there is no status bar, and programs get the row.
 
+## tmux
+
+obentou has no tabs or splits, and works together with tmux instead. Once, tell tmux what the terminal can do:
+
+```sh
+obentou tmux-config >> ~/.tmux.conf
+```
+
+Then load the file with `tmux source-file ~/.tmux.conf`, and detach and attach once. This turns on keys such as
+Shift+Enter, hyperlinks, colored and curly underlines, updates without flicker, and images. The features count for every
+terminal whose `TERM` is `xterm-256color`: remove what another one that you use does not have. `obentou doctor` shows
+what is missing.
+
+The oldest version is tmux 3.3. Hyperlinks and the jump from prompt to prompt need 3.4, keys such as Shift+Enter 3.5, and
+the progress bar 3.7.
+
+What works when tmux runs in the window, and not over ssh:
+
+- **Search, clear and prompts.** The keys for the search and the prompts use the copy mode of the active pane, and so
+  reach its history. The key that clears removes that history, and the screen too when a shell waits there.
+- **Switching.** "Tmux sessions" in the command palette lists all windows and panes. Without tmux in the window, it
+  lists the sessions to attach to. For a key: `config.bind "ctrl+shift+j", :tmux_sessions`.
+- **Opening it again.** When you close the window, tmux goes on, so there is no question. The next window offers to
+  attach to the session. Return attaches, and anything that you type goes to the shell instead.
+
+What works over ssh too:
+
+- **Selecting.** Between panes that are side by side, a selection stays in the one where it began. With Alt, you select
+  a rectangle of any cells, in every program. While a program uses the mouse, hold Shift too.
+- **Links and hints** go on in the next row of their pane, and end at its border.
+
+With the [shell integration](#shell-integration) in the shells inside tmux, tmux knows the prompts, and obentou the
+commands of the panes: their notifications, their entries in the command palette, and
+[`terminal.commands`](REFERENCE.md#commands-of-the-shell). tmux only passes on what visible panes tell. For the others
+too, use `set -g allow-passthrough all` (tmux 3.4), which also lets programs in hidden panes write to the terminal. fish
+does not tell the commands of its panes, and neither does the bash of macOS. bash leaves out the text of a command that
+is not in its history, or that repeats the last one while `HISTCONTROL` has `ignoreboth`.
+
+`obentou icat` shows images in panes, of an animation only the first picture. They scroll and move with the text.
+`obentou @` finds the window that shows the pane now.
+
 ## Remote control
 
 With `config.remote_control true`, programs inside the terminal can control it:
@@ -318,6 +363,6 @@ cannot control the terminal, and nobody can read the clipboard through the socke
 
 ## Limits
 
-There are no tabs or splits: use tmux or your window manager. Right-to-left text is not reordered. Animation commands,
-Unicode placeholders, relative placements and shared memory transfers of the kitty graphics protocol are not supported.
+There are no tabs or splits: use [tmux](#tmux) or your window manager. Right-to-left text is not reordered. Animation
+commands, relative placements and shared memory transfers of the kitty graphics protocol are not supported.
 Notifications need `notify-send` on Linux and BSD.

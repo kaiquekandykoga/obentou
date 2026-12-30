@@ -344,6 +344,31 @@ class ScrollingPlacementTest < Test::Unit::TestCase
     assert_equal region[-1].to_i, screen.y + 1
   end
 
+  # Rows that scroll there do not get into the history.
+  between = {
+    "at the lower margin" => ["1;6", 6, 2, { 5 => 0, 6 => 1 }],
+    "taller than the screen" => ["1;6", 5, 8, { 1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 6 => 7 }],
+    "in a region at the top" => ["1;3", 3, 2, { 2 => 0, 3 => 1 }],
+    "in a region in the middle" => ["2;4", 4, 2, { 3 => 0, 4 => 1 }],
+    "without scrolling" => ["1;6", 2, 2, { 2 => 0, 3 => 1 }]
+  }.freeze
+
+  data(PROTOCOLS.to_a.product(between.to_a).to_h do |(name, protocol), (place, values)|
+    ["#{name} #{place}", [protocol, *values]]
+  end)
+  test "an image scrolls between side margins" do |(protocol, region, row, rows, expected)|
+    @terminal.feed("\e[?69h\e[4;8s\e[#{region}r")
+    show(protocol, rows, at: row)
+    assert_equal [expected, "a,b,c,d,e,f", []], [shown, text, history]
+  end
+
+  data(PROTOCOLS.to_a.product(%w[1;5 2;5], [1, 8]).to_h { |values| [values.flatten.join(" "), values] })
+  test "an image beside the side margins scrolls nothing" do |((_, protocol), region, col)|
+    @terminal.feed("\e[?69h\e[4;8s\e[#{region}r")
+    show(protocol, 4, at: 5, col:)
+    assert_equal [{ 5 => 0, 6 => 1 }, "a,b,c,d,e,f", []], [shown(col:), text, history]
+  end
+
   data(PROTOCOLS)
   test "older images scroll with their text" do |protocol|
     show(protocol, 2, at: 3, col: 7)

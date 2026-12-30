@@ -5,6 +5,9 @@ require_relative "terminal/csi"
 require_relative "terminal/osc"
 require_relative "terminal/keyboard"
 require_relative "terminal/device_control"
+require_relative "terminal/margins"
+require_relative "terminal/pane_commands"
+require_relative "terminal/rectangles"
 require_relative "terminal/display"
 require_relative "terminal/notifications"
 require_relative "terminal/shell_integration"
@@ -19,6 +22,9 @@ module Obentou
     include Osc
     include Keyboard
     include DeviceControl
+    include Margins
+    include PaneCommands
+    include Rectangles
     include Display
     include Notifications
     include ShellIntegration
@@ -79,7 +85,7 @@ module Obentou
 
     # Called with a name and arguments: :title, :bell, :cwd, :clipboard,
     # :notification, :progress, and :command_started and :command_finished with the
-    # Command.
+    # Command or PaneCommand.
     def on_event(&block) = @on_event = block
 
     def feed(bytes) = @parser.feed(bytes)
@@ -152,7 +158,7 @@ module Obentou
       @tail = @last_char = nil
       case code
       when 0x07 then emit(:bell)
-      when 0x08 then @screen.move_to(@screen.x - 1, @screen.y)
+      when 0x08 then @screen.move_by(-1, 0)
       when 0x09 then tab_forward(1)
       when 0x0A, 0x0B, 0x0C then linefeed
       when 0x0D then @screen.carriage_return
@@ -286,12 +292,13 @@ module Obentou
       @tab_columns = [@tab_columns, cols].max
     end
 
-    # In the last column, a tab does nothing: like in xterm, a wrap stays pending.
+    # At the end of the row, a tab does nothing: like in xterm, a wrap stays pending.
     def tab_forward(count)
-      return if @screen.x == cols - 1
+      last = @screen.row_end - 1
+      return if @screen.x == last
 
       stop = @tab_stops.select { |x| x > @screen.x }.min(count).last
-      stop = cols - 1 if stop.nil? || @tab_stops.count { |x| x > @screen.x } < count
+      stop = last if stop.nil? || stop > last || @tab_stops.count { |x| x > @screen.x } < count
       @screen.move_to(stop, @screen.y)
     end
 
@@ -314,6 +321,7 @@ module Obentou
       @tail = nil # The last cluster, while text can still continue it.
       @kitty_command = @iterm_file = nil
       reset_keyboard
+      @pane_commands = []
       @notifications = {}
       reset_cursor_shape
     end

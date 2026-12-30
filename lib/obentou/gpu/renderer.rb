@@ -60,8 +60,9 @@ module Obentou
         frame = build_frame(terminal, view)
         @blinking = frame.rows.any?(&:blinking)
         upload_atlases
-        placements = terminal.screen.visible_placements
+        placements = terminal.shown_placements
         @images.prepare(placements.map(&:image), view.time)
+        @bounds = ImageParts.bounds(placements)
         @next_frame_in = [@images.next_frame_in, @overlay.next_frame_in(view)].compact.min
         lowest, below, above = layers(placements)
 
@@ -291,12 +292,13 @@ module Obentou
         @pictures.set(:rectangle, left.to_f, top.to_f, placement.width.to_f * @fonts.cell_width,
                       placement.height.to_f * @fonts.cell_height)
         source = placement.source || [0, 0, image.width, image.height]
-        source = source.zip(@images.step(image) * 2).map { |length, step| length.fdiv(step) }
-        @pictures.set(:source, *source)
-        @pictures.set(:limits, *limits(placement, source).map(&:to_f))
+        @pictures.set(:source, *on_texture(image, source))
+        @pictures.set(:limits, *limits(placement, on_texture(image, @bounds[placement] || source)).map(&:to_f))
         Gl.bind_texture(Gl::TEXTURE_2D, @images[image])
         Gl.draw_arrays(Gl::TRIANGLE_STRIP, 0, 4)
       end
+
+      def on_texture(image, source) = source.zip(@images.step(image) * 2).map { |length, step| length.fdiv(step) }
 
       # The first and the last pixel of the texture that may be seen: left, top, right, bottom.
       # Erasable images are shown as a whole at first. What is left of one after

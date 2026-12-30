@@ -54,6 +54,14 @@ class CommandPaletteTest < Test::Unit::TestCase
     assert_equal ["one", "a b", "two"], texts.last(3)
   end
 
+  test "has what was run in the panes of tmux" do
+    run_command("one")
+    @terminal.feed("\e[?1049h\e]8133;C;%1;make;/\a\e]8133;C;%2;;/\a")
+    assert_equal %w[make one], texts.last(2)
+    @input.command_palette
+    assert_equal [[:paste, "make"]], choose("make")
+  end
+
   test "looks only at the newest of very many commands" do
     looks = 0
     limit = Obentou::Input::CommandPalette::LOOKS

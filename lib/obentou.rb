@@ -20,6 +20,7 @@ module Obentou
   autoload :SavedState, "#{__dir__}/obentou/saved_state"
   autoload :Session, "#{__dir__}/obentou/session"
   autoload :ThemeSwitch, "#{__dir__}/obentou/theme_switch"
+  autoload :Tmux, "#{__dir__}/obentou/tmux"
   autoload :Window, "#{__dir__}/obentou/window"
 
   # The entry point of configuration files.
