@@ -125,7 +125,7 @@ class SavedStateTest < Test::Unit::TestCase
   )
   test "drops only the part that is damaged" do |(name, empty, values)|
     @saved.write(STATE)
-    document = JSON.parse(File.read(@path))
+    document = JSON.parse(File.read(@path, encoding: Encoding::UTF_8))
     values.each do |value|
       write_file(JSON.generate({ **document, name.to_s => value }))
       assert_equal STATE.with(name => empty), @saved.take, value.inspect

@@ -22,6 +22,7 @@ module InstallerSandbox
   MACOS = RbConfig::CONFIG["host_os"].include?("darwin")
   SHELLS = %w[sh dash].select { |name| File.executable?("/bin/#{name}") }.to_h { |name| [name, "/bin/#{name}"] }.freeze
   TIMEOUT = 20
+  SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
   # Loaded into every Ruby that the installer starts: the libraries of this computer do not matter.
   LIBRARIES = <<~RUBY
@@ -116,6 +117,20 @@ module InstallerSandbox
     File.write("#{@fakes}/libraries.rb", LIBRARIES)
     link_fake("uname", "#{InstallerSandbox.shared}/uname")
     link_fake("ruby", RbConfig.ruby)
+    link_curl
+  end
+
+  # FreeBSD has it in /usr/local/bin, which cannot be in the path: the rubies and brew of the computer are there too.
+  def link_curl
+    return if find_program("curl", SYSTEM_PATH)
+
+    curl = find_program("curl", ENV.fetch("PATH"))
+    link_fake("curl", curl) if curl
+  end
+
+  def find_program(name, path)
+    path.split(":").map { |directory| File.expand_path(name, directory) }
+        .find { |file| File.file?(file) && File.executable?(file) }
   end
 
   def script = File.read("#{ROOT}/install.sh")
@@ -123,7 +138,7 @@ module InstallerSandbox
   def program = "#{@home}/.local/share/obentou"
   def command = "#{@home}/.local/bin/obentou"
   def target(system) = system == "Darwin" ? app : program
-  def path = "#{@fakes}:/usr/bin:/bin:/usr/sbin:/sbin"
+  def path = "#{@fakes}:#{SYSTEM_PATH}"
 
   def install(system, shell: "/bin/sh", script: self.script, **changes)
     run_program(shell, input: script, env: {

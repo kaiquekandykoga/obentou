@@ -13,6 +13,17 @@ class SixelTest < Test::Unit::TestCase
 
   def pixel(image, x, y) = image.pixels.byteslice(((y * image.width) + x) * 4, 4).bytes
 
+  # The best of three: a virtual machine can make any of them slower, but none
+  # faster, and slow code is slow in all of them.
+  def processor_time
+    Array.new(3) do
+      GC.start
+      started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+      yield
+      Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started
+    end.min
+  end
+
   test "draws columns of six pixels" do
     image = decode("#1;2;100;0;0#1~@")
     assert_equal [2, 6], [image.width, image.height]
@@ -122,10 +133,10 @@ class SixelTest < Test::Unit::TestCase
 
   test "reads numbers with many digits quickly" do
     digits = "9" * 1_000_000
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    image = decode("\"1;1;#{digits};1##{digits};2;#{digits};#{digits};#{digits}!#{digits}~", "0;#{digits}")
+    data = "\"1;1;#{digits};1##{digits};2;#{digits};#{digits};#{digits}!#{digits}~"
+    image = nil
+    assert_operator processor_time { image = decode(data, "0;#{digits}") }, :<, 1
     assert_equal Obentou::Graphics::MAX_SIDE, image.width
-    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1
   end
 
   test "limits its size" do
@@ -227,9 +238,7 @@ class SixelTest < Test::Unit::TestCase
   data("one" => "!9999~", "after a gap" => "?!9999~", "short ones around it" => "~!9999~~",
        "narrow and wide" => "@$!9999~", "over each other" => "!9999~$#1!9999N", "side by side" => "!5000~#1!5000N")
   test "the time for repeats follows the bytes and not the pixels" do |data|
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    (65_536 / (data.bytesize + 5)).times { decode(data) }
-    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1
+    assert_operator processor_time { (65_536 / (data.bytesize + 5)).times { decode(data) } }, :<, 1
   end
 
   data("one" => "!40~", "over all of another one" => "!30~$#1!40N", "over a part" => "!40~$?#1!9N$!35?#2!9@",

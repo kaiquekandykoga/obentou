@@ -178,6 +178,7 @@ class AppSavedStateTest < Test::Unit::TestCase
       Dir.chdir("/") do
         run_app("/nope/shell", saved_state:) do |config|
           config.window(columns: 200, rows: 10, padding: 0)
+          config.env("HOME" => @root) # The startup files of the user can print anything.
           config.on(:start) do |terminal|
             terminal.send_text("echo \"<$(pwd)>\"\n")
             quit_when(terminal) { (text = terminal.text).include?("<#{directory}>") }

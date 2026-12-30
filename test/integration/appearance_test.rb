@@ -92,7 +92,7 @@ class AppearanceSourceTest < Test::Unit::TestCase
   end
 
   def children
-    output, = Open3.capture2("ps", "-A", "-o", "ppid=,command=")
+    output, = Open3.capture2("ps", "-A", "-o", "ppid=", "-o", "command=")
     output.lines.count { |line| line.match?(/\A\s*#{Process.pid}\s+(?!ps)\S*sleep/) }
   end
 end

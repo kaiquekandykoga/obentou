@@ -594,6 +594,7 @@ class AppChangesTest < Test::Unit::TestCase
       with_login_shell("/bin/sh") do
         run_app("/nope/shell", problem: "config.rb:3: a mistake") do |config|
           config.window(columns: 200, rows: 20)
+          config.env("HOME" => "/nope") # The startup files of the user can print anything.
           config.font "No Such Font"
           config.on(:start) do |terminal|
             at_start = terminal.text

@@ -9,14 +9,24 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request ends the tests of the last one. Those of master and of a release always finish.
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
 env:
   OBENTOU_REQUIRE_DISPLAY: "1"
   OBENTOU_REQUIRE_SHELLS: "1"
 
 jobs:
   linux:
+    name: linux (Ruby ${{ matrix.ruby }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["4.0", "3.3"] # The newest one, and the oldest one of the gemspec.
     steps:
       - uses: actions/checkout@v7
       - run: shellcheck install.sh
@@ -26,11 +36,79 @@ jobs:
           fonts-noto-color-emoji zsh
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.0"
+          ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
       # Without -noreset, Xvfb restarts whenever a test closes its last window,
       # and the next window sometimes finds no display.
       - run: xvfb-run -a -s "-screen 0 1280x800x24 -noreset" bundle exec rake
+
+  # The Ruby and the libraries of the distribution, as its users have them.
+  opensuse:
+    name: opensuse (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: opensuse/${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: tumbleweed
+            ruby: ruby4.0
+          - image: leap:16.0
+            ruby: ruby3.4
+    steps:
+      - run: >
+          zypper --non-interactive install --no-recommends git-core tar gzip gcc make gawk
+          ${{ matrix.ruby }} ${{ matrix.ruby }}-devel libffi-devel libyaml-devel
+          libSDL2-2_0-0 libSDL2_image-2_0-0 libfreetype6 libharfbuzz0 Mesa-dri Mesa-libGL1
+          xvfb-run xorg-x11-server-Xvfb xauth fontconfig dejavu-fonts google-noto-coloremoji-fonts zsh
+      - uses: actions/checkout@v7
+      # Shells and permissions are different for root, which nobody uses for a terminal.
+      - run: |
+          useradd --create-home tester
+          install -d -o tester -m 700 /run/tester
+          chown -R tester .
+      - shell: runuser -u tester -- sh -e {0}
+        env:
+          HOME: /home/tester
+          LANG: C.UTF-8
+          BUNDLE_PATH: /home/tester/gems
+          XDG_RUNTIME_DIR: /run/tester
+        run: |
+          bundle install --jobs 4
+          xvfb-run -a -s "-screen 0 1280x800x24 -noreset" bundle exec rake test
+
+  # GitHub has no runner with FreeBSD, so this is a virtual machine on Linux. The action is not from GitHub: its commit is
+  # fixed, as a tag can move.
+  freebsd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: vmactions/freebsd-vm@6039daf7922cbb2e6f15e364505b13e777a06c45 # v1.6.2
+        with:
+          release: "15.1"
+          copyback: false
+          envs: OBENTOU_REQUIRE_DISPLAY OBENTOU_REQUIRE_SHELLS
+          prepare: |
+            pkg install -y ruby rubygem-bundler gmake pkgconf libffi libyaml sdl2 sdl2_image freetype2 harfbuzz \
+              mesa-dri libglvnd xorg-vfbserver fontconfig dejavu noto-emoji bash zsh git curl
+            pw useradd tester -m -s /bin/sh
+          run: |
+            chown -R tester .
+            su tester -c '
+              set -e
+              export LANG=C.UTF-8 BUNDLE_PATH="$HOME/gems" DISPLAY=:99
+              bundle install --jobs 4
+              Xvfb :99 -screen 0 1280x800x24 -noreset >"$HOME/xvfb.log" 2>&1 &
+              for second in 1 2 3 4 5 6 7 8 9 10; do
+                [ -S /tmp/.X11-unix/X99 ] && break
+                sleep 1
+              done
+              # One after the other: together they are too slow here for the tests that measure time.
+              bundle exec rake test:unit
+              bundle exec rake test:integration
+            '
 
   macos:
     runs-on: macos-latest
