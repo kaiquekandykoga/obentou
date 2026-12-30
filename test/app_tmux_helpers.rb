@@ -11,6 +11,8 @@ module AppTmuxHelpers
 
   BASH = ENV["PATH"].split(":").map { |path| File.join(path, "bash") }.find { |path| File.executable?(path) }
   RETURN = "\r"
+  # Seconds.
+  SCRIPT_LIMIT = 12
 
   def self.included(test)
     test.setup { use_private_tmux }
@@ -68,6 +70,42 @@ module AppTmuxHelpers
     end
   end
 
+  # A script has to get to its end. If it does not, the message says where it was.
+  def run_app(...)
+    @steps = @stop = nil
+    super.tap { flunk(@stop || describe_stop) if @steps&.any? }
+  end
+
+  def script(terminal, *parts)
+    @steps = parts
+    @number = 1
+    terminal.after(SCRIPT_LIMIT) do # What is there now is gone when the window is closed.
+      @stop = describe_stop
+      terminal.quit
+    end
+    terminal.after(0.03, &look = lambda do |_|
+      if @steps.first&.first&.call
+        @number += 1
+        @steps.shift.last.call
+      end
+      terminal.after(0.03, &look) if @steps.any?
+    end)
+  end
+
+  def describe_stop
+    line = @steps.first.first.source_location.last
+    shown = tmux("capture-pane", "-p", "-t", "work:") || "(no such pane)"
+    "step #{@number} was waiting for the condition in line #{line}\n" \
+      "-- the window (alternate: #{@app.terminal.alternate?}):\n#{@app.api.text.rstrip}\n" \
+      "-- the pane:\n#{shown.rstrip}\n" \
+      "-- the clients:\n#{tmux("list-clients") || "(no server)"}"
+  end
+
+  # Some systems know no alternate screen for this terminal, such as FreeBSD.
+  def without_alternate_screen
+    File.write(@config, "set -g terminal-overrides ',*:smcup@:rmcup@'\n", mode: "a")
+  end
+
   # The block returns the parts of a script.
   def run_shell(*command, configure: nil, **)
     command = ["/bin/sh", "-i"] if command.empty?
@@ -116,16 +154,16 @@ module AppTmuxHelpers
   def offered? = @app.instance_variable_get(:@input).asks?(:reattach)
   def pane_text = tmux("capture-pane", "-p", "-t", "work:").to_s.lines.map(&:rstrip).join("\n")
   def shows?(text) = pane_text.include?(text)
-  def pane_ready? = @app.terminal.alternate? && @app.api.text.include?("pane>")
+  def pane_ready? = @app.api.text.include?("pane>")
   def clients = tmux("list-clients", "-F", "\#{client_session}").to_s.lines(chomp: true)
 
   # Of the client in the window.
-  def state(format) = tmux("display-message", "-p", "-c", session.tty, format).to_s.chomp
-
-  def knows_prompts?
-    tmux("-f", @config, "new-session", "-d", "-s", "look")
-    tmux("list-keys", "-T", "copy-mode").to_s.include?("previous-prompt")
-  ensure
-    tmux("kill-session", "-t", "look")
+  # "display-message" would choose a session itself.
+  def state(format)
+    lines = tmux("list-clients", "-F", "\#{client_tty} #{format}").to_s.lines(chomp: true)
+    lines.find { |line| line.start_with?("#{session.tty} ") }.to_s.delete_prefix("#{session.tty} ")
   end
+
+  # Before version 3.4, tmux forgot the marks of prompts.
+  def knows_prompts? = !IO.popen([PROGRAM, "-V"], &:read).match?(/ 3\.[0-3]/)
 end

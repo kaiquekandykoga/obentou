@@ -67,6 +67,7 @@ jobs:
       - run: |
           useradd --create-home tester
           install -d -o tester -m 700 /run/tester
+          install -d -m 1777 /run/tmux # For the sockets of tmux. systemd makes it, which a container does not have.
           chown -R tester .
       - shell: runuser -u tester -- sh -e {0}
         env:

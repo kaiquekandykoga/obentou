@@ -2,6 +2,7 @@
 
 require "test_helper"
 require "socket"
+require "timeout"
 require "tmpdir"
 
 class TmuxTest < Test::Unit::TestCase
@@ -14,6 +15,8 @@ class TmuxTest < Test::Unit::TestCase
     "options of the command" => ["tmux capture-pane -S 10", %w[-L default]],
     "a title" => ["tmux: client (/tmp/tmux-1/default)", %w[-S /tmp/tmux-1/default]],
     "a title of FreeBSD" => ["tmux: client (/tmp/a b/x) (tmux)", ["-S", "/tmp/a b/x"]],
+    "a title with parentheses" => ["/bin/tmux-3.8: client (/tmp/a (b)/x (c))", ["-S", "/tmp/a (b)/x (c)"]],
+    "both" => ["tmux: client (/tmp/a (b)) (tmux)", ["-S", "/tmp/a (b)"]],
     "another version" => ["tmux-3.8 attach", %w[-L default]]
   )
   test "knows the server of a client" do |(command_line, expected)|
@@ -21,9 +24,20 @@ class TmuxTest < Test::Unit::TestCase
   end
 
   data("a shell" => "-zsh", "a script" => "/bin/sh /bin/tmux", "a relative" => "tmux-sessions x", "nothing" => "",
-       "an editor" => "vim tmux")
+       "an editor" => "vim tmux", "another title" => "vim: client (/tmp/x)", "a server" => "tmux: server (/tmp/x)",
+       "a title without an end" => "tmux: client (/tmp/x", "a title without a path" => "tmux: client ()",
+       "a title of a document" => "vim tmux: client (/tmp/x)")
   test "knows what is no client" do |command_line|
     assert_nil Obentou::Tmux.socket_arguments(command_line)
+  end
+
+  # Any program can choose what the system shows for it.
+  data("names" => "tmux", "almost titles" => "tmux: client (", "ends" => ") (x", "options" => "tmux -S -L ",
+       "colons" => "tmux: client")
+  test "a long command line takes no time" do |part|
+    Timeout.timeout(2) do
+      [part, "tmux: client (#{part}"].each { |text| Obentou::Tmux.socket_arguments(text * 100_000) }
+    end
   end
 
   test "the path of a socket can have spaces" do

@@ -5,17 +5,17 @@ module Obentou
     # Where a tmux can take the user, as entries of a list. The names can come from
     # any program: tmux only gets its own numbers for what they stand for.
     module TmuxPlaces
-      # tmux has no control characters in names.
-      SEPARATOR = "\x1F"
       # Characters of a name.
       NAME_LIMIT = 80
       CURRENT = "current"
-      PANE_FORMAT = [
-        %w[session_id window_id pane_id session_activity pane_active window_panes window_index pane_index]
-          .map { |name| "\#{#{name}}" }.join(" "),
-        *%w[session_name window_name pane_current_command pane_current_path].map { |name| "\#{#{name}}" }
-      ].join(SEPARATOR).freeze
-      PANE_NUMBERS = /\A(\$\d+) (@\d+) (%\d+) (\d+) ([01]) (\d+) (\d+) (\d+)\z/
+      # tmux escapes the names, with their spaces, as for a shell. A control character
+      # is no separator: versions 3.4 and 3.5 print it as digits.
+      PANE_FORMAT = "\#{session_id} \#{window_id} \#{pane_id} \#{session_activity} \#{pane_active} \#{window_panes} " \
+                    "\#{window_index} \#{pane_index} \#{q:session_name} \#{q:window_name} " \
+                    "\#{q:pane_current_command} \#{q:pane_current_path}"
+      ESCAPED = /((?:\\.|[^\\ ])*+)/
+      # A line break in the directory can end the line, also between a backslash and it.
+      PANE = /\A(\$\d+) (@\d+) (%\d+) (\d+) ([01]) (\d+) (\d+) (\d+) #{ESCAPED} #{ESCAPED} #{ESCAPED} #{ESCAPED}\\?\z/
       SESSION_FORMAT = "\#{session_id} \#{session_activity} \#{session_windows} \#{session_attached} \#{session_name}"
       SESSION = /\A(\$\d+) (\d+) (\d+) (\d+) (.+)\z/
 
@@ -43,7 +43,7 @@ module Obentou
 
         # tmux has its own meaning for some characters in a target.
         def target
-          return id if name.match?(/\A\$|:/)
+          return id if name.match?(/[$:]/) # Version 3.4 also prints another name for a "$".
 
           name.match?(/[.%]/) ? "=#{name}:" : "=#{name}"
         end
@@ -98,13 +98,13 @@ module Obentou
         end
 
         def read_pane(line)
-          head, *texts = line.split(SEPARATOR, 5)
-          numbers = head&.match(PANE_NUMBERS)&.captures
-          return unless numbers && texts.size == 4
+          *numbers, session, window, program, directory = line.match(PANE)&.captures
+          return unless directory
 
-          session, window, program = texts.first(3).map { |text| plain(text) }
+          session, window, program, directory =
+            [session, window, program, directory].map { |text| text.gsub(/\\(.)/, '\1') }
           Pane.new(*numbers.first(3), numbers[3].to_i, numbers[4] == "1", numbers[5].to_i, *numbers.last(2),
-                   session, window, program, short_path(texts.last))
+                   plain(session), plain(window), plain(program), short_path(directory))
         end
 
         def plain(text) = Input::PlainText.line(text, limit: NAME_LIMIT)

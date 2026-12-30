@@ -22,7 +22,7 @@ class TmuxMarginsTest < Test::Unit::TestCase
   teardown { stop_tmux }
 
   test "panes that are next to each other show what tmux knows" do
-    start_tmux
+    start_tmux(*features, "new", "/bin/cat")
     eventually("tmux knows the terminal") { tmux("list-clients", "-F", "\#{client_termfeatures}").include?("margins") }
     tmux("split-window", "-h", "cat")
     tmux("split-window", "-v", "cat")
@@ -42,6 +42,15 @@ class TmuxMarginsTest < Test::Unit::TestCase
   end
 
   private
+
+  # Before 3.5, tmux does not find out by itself what the terminal can do.
+  def features
+    return [] unless AVAILABLE
+
+    # A build of the newest source can have no number.
+    version = `#{PROGRAM.shellescape} -V`.scan(/\d+/).map(&:to_i)
+    version.any? && (version <=> [3, 5]).negative? ? ["-T", "margins,rectfill"] : []
+  end
 
   def writer
     sleep 0.01 until (terminal = @terminals&.last)

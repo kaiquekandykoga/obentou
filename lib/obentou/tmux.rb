@@ -14,7 +14,13 @@ module Obentou
     DIRECTORIES = %w[/opt/homebrew/bin /usr/local/bin /opt/local/bin].freeze
     PROGRAM = /\A-?tmux(?:-?(?:next|\d)[\w.]*)?\z/
     # What some systems show for a client: "tmux: client (/tmp/tmux-501/default)".
-    TITLE = /\A\S*tmux\S*: client \((.+?)\)(?: \([^()]*\))?\z/
+    TITLE = ": client ("
+    # FreeBSD adds the name of the program: "tmux: client (/tmp/tmux-501/default) (tmux)".
+    TITLE_END = /\)(?: \([^()]*\))?\z/
+    # The options come first, and the commands after them can be long. A path has fewer
+    # words than this.
+    OPTIONS_LENGTH = 4096
+    WORD_LIMIT = 16
     # The options of tmux itself that have a value.
     WITH_VALUE = /[cfLST]/
     DEFAULT_SOCKET = %w[-L default].freeze
@@ -65,14 +71,22 @@ module Obentou
       # How to reach the server of a client with this command line, or nil when it
       # is another program.
       def socket_arguments(command_line)
-        path = command_line[TITLE, 1]
+        path = path_in_title(command_line)
         return ["-S", path] if path
 
-        program, *words = command_line.split
+        program, *words = command_line[0, OPTIONS_LENGTH].split
         chosen_socket(words) if program && File.basename(program).match?(PROGRAM)
       end
 
       private
+
+      def path_in_title(command_line)
+        name, title, rest = command_line.partition(TITLE)
+        return if title.empty? || !name.include?("tmux") || name.match?(/\s/)
+
+        length = rest.index(TITLE_END)
+        rest[0, length] if length&.positive?
+      end
 
       def chosen_socket(words)
         chosen = {}
@@ -89,7 +103,9 @@ module Obentou
 
       # The system does not tell spaces in a word from those between words.
       def whole_path(path, words)
-        count = (0..words.size).find { |number| File.socket?([path, *words.first(number)].join(" ")) } || 0
+        count = (0..[words.size, WORD_LIMIT].min).find do |number|
+          File.socket?([path, *words.first(number)].join(" "))
+        end || 0
         [path, *words.shift(count)].join(" ")
       end
 

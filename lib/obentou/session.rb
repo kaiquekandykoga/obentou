@@ -102,13 +102,16 @@ module Obentou
 
     # Whether the program, such as a shell, has started another one that uses
     # the terminal now. False when the system does not tell.
-    def busy?
-      return false if @closed || @reading.closed?
+    def busy? = !foreground.nil?
+
+    # The number of that other one, or nil. When there are several, it is the first.
+    def foreground
+      return if @closed || @reading.closed?
 
       group = self.class.foreground_function&.call(@reading.fileno)
-      !group.nil? && group.positive? && group != @pid
+      group if group&.positive? && group != @pid
     rescue IOError
-      false # The program has just ended.
+      nil # The program has just ended.
     end
 
     # The current directory of the program, or nil when it has ended or the system

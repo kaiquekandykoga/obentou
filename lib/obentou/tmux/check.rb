@@ -24,7 +24,7 @@ module Obentou
         check_version(version, &report)
         return report.call("optional", "no server runs: its settings are not checked") unless running
 
-        check_option("extended-keys", ask("show-options", "-sv", "extended-keys"), &report)
+        check_keys(&report)
         check_option("allow-passthrough", passthrough, &report)
         check_environment(&report)
         check_features(&report)
@@ -51,9 +51,20 @@ module Obentou
         ask("show-options", *scope, "allow-passthrough")
       end
 
+      def check_keys(&)
+        name = "extended-keys"
+        value = ask("show-options", "-sv", name)
+        needed = Configuration::KEYS_VERSION
+        return check_option(name, value, &) if knows?(needed)
+        return yield("optional", "#{name} needs tmux #{needed}: Shift+Enter is like Enter") unless enabled?(value)
+
+        yield("check", "#{name} #{value} loses Shift+Enter in most programs before tmux #{needed}: turn it off")
+      end
+
+      def enabled?(value) = %w[on always all].include?(value)
+
       def check_option(name, value, &)
-        good = %w[on always all].include?(value)
-        state(good, "#{name} #{value || "is unknown"}", name, &)
+        state(enabled?(value), "#{name} #{value || "is unknown"}", name, &)
       end
 
       # The names can be patterns.

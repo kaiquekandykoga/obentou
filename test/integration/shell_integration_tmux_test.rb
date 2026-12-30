@@ -28,6 +28,7 @@ class ShellIntegrationTmuxTest < Test::Unit::TestCase
     return unless @home
 
     socket = tmux("display-message", "-p", "\#{socket_path}").chomp
+    end_programs
     tmux("kill-server")
     FileUtils.rm_f(socket) if socket.end_with?(@server) # tmux leaves it.
     detach
@@ -36,6 +37,7 @@ class ShellIntegrationTmuxTest < Test::Unit::TestCase
 
   data(SHELLS)
   test "tmux finds the prompts" do |command|
+    need_prompt_marks
     start(command)
     enter("echo lunch", "echo 'rice", "tea'", "echo dinner")
     tmux("copy-mode")
@@ -44,6 +46,7 @@ class ShellIntegrationTmuxTest < Test::Unit::TestCase
   end
 
   test "tmux finds a prompt of two lines once, with one at the right" do
+    need_prompt_marks
     start(SHELLS["zsh"], "RPROMPT='[right]'")
     enter("PS1=$'above\\nready> '", "echo lunch")
     tmux("copy-mode")
@@ -113,6 +116,18 @@ class ShellIntegrationTmuxTest < Test::Unit::TestCase
     assert_equal ["ready> echo lunch", "lunch", "ready>"], screen.lines(chomp: true).map(&:rstrip).reject(&:empty?)
     assert_empty reports
     assert_not_include @shown, "8133"
+  end
+
+  # Older versions do not know all of the marks.
+  data(SHELLS)
+  test "shows nothing of the marks" do |command|
+    start(command)
+    attach
+    enter("echo lunch", "echo 'rice", "tea'", "")
+    expected = ["ready> echo lunch", "lunch", "ready> echo 'rice", "#{"quote" if zsh?(command)}> tea'", "rice", "tea",
+                "ready>", "ready>"]
+    wait_until("all prompts") { screen.scan(/^ready>/).size == 4 }
+    assert_equal expected, screen.lines(chomp: true).map(&:rstrip).reject(&:empty?)
   end
 
   data(SHELLS)
@@ -300,9 +315,28 @@ class ShellIntegrationTmuxTest < Test::Unit::TestCase
 
   def cursor = tmux("display-message", "-p", "\#{history_size} \#{cursor_y}")
 
+  # Returns the line that it has moved to. The one that the copy mode knows can have tmux's position in it.
   def previous_prompt
     tmux("send-keys", "-X", "previous-prompt")
-    tmux("display-message", "-p", "\#{copy_cursor_line}").chomp
+    row = tmux("display-message", "-p", "\#{copy_cursor_y} \#{scroll_position}").split.map(&:to_i).reduce(:-).to_s
+    tmux("capture-pane", "-p", "-S", row, "-E", row).chomp
+  end
+
+  # Older versions ignore them. One that is built from the source can have no number.
+  def need_prompt_marks
+    version = IO.popen(%w[tmux -V], &:read)[/\d+\.\d+/]
+    omit("tmux #{version} does not know prompts") if version && Gem::Version.new(version) < Gem::Version.new("3.4")
+  end
+
+  # The server does not wait for them when it ends, and a shell can still write its history then.
+  def end_programs
+    tmux("set-option", "-g", "remain-on-exit", "on")
+    tmux("list-panes", "-a", "-F", "\#{pane_pid}").scan(/^\d+$/) do |pid|
+      Process.kill(:KILL, pid.to_i)
+    rescue Errno::ESRCH
+      nil # It has ended.
+    end
+    wait_until("the end of the programs") { !tmux("list-panes", "-a", "-F", "<\#{pane_dead}>").include?("<0>") }
   end
 
   # A terminal that keeps what tmux sends to it. It always reads, as tmux skips output for one that is slow.

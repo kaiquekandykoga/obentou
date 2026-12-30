@@ -56,8 +56,20 @@ class TmuxCheckTest < Test::Unit::TestCase
     assert_equal state, check_with("display-message": "#{data_label}\n")[0][0]
   end
 
+  data("3.3a" => true, "3.4" => true, "next-3.4" => true, "3.5" => false, "3.5a" => false, "3.10" => false,
+       "next-3.9" => false, "openbsd-7.8" => false)
+  test "does not want keys that an old version would lose" do |old|
+    version = "#{data_label}\n"
+    off = check_with("display-message": version, "extended-keys": "off\n")[1]
+    on = check_with("display-message": version, "extended-keys": "on\n")[1]
+    assert_equal old ? %w[optional check] : %w[check ok], [off[0], on[0]]
+    assert_equal old, off[1].include?("needs tmux 3.5")
+    assert_equal !old, off[1].include?("set -sq extended-keys on")
+    assert_not_include on[1], "set -sq"
+  end
+
   test "wants only the features that the version knows" do
-    changes = { "display-message": "3.4\n", "list-clients": "xterm-256color #{ALL.sub("progressbar,", "")}\n" }
+    changes = { "display-message": "3.6\n", "list-clients": "xterm-256color #{ALL.sub("progressbar,", "")}\n" }
     assert_equal ["ok"], check_with(**changes).map(&:first).uniq
   end
 

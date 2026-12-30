@@ -11,26 +11,33 @@ module Obentou
       CELL_LIMIT = Graphics::Placeholder::DIACRITICS.size
       # In pixels, for a tmux that does not know it.
       USUAL_CELL = [10, 20].freeze
+      # The id is the color of the text. Without true color, tmux keeps only the colors
+      # of the palette, and the first 16 of them can be written in several ways.
       IDS = (256..0xFFFFFF)
-      FORMAT = "\#{allow-passthrough},\#{pane_width},\#{client_cell_width},\#{client_cell_height}"
+      PALETTE_IDS = (16..255)
+      # The features come last, as they have commas too.
+      FORMAT = "\#{allow-passthrough},\#{pane_width},\#{client_cell_width},\#{client_cell_height}," \
+               "\#{client_termfeatures}"
 
       def initialize(server, pane, output)
         @output = output
         target = pane ? ["-t", pane] : []
-        passthrough, width, *cell = server&.run("display-message", "-p", *target, FORMAT).to_s.strip.split(",", -1)
+        answer = server&.run("display-message", "-p", *target, FORMAT).to_s.strip
+        passthrough, width, cell_width, cell_height, *features = answer.split(",", -1)
         raise Error, "tmux does not answer" unless width.to_i.positive?
 
         check(passthrough)
         @width = [width.to_i, CELL_LIMIT].min
-        @cell = cell.map(&:to_i)
-        @cell = USUAL_CELL unless @cell.size == 2 && @cell.all?(&:positive?)
+        @cell = [cell_width, cell_height].map(&:to_i)
+        @cell = USUAL_CELL unless @cell.all?(&:positive?)
+        @ids = features.include?("RGB") ? IDS : PALETTE_IDS
       end
 
       # Raises DecodeError when the picture cannot be read.
       def show(data)
         png, width, height = to_png(data)
         cols, rows = cells(width, height)
-        id = rand(IDS)
+        id = rand(@ids)
         send_image(png, "a=T,U=1,q=2,f=100,i=#{id},c=#{cols},r=#{rows}")
         @output.puts Graphics::Placeholder.rows(id:, cols:, rows:)
       end

@@ -10,11 +10,16 @@ class AppTmuxClosingTest < Test::Unit::TestCase
 
   # -- Quitting ----------------------------------------------------------
 
-  test "closes a window with tmux without a question" do
+  data("the alternate screen" => true, "the only screen" => false)
+  test "closes a window with tmux without a question on" do |alternate|
+    without_alternate_screen unless alternate
     asked = false
     run_in_tmux do |terminal|
-      @app.define_singleton_method(:ask) { |*| asked = true }
-      [[-> { pane_ready? }, -> { end_window }], [-> { asked }, -> { terminal.quit }]]
+      @app.define_singleton_method(:ask) do |*|
+        asked = true
+        terminal.quit
+      end
+      [[-> { pane_ready? }, -> { end_window }]]
     end
     assert_false asked
     assert_equal "work", tmux("list-sessions", "-F", "\#{session_name}").chomp
@@ -35,10 +40,14 @@ class AppTmuxClosingTest < Test::Unit::TestCase
 
   # -- Attaching again ---------------------------------------------------
 
-  test "attaches again to the session of the last window" do
+  data("the alternate screen" => true, "the only screen" => false)
+  test "attaches again to the session of the last window on" do |alternate|
+    without_alternate_screen unless alternate
     run_in_tmux(saved_state:) { |terminal| [[-> { pane_ready? }, -> { terminal.quit }]] }
     state = saved
-    assert_equal Obentou::SavedState::Attached.new(socket: @socket, session: "work"), state.tmux
+    assert_equal "work", state.tmux&.session
+    # FreeBSD shows the path of the socket instead of the arguments.
+    assert_include [@socket, ["-S", File.join(@root, "tmux-#{Process.uid}", @socket.last)]], state.tmux.socket
     saved_state.write(state)
     question = attached = text = nil
     run_shell(saved_state:) do |terminal|

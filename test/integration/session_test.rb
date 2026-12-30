@@ -49,7 +49,7 @@ class SessionTest < Test::Unit::TestCase
 
   test "knows the device of its terminal" do
     start("/bin/sh", "-c", "tty")
-    assert_equal "#{@session.tty}\r\n", read_until(/never/)
+    assert_equal @session.tty.b, read_until(/never/).b.chomp # Not every tty ends its line.
   end
 
   test "the path of a program can have spaces" do
@@ -122,6 +122,7 @@ class SessionTest < Test::Unit::TestCase
     assert_false @session.busy?
     @session.write("sleep 20\n")
     assert_true(eventually { @session.busy? })
+    assert_include Obentou::Tmux::Processes.on(@session.tty).to_h.fetch(@session.foreground), "sleep"
     @session.write("\x03")
     assert_true(eventually { !@session.busy? })
   end

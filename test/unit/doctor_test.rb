@@ -39,7 +39,7 @@ class DoctorTest < Test::Unit::TestCase
     run_doctor(FakeTmux.new)
     assert_match(/^  optional  tmux        not found$/, @output.string)
     run_doctor(FakeTmux.new(nil, FakeServer.new([])))
-    assert_match(/^  check     tmux        extended-keys off; .*: set -sq extended-keys on$/, @output.string)
+    assert_match(/^  check     tmux        allow-passthrough off; .*: set -gq allow-passthrough on$/, @output.string)
   end
 
   test "asks for the settings of its own pane, if it is in one" do

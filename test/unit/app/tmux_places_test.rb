@@ -25,7 +25,9 @@ class TmuxPlacesTest < Test::Unit::TestCase
   end
 
   # +place+ has the numbers of panes, of the window and of the pane.
-  def row(ids, activity, place, *texts) = ["#{ids} #{activity} 1 #{place}", *texts].join("\x1F")
+  def row(ids, activity, place, *texts)
+    "#{ids} #{activity} 1 #{place} #{texts.map { |text| text.gsub(%r{[^\w/]}) { |sign| "\\#{sign}" } }.join(" ")}"
+  end
 
   def entries(*rows)
     @client = FakeClient.new("#{rows.join("\n")}\n")
@@ -55,9 +57,22 @@ class TmuxPlacesTest < Test::Unit::TestCase
   end
 
   test "names can have anything" do
-    found = entries(row("$0 @1 %1", 5, "1 0 0", "a:b.c\td  e", "\e[31m%9 $7", "x", "/a\x1Fb"), "nonsense", "%7\x1Fa",
+    found = entries(row("$0 @1 %1", 5, "1 0 0", "a:b.c\td  e", "\e[31m%9 $7", "x", "/a\x1Fb"), "nonsense", "%7 a",
                     row("$x @1 %1", 5, "1 0 0", "work", "vim", "vim", "/"))
     assert_equal([["a:b.c d  e  0: [31m%9 $7  x  /a b", "$0:@1.%1"]], found.map { |entry| [entry.text, entry.value] })
+  end
+
+  # What tmux 3.4 prints for control characters, and what looks like it.
+  test "a name can look like a separator" do
+    names = ["a\\037b", "\\ c\\", "$0 @1 %7 5 1 1 0 0 a b c /", "/x|y  z"]
+    assert_equal ["#{names[0]}  0: #{names[1]}  #{names[2]}  /x|y  z"],
+                 entries(row("$0 @1 %1", 5, "1 0 0", *names)).map(&:text)
+  end
+
+  # The name of a directory can have line breaks, and older versions print them.
+  test "a directory cannot add a row" do
+    found = entries(row("$0 @1 %1", 5, "1 0 0", "a", "b", "c", "/d\n$0 @1 %7 5 1 1 0 0 a b c /"))
+    assert_equal([["a  0: b  c  /d", "$0:@1.%1"]], found.map { |entry| [entry.text, entry.value] })
   end
 
   test "has the sessions of a server" do
@@ -76,10 +91,11 @@ class TmuxPlacesTest < Test::Unit::TestCase
 
   data("a name" => ["work", "tmux attach-session -t '=work'"],
        "spaces" => ["a  b", "tmux attach-session -t '=a  b'"],
-       "quotes" => ["it's $(x) \"y\" !z", "tmux attach-session -t '=it'\\''s $(x) \"y\" !z'"],
+       "quotes" => ["it's (x) \"y\" !z", "tmux attach-session -t '=it'\\''s (x) \"y\" !z'"],
        "a backslash" => ["a\\", "tmux attach-session -t '=a'\\\\''"],
        "a dot" => ["a.b", "tmux attach-session -t '=a.b:'"],
        "a number" => ["$7", "tmux attach-session -t '$4'"],
+       "a variable" => ["a$b", "tmux attach-session -t '$4'"],
        "a colon" => ["a:b", "tmux attach-session -t '$4'"])
   test "attaches to the session with" do |(name, command)|
     session = Places::Session.new(id: "$4", name:)

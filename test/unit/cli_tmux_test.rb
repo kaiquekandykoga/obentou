@@ -22,7 +22,8 @@ class CliTmuxTest < Test::Unit::TestCase
     def pane(environment) = environment["TMUX_PANE"]
   end
 
-  def run_cli(*arguments, answer: "on,80,10,20\n", environment: { "TMUX" => "/tmp/x,1,0", "TMUX_PANE" => "%3" })
+  def run_cli(*arguments, answer: "on,80,10,20,256,RGB,title\n",
+              environment: { "TMUX" => "/tmp/x,1,0", "TMUX_PANE" => "%3" })
     @output = StringIO.new
     @errors = StringIO.new
     tmux = FakeTmux.new(answer && FakeServer.new(answer))
@@ -65,6 +66,15 @@ class CliTmuxTest < Test::Unit::TestCase
   test "icat guesses the size of a cell that tmux does not know" do
     show(100, 100, answer: "on,80,,\n")
     assert_equal %w[10 5], @keys.values_at("c", "r")
+  end
+
+  data("256 colors" => "on,80,10,20,256,title\n", "an unknown terminal" => "on,80,10,20,\n")
+  test "icat uses an id that survives a tmux without true color" do |answer|
+    20.times do
+      show(1, 1, answer:)
+      assert_include 16..255, @keys["i"].to_i
+      assert_include @rows, "\e[38;5;#{@keys["i"]}m"
+    end
   end
 
   test "icat turns other formats into PNG" do
@@ -111,7 +121,7 @@ class CliTmuxTest < Test::Unit::TestCase
   test "tmux-config prints lines for tmux" do
     assert_equal 0, run_cli("tmux-config", environment: {})
     lines = @output.string.lines(chomp: true)
-    assert_equal Obentou::Tmux::Configuration::SETTINGS.values, lines.grep_v(/\A(#|\z)/)
+    assert_equal Obentou::Tmux::Configuration::SETTINGS.values, lines.grep(/\Aset /)
   end
 
   test "tmux-config has help, which prints no lines for tmux" do

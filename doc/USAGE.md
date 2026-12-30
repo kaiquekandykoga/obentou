@@ -305,7 +305,10 @@ obentou tmux-config >> ~/.tmux.conf
 Then load the file with `tmux source-file ~/.tmux.conf`, and detach and attach once. This turns on keys such as
 Shift+Enter, hyperlinks, colored and curly underlines, updates without flicker, and images. The features count for every
 terminal whose `TERM` is `xterm-256color`: remove what another one that you use does not have. `obentou doctor` shows
-what is missing. tmux 3.3 is the oldest version for all of it, but for hyperlinks (3.4) and the progress bar (3.7).
+what is missing.
+
+The oldest version is tmux 3.3. Hyperlinks and the jump from prompt to prompt need 3.4, keys such as Shift+Enter 3.5, and
+the progress bar 3.7.
 
 What works when tmux runs in the window, and not over ssh:
 
@@ -325,9 +328,9 @@ What works over ssh too:
 With the [shell integration](#shell-integration) in the shells inside tmux, tmux knows the prompts, and obentou the
 commands of the panes: their notifications, their entries in the command palette, and
 [`terminal.commands`](REFERENCE.md#commands-of-the-shell). tmux only passes on what visible panes tell. For the others
-too, use `set -g allow-passthrough all`, which also lets programs in hidden panes write to the terminal. fish does not
-tell the commands of its panes, and neither does the bash of macOS. bash leaves out the text of a command that is not in
-its history, or that repeats the last one while `HISTCONTROL` has `ignoreboth`.
+too, use `set -g allow-passthrough all` (tmux 3.4), which also lets programs in hidden panes write to the terminal. fish
+does not tell the commands of its panes, and neither does the bash of macOS. bash leaves out the text of a command that
+is not in its history, or that repeats the last one while `HISTCONTROL` has `ignoreboth`.
 
 `obentou icat` shows images in panes, of an animation only the first picture. They scroll and move with the text.
 `obentou @` finds the window that shows the pane now.

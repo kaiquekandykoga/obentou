@@ -2,9 +2,8 @@
 
 module Obentou
   class App
-    # Works together with a tmux that runs directly in the window. Its screen is the
-    # alternate one: without that, nobody has to ask. One on another computer, over
-    # ssh, is a program like any other.
+    # Works together with a tmux that runs directly in the window. One on another
+    # computer, over ssh, is a program like any other.
     module WithTmux
       # Seconds that tmux gets while the window closes.
       CLOSING_LIMIT = 1
@@ -18,7 +17,7 @@ module Obentou
       # Does it in the active pane of tmux. Without one, and when it refuses, the
       # block runs. What is open in the window comes first.
       def in_pane(action, &fallback)
-        return fallback.call unless @session && @terminal.alternate? && @input.dialog.nil?
+        return fallback.call unless @input.dialog.nil? && may_have_tmux?
 
         ask_tmux(->(client) { PaneActions.new(client).run(action) }) do |done|
           next if done
@@ -30,7 +29,7 @@ module Obentou
 
       # Offers the windows of tmux, or its sessions when it does not run in the window.
       def tmux_sessions
-        return choose_session unless @session && @terminal.alternate?
+        return choose_session unless may_have_tmux?
 
         ask_tmux(->(client) { [client, TmuxPlaces.panes(client)] }) do |client, entries|
           client ? choose_pane(client, entries) : choose_session
@@ -43,6 +42,18 @@ module Obentou
         @tmux.step
         # The shell has started a program itself, such as another tmux.
         @input.dialog.close if @terminal.alternate? && @input.asks?(:reattach)
+      end
+
+      # Whether it is worth to ask, which takes a moment. Some systems, such as FreeBSD,
+      # know no alternate screen for this terminal. Then the program in the foreground
+      # counts, as far as the system tells which one it is.
+      def may_have_tmux?
+        return false if @session.nil?
+        return true if @terminal.alternate?
+
+        pid = @session.foreground or return false
+        path = Tmux::Processes.executable(pid)
+        path.nil? || File.basename(path).match?(Tmux::PROGRAM)
       end
 
       # Runs the block on the main thread with what +work+ returns for the client in
@@ -91,7 +102,7 @@ module Obentou
 
       # The session of the tmux that runs in the shell, for the next window.
       def attached_session
-        return unless @terminal.alternate? && @session.busy?
+        return unless @session.busy? && may_have_tmux?
 
         tty = @session.tty
         client = @tmux.ask_now(CLOSING_LIMIT) { Tmux.client_on(tty) } or return

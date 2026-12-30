@@ -14,6 +14,12 @@ module Obentou
         "usstyle" => "3.2", "osc7" => "3.3", "hyperlinks" => "3.4", "progressbar" => "3.7"
       }.freeze
       TERM = "xterm-256color"
+      # The first version that gives Shift+Enter to a program that did not ask for such
+      # keys, as a return. Older ones ask the terminal for the keys, and then lose them.
+      KEYS_VERSION = "3.5"
+      # A pattern, as tmux compares versions as text, and 3.10 comes after 3.5. The dot
+      # that follows the version is in place of its end.
+      LOSES_KEYS = "\#{m/r:^(next-)?3[.][0-4][^0-9],\#{version}.}"
       # An index makes a line that is read again replace itself. The option -q keeps
       # an older tmux quiet about what it does not know.
       SETTINGS = {
@@ -30,7 +36,10 @@ module Obentou
         # is #{TERM}. It takes effect when a client attaches.
         #{SETTINGS["terminal-features"]}
         # Keys such as Ctrl+Enter and Shift+Enter, for the programs that ask for them.
+        # Before #{KEYS_VERSION}, tmux would lose them in all the others.
+        %if "\#{?#{LOSES_KEYS},0,1}"
         #{SETTINGS["extended-keys"]}
+        %endif
         # Tell programs when their pane gets or loses the focus.
         #{SETTINGS["focus-events"]}
         # Images (obentou icat) and the commands of the shell integration. With "all"

@@ -20,7 +20,7 @@ module Obentou
       # The user wants to quit. Asking twice is an answer.
       def request_quit
         return quit if !@config.confirms_quit || @quits || @input.asks?(:quit) || !@session&.busy?
-        return ask_to_quit unless @terminal.alternate?
+        return ask_to_quit unless may_have_tmux?
 
         # Closing only detaches a tmux, and loses nothing.
         @quits = ask_tmux(->(client) { client }) do |client|

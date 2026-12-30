@@ -49,8 +49,9 @@ module Obentou
 
         private
 
-        # In Ruby 4.1.0, a signal that arrives meanwhile, such as that of a child that
-        # ends, can make this fail, or return only a part of the data without an error.
+        # In some versions of Ruby, such as 4.1.0, a signal that arrives meanwhile, such
+        # as that of a child that ends, can make this fail, or return only a part of the
+        # data without an error.
         def deflate(data)
           tries ||= 0
           packed = Zlib.deflate(data)

@@ -8,7 +8,9 @@ class AppTmuxTest < Test::Unit::TestCase
 
   # -- Actions -----------------------------------------------------------
 
-  test "searches with tmux, and what is typed goes there" do
+  data("the alternate screen" => true, "the only screen" => false)
+  test "searches with tmux, and what is typed goes there, on" do |alternate|
+    without_alternate_screen unless alternate
     states = []
     run_in_tmux do |terminal|
       [[-> { pane_ready? }, -> { terminal.send_text("echo bento; echo lunch\n") }],
@@ -69,7 +71,8 @@ class AppTmuxTest < Test::Unit::TestCase
        [-> { idle? }, -> { look.call && 2.times { terminal.next_prompt } }],
        [-> { idle? }, -> { look.call && terminal.quit }]]
     end
-    assert_equal ["1 m> echo two", "1 m> echo one", "1 m> echo two", "0"], places.map(&:strip)
+    assert_equal(["1 m> echo two", "1 m> echo one", "1 m> echo two", "0"],
+                 places.map { |place| place.sub(%r{ +\[\d+/\d+\]\z}, "").strip }) # Older versions add the position.
   end
 
   test "another program that uses the full screen gets what it always got" do
@@ -130,7 +133,7 @@ class AppTmuxTest < Test::Unit::TestCase
   end
 
   data("a name" => "work", "a dot" => "a.b", "quotes" => "it's $(x) 100% \"!\"", "a backslash" => "a\\",
-       "a number" => "$7")
+       "a number" => "$7", "a variable" => "a$HOME")
   test "the shell attaches to a session with" do |name|
     @socket = ["-L", "default"]
     tmux("-f", @config, "new-session", "-d", "-s", "other")
@@ -157,8 +160,8 @@ class AppTmuxTest < Test::Unit::TestCase
     run_shell do |terminal|
       [[-> { terminal.text.include?("ready>") }, -> { terminal.tmux_sessions }],
        [-> { terminal.text.include?("no tmux server") }, -> { terminal.send_text("cat\n") }],
-       [-> { session.busy? }, lambda {
-         terminal.tmux_sessions
+       [-> { session.busy? }, -> { terminal.tmux_sessions }],
+       [-> { terminal.text.include?("a shell has") }, lambda {
          texts << terminal.text.split.join(" ")
          terminal.quit
        }]]
@@ -167,11 +170,11 @@ class AppTmuxTest < Test::Unit::TestCase
   end
 
   test "all shells read a name as it is" do
-    session = Obentou::App::TmuxPlaces::Session.new(id: "$1", name: name = "it's $(x) `y` \"!z\" \\ * ~ \\' 弁")
-    words = session.attach_command(["-S", "/tmp/a\\b"]).delete_prefix("tmux ")
+    session = Obentou::App::TmuxPlaces::Session.new(id: "$1", name: name = "it's `y` \"!z\" \\ * ~ \\' 弁")
+    words = session.attach_command(["-S", socket = "/tmp/a\\b $(x) $y"]).delete_prefix("tmux ")
     %w[sh bash zsh fish dash ksh].each do |shell|
       output = IO.popen([shell, "-c", "printf '%s\n' #{words}"], &:read)
-      assert_equal ["-S", "/tmp/a\\b", "attach-session", "-t", "=#{name}"], output.lines(chomp: true), shell
+      assert_equal ["-S", socket, "attach-session", "-t", "=#{name}"], output.lines(chomp: true), shell
     rescue Errno::ENOENT
       next # Not every system has all of them.
     end
