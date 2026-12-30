@@ -30,7 +30,7 @@ module AppTmuxHelpers
                     "PATH" => "#{link_tmux}:#{ENV.fetch("PATH")}")
     @socket = ["-L", "obt-#{Process.pid}"]
     @config = File.join(@root, "tmux.conf")
-    File.write(@config, "set -g default-command \"PS1='pane> ' #{BASH} --norc --noprofile -i\"\n" \
+    File.write(@config, "set -g default-command \"exec env PS1='pane> ' #{BASH} --norc --noprofile -i\"\n" \
                         "set -g status off\nset -g escape-time 0\n")
   end
 
@@ -97,9 +97,13 @@ module AppTmuxHelpers
     shown = tmux("capture-pane", "-p", "-t", "work:") || "(no such pane)"
     "step #{@number} was waiting for the condition in line #{line}\n" \
       "-- the window (alternate: #{@app.terminal.alternate?}):\n#{@app.api.text.rstrip}\n" \
+      "-- the bar and all entries of the list:\n#{[bar, *list_entries].join("\n")}\n" \
       "-- the pane:\n#{shown.rstrip}\n" \
       "-- the clients:\n#{tmux("list-clients") || "(no server)"}"
   end
+
+  # Also those that do not match what is typed.
+  def list_entries = @app.instance_variable_get(:@input).dialog&.instance_variable_get(:@texts)
 
   # Some systems know no alternate screen for this terminal, such as FreeBSD.
   def without_alternate_screen
@@ -139,6 +143,7 @@ module AppTmuxHelpers
     @app.instance_variable_get(:@alerts).define_singleton_method(:show) { |*| nil }
   end
 
+  # While the block runs, nothing answers.
   def without_method(owner, name)
     original = owner.instance_method(name)
     owner.define_method(name) { nil }

@@ -94,14 +94,14 @@ class AppTmuxTest < Test::Unit::TestCase
 
   test "searches itself when tmux refuses" do
     text = nil
-    run_in_tmux do |terminal|
-      actions = Obentou::App::PaneActions
-      [[-> { pane_ready? }, lambda {
-        without_method(actions, :search) { terminal.search && sleep(0.3) }
-      }], [-> { idle? }, lambda {
-        text = bar
-        terminal.quit
-      }]]
+    without_method(Obentou::App::PaneActions, :search) do
+      run_in_tmux do |terminal|
+        [[-> { pane_ready? }, -> { terminal.search }],
+         [-> { idle? }, lambda {
+           text = bar
+           terminal.quit
+         }]]
+      end
     end
     assert_match(/\AFind: /, text.to_s)
   end
@@ -112,14 +112,15 @@ class AppTmuxTest < Test::Unit::TestCase
     bars = []
     place = nil
     run_in_tmux do |terminal|
-      [[-> { pane_ready? }, lambda {
+      [[-> { pane_ready? && state("\#{pane_current_command}") == "bash" }, lambda {
         tmux("new-session", "-d", "-s", "a b:c", "-n", "x", "/bin/cat")
         tmux("new-window", "-d", "-t", "$1:", "-n", "it's\#{pane_id}", "/bin/cat")
         tmux("split-window", "-d", "-t", "$1:it's", "/bin/cat")
         terminal.tmux_sessions
       }], [-> { !view.list.empty? }, lambda {
         bars << bar << view.list.first
-        deliver(*typed("cat 1.1"))
+        # What the program of a pane is called depends on the system, and on the moment.
+        deliver(*typed("it's 1.1"))
         deliver(key_event(RETURN))
       }], [-> { state("\#{session_id}") == "$1" }, lambda {
         place = state("\#{session_id} \#{window_index} \#{pane_index}")
@@ -127,7 +128,7 @@ class AppTmuxTest < Test::Unit::TestCase
       }]]
     end
     assert_match(/\Atmux: .*5 of 5/, bars.first)
-    assert_match(/\Awork  0: /, bars[1].first)
+    assert_match(%r{\Awork  0: (?:\S+  )?bash  [~/]}, bars[1].first)
     assert_equal ["current", :chosen], bars[1].last(2)
     assert_equal "$1 1 1", place
   end
