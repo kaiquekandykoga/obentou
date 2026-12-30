@@ -3,6 +3,7 @@
 A practical guide to obentou, from the installation to scripts of your own. For every option, setting, event and
 method, see the [reference](REFERENCE.md).
 
+- [Features](#features)
 - [Installing it](#installing-it)
 - [Starting it](#starting-it)
 - [Keys](#keys)
@@ -11,6 +12,28 @@ method, see the [reference](REFERENCE.md).
 - [Configuration](#configuration)
 - [Remote control](#remote-control)
 - [Limits](#limits)
+
+## Features
+
+- **GPU rendering and low latency.** OpenGL 3.3 with instanced drawing and a glyph atlas. Only lines that changed are
+  built again, and a frame is shown as soon as it is ready.
+- **Rich typography and color.** True color, bold, italic, faint, blinking text, five underline shapes with their own
+  color, strikethrough and overline. Font fallback, color emoji, ligatures, wide characters, and box drawing that
+  always connects.
+- **Inline graphics and media.** The kitty, iTerm2 and sixel protocols, PNG, and animated GIF.
+- **Ruby all the way.** Settings, key bindings, hooks and timers are Ruby code. Save the file, and the terminal follows.
+- **Find and act with the keyboard.** Search the scrollback, also with regular expressions. Hints put a label on every
+  link, path, git hash and IP address: type it to open or copy.
+- **Knows your commands.** Jump from prompt to prompt, copy the output of a command, see its exit status and duration,
+  click to move the cursor, and get a notification when a long one ends.
+- **A command palette.** Find every action, your own commands and what you ran before with a few letters. Scripts can
+  show lists of their own to pick from, and a status bar.
+- **Remote control.** Programs inside the terminal can type, read the screen and change its looks through a socket that
+  only you can open. It is off until you turn it on.
+- **Opens as you left it.** The size and place of the window, the text with its scrollback, and the directory of the
+  shell come back.
+- **The rest.** Scrollback that rewraps, mouse support, hyperlinks, input methods, synchronized updates, the kitty
+  keyboard protocol, progress bars, a theme that follows the system, and questions before a risky paste or quit.
 
 ## Installing it
 
@@ -185,8 +208,8 @@ still errors.
 ```ruby
 Obentou.configure do |config|
   config.font "JetBrains Mono", size: 20, ligatures: true
-  config.theme :light
-  config.colors background: "#faf8f3"
+  config.theme light: :light, dark: :obentou # follows the system
+  config.colors cursor: "#c45a10"
 
   config.bind "ctrl+shift+l", :clear
   config.bind("ctrl+shift+g") { |terminal| terminal.send_text("git status\n") }
@@ -197,7 +220,7 @@ end
 ```
 
 The default theme is `:light`. The others are `:obentou` (dark), `:solarized_dark` and `:gruvbox`. With
-`config.theme light: :light, dark: :obentou`, the theme follows the system.
+`config.theme light: :light, dark: :obentou`, the theme follows the system, and with `config.theme :gruvbox` it stays.
 
 ```ruby
 config.hint(/BUG-\d+/) { |terminal, text| terminal.open_link("https://bugs.example.com/#{text}") }
