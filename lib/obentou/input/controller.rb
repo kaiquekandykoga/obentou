@@ -90,6 +90,13 @@ module Obentou
         @held.clear
       end
 
+      # The input method does not always say that its unfinished text has gone, and
+      # while there is some, it gets all keys.
+      def lose_focus
+        release_keys
+        self.preedit = ""
+      end
+
       # What the user pastes: a dialog comes before the program.
       def paste
         dialog ? paste_in_dialog(@app.clipboard) : @app.api.paste

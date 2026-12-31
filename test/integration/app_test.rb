@@ -294,6 +294,26 @@ class AppTest < Test::Unit::TestCase
     assert_operator areas[1][3], :>, areas[0][3] * 2
   end
 
+  # SDL forgets the place together with the focus.
+  test "tells the input method its place again when the focus comes back" do
+    areas = []
+    counts = []
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        window.define_singleton_method(:text_area=) { |area| areas << area }
+        [[], [], [[:focus, false]], [[:focus, true]], []].each do |events|
+          @app.send(:handle_events, events)
+          @app.send(:draw)
+          counts << areas.size
+        end
+      ensure
+        terminal.quit
+      end
+    end
+    assert_equal [1, 1, 1, 2, 2], counts
+    assert_equal 1, areas.uniq.size
+  end
+
   test "sleeps while a program holds a synchronized update" do
     rounds = 0
     run_app("/bin/sh", "-c", "printf '\\033[?2026hx'; sleep 0.4") do |config|
@@ -950,6 +970,55 @@ class AppDialogsTest < Test::Unit::TestCase
       end
     end
     assert_equal [6 * cell[0], 9 * cell[1], *cell], area
+  end
+
+  # Shows the bytes that it gets.
+  RAW = "stty raw -echo; printf 'ready '; exec cat -v"
+
+  test "unfinished text of the input method goes with the focus, and the keys work again" do
+    preedits = []
+    text = nil
+    run_app("/bin/sh", "-c", RAW) do |config|
+      config.on(:start) do |terminal|
+        script(terminal,
+               [-> { terminal.text.include?("ready") }, lambda {
+                 deliver
+                 @batches << [[:preedit, "あ"]]
+               }],
+               [-> { view.preedit }, lambda {
+                 preedits << view.preedit
+                 @batches << [[:focus, false]] << [[:focus, true]]
+               }],
+               [-> { @batches.empty? }, lambda {
+                 preedits << view.preedit
+                 deliver(key_event("\e"), key_event("\r"))
+                 deliver(*typed("x"))
+               }],
+               [-> { terminal.text.include?("x") }, lambda {
+                 text = terminal.text.strip
+                 terminal.quit
+               }])
+      end
+    end
+    assert_equal "ready ^[^Mx", text
+    assert_equal ["あ", nil], preedits
+  end
+
+  data("together" => [[[:focus, false], [:preedit, ""], [:text, "あ"]]],
+       "later" => [[[:focus, false]], [[:preedit, ""], [:text, "あ"]]],
+       "with the key that ends it" => [[[:key, Obentou::Input::KeyPress.parse("return"), :press],
+                                        [:focus, false], [:preedit, ""], [:text, "あ"]]])
+  test "text that the input method finishes when the focus is lost arrives once" do |batches|
+    sent = []
+    run_app("/bin/cat") do |config|
+      config.on(:start) do |terminal|
+        @app.define_singleton_method(:send_bytes) { |bytes| sent << bytes }
+        [[[:preedit, "あ"]], *batches].each { |events| @app.send(:handle_events, events) }
+      ensure
+        terminal.quit
+      end
+    end
+    assert_equal "あ", sent.join.dup.force_encoding("UTF-8")
   end
 end
 

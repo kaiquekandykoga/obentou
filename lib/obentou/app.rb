@@ -282,7 +282,8 @@ module Obentou
       @focused = focused
       @blinking = false
       @themes.refresh if focused
-      @input.release_keys unless focused
+      @text_area = nil if focused # SDL has forgotten it.
+      @input.lose_focus unless focused
       send_bytes(focused ? "\e[I" : "\e[O") if @terminal.mode?(:focus_events)
       run_hooks(focused ? :focus : :blur)
       @status_bar.change
@@ -377,9 +378,7 @@ module Obentou
       x = padding + (column * @fonts.cell_width)
       y = padding + (row * @fonts.cell_height)
       area = [x, y, @fonts.cell_width, @fonts.cell_height].map { |pixels| (pixels / scale).round }
-      return if area == @text_area
-
-      @window.text_area = @text_area = area
+      @window.text_area = @text_area = area unless area == @text_area
     end
 
     # -- Time --------------------------------------------------------------
