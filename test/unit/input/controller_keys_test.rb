@@ -228,4 +228,12 @@ class ControllerKeysTest < Test::Unit::TestCase
     assert_equal "\e[57442;1:3u\e[1;1:3A", batch
     assert_empty batch([:key, "up", :release], [:key, modifier(224), :release])
   end
+
+  test "keys work again when the focus is lost before the input method has finished" do
+    batch([:key, "k"], [:preedit, "k"])
+    @input.lose_focus
+    assert_nil @input.preedit
+    assert_equal "\e\r", batch([:key, "escape"], [:key, "return"])
+    assert_equal "か", batch([:preedit, ""], [:text, "か"])
+  end
 end
