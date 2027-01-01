@@ -236,4 +236,67 @@ class ControllerKeysTest < Test::Unit::TestCase
     assert_equal "\e\r", batch([:key, "escape"], [:key, "return"])
     assert_equal "か", batch([:preedit, ""], [:text, "か"])
   end
+
+  SWITCH = "ctrl+alt+space"
+
+  def switch_input_source_with(chord) = @app.system_shortcuts = [KeyPress.parse(chord)]
+
+  data("legacy" => ["", true, "\e\0", "a"], "legacy, Option composes" => ["", false, "\0", "a"],
+       "modifyOtherKeys" => ["\e[>4;2m", true, "\e[27;7;32~", "a"],
+       "modifyOtherKeys, Option composes" => ["\e[>4;2m", false, "\e[27;5;32~", "a"],
+       "kitty" => ["\e[=1u", true, "\e[32;7u", "a"], "kitty, everything" => ["\e[=31u", true, "\e[32;7u", "\e[97;;97u"])
+  test "a shortcut of the system stays away from the program" do |(mode, option_as_alt, sequence, typed)|
+    @config.option_as_alt(option_as_alt)
+    @terminal.feed(mode)
+    assert_equal sequence, batch([:key, SWITCH])
+    batch([:key, SWITCH, :release])
+    switch_input_source_with(SWITCH)
+    assert_empty batch([:key, SWITCH], [:text, " "], [:key, SWITCH, :repeat], [:text, " "], [:key, SWITCH, :release])
+    assert_equal typed, batch([:key, "a"], [:text, "a"])
+    assert_equal typed * 2, batch([:key, SWITCH], [:key, "a"], [:text, "a"]) + batch([:key, "a"], [:text, "a"])
+  end
+
+  data("nothing" => [0, "あ"], "everything" => [31, "\e[0;;12354u"])
+  test "what the input method writes after a shortcut of the system arrives" do |(flags, sent)|
+    flags(flags)
+    switch_input_source_with(SWITCH)
+    assert_equal sent, batch([:key, SWITCH], [:preedit, "あ"], [:preedit, ""], [:text, "あ"])
+    assert_empty batch([:key, SWITCH])
+    assert_equal sent, batch([:text, "あ"])
+  end
+
+  test "a shortcut of the system stays away when its modifiers go first" do
+    flags(31)
+    switch_input_source_with(SWITCH)
+    assert_empty batch([:key, SWITCH], [:key, "space", :repeat], [:text, " "], [:key, "space", :release])
+    assert_equal "\e[32;;32u", batch([:key, "space"], [:text, " "])
+  end
+
+  test "a shortcut of the system leaves the selection and the view alone" do
+    @terminal.feed("1\r\n2\r\n3\r\n4\r\n5\r\n6")
+    @terminal.screen.scroll_viewport(1)
+    @input.mouse_down(:left, 5, 5, 2, 0)
+    switch_input_source_with(SWITCH)
+    batch([:key, SWITCH], [:text, " "], [:key, SWITCH, :release])
+    assert_not_nil @input.selection
+    assert_equal 1, @terminal.screen.scroll_offset
+  end
+
+  test "a shortcut of the system is left to the input method while something is written" do
+    switch_input_source_with(SWITCH)
+    assert_empty batch([:preedit, "か"], [:key, SWITCH])
+    assert_equal "か", @input.preedit
+    assert_equal "か", batch([:preedit, ""], [:text, "か"])
+  end
+
+  test "a binding and a dialog come before a shortcut of the system" do
+    switch_input_source_with("ctrl+x")
+    @config.bind("ctrl+x", :copy)
+    assert_empty batch([:key, "ctrl+x"])
+    assert_equal [:copy], @app.bound
+    @input.search
+    switch_input_source_with("a")
+    assert_empty batch([:key, "a"], [:text, "a"])
+    assert_match(/a/, @input.dialog.bar.first)
+  end
 end

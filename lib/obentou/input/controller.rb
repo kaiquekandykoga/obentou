@@ -5,7 +5,8 @@ require "forwardable"
 module Obentou
   module Input
     # Decides what a key does: run a binding, go to the program, or go to the
-    # dialog that is open. Each key reaches one of them, exactly once.
+    # dialog that is open. Each key reaches one of them, exactly once, unless the
+    # system has used it.
     class Controller
       extend Forwardable
 
@@ -180,7 +181,7 @@ module Obentou
       # Returns true when the key is not for the program.
       def use(press, action)
         return use_in_dialog(press, action == :repeat) if dialog
-        return false unless @app.binding?(press)
+        return @app.system_shortcut?(press) unless @app.binding?(press)
         return true if action == :repeat && ONCE.include?(@app.binding_for(press))
 
         @pointer.follow_viewport { @app.run_binding(press) }

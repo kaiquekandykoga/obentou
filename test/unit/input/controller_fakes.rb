@@ -14,7 +14,7 @@ module ControllerFakes
 
   class FakeApp
     attr_reader :terminal, :config, :api, :sent, :bound
-    attr_accessor :clipboard
+    attr_accessor :clipboard, :system_shortcuts
 
     def initialize(terminal, config)
       @terminal = terminal
@@ -23,6 +23,7 @@ module ControllerFakes
       @sent = +""
       @bound = []
       @clipboard = "from the clipboard"
+      @system_shortcuts = []
     end
 
     def send_bytes(bytes) = @sent << bytes
@@ -30,6 +31,7 @@ module ControllerFakes
     def guard(_) = yield
     def binding_for(press) = @config.binding_for(press)
     def binding?(press) = !@config.binding_for(press).nil?
+    def system_shortcut?(press) = @system_shortcuts.include?(press)
     def run_binding(press) = run_action(@config.binding_for(press))
     def run_action(action, _what = nil) = @bound << action
   end

@@ -7,6 +7,7 @@ module Obentou
 end
 
 require_relative "input/key_press"
+require_relative "input/system_shortcuts"
 require_relative "input/kitty_keys"
 require_relative "input/modified_keys"
 require_relative "input/key_encoder"
