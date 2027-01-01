@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "app/focus"
 require_relative "app/pane_actions"
 require_relative "app/quitting"
 require_relative "app/remote"
@@ -16,6 +17,7 @@ module Obentou
   # A terminal in a window: connects the program, the emulator, the renderer
   # and the user. Everything here runs on the main thread.
   class App
+    include Focus
     include Quitting
     include SavedLooks
     include Scripts
@@ -58,6 +60,7 @@ module Obentou
       @status_bar = StatusBar.new(self)
       @remote = Remote.new(self) { @window.wake_up }
       @tmux = TmuxLink.new { @window.wake_up }
+      @system_shortcuts = Input::SystemShortcuts.new
       @font_size = config.font_size
       @shown_title = TITLE
       @focused = true
@@ -97,8 +100,6 @@ module Obentou
       @changes += 1
       @dirty = true
     end
-
-    def focused? = @focused
 
     # What the program gets from the user, or from a script in their place.
     def send_bytes(bytes)
@@ -173,6 +174,7 @@ module Obentou
                                local_host: LocalHost.new)
       @alerts = Alerts.new(self)
       @themes = ThemeSwitch.new(@terminal) { colors_changed }
+      @system_shortcuts.look
       Graphics::Decoder.fallback = Native::SdlImage.method(:decode) if Native::SdlImage.load
       apply_config
       use_fonts(open_first_fonts)
@@ -276,18 +278,6 @@ module Obentou
     def to_grid(x, y)
       scale = self.scale
       [(x * scale) - padding, (y * scale) - padding]
-    end
-
-    def change_focus(focused)
-      @focused = focused
-      @blinking = false
-      @themes.refresh if focused
-      @text_area = nil if focused # SDL has forgotten it.
-      @input.lose_focus unless focused
-      send_bytes(focused ? "\e[I" : "\e[O") if @terminal.mode?(:focus_events)
-      run_hooks(focused ? :focus : :blur)
-      @status_bar.change
-      redraw
     end
 
     def read_output

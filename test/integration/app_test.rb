@@ -380,6 +380,28 @@ class AppInputTest < Test::Unit::TestCase
     assert_equal [true] * 4, cursors
   end
 
+  test "reads the shortcuts of the system at the start and with the focus, but not for keys" do
+    looks = []
+    sent = []
+    shortcuts = [[[32, 49, 0xC0000]], [[32, 49, 0xC0000]], []] # Ctrl+Option+Space, until the user turns it off.
+    with_system_shortcuts(-> { shortcuts[(looks << :look).size - 1] || [] }) do
+      run_app("/bin/cat") do |config|
+        config.option_as_alt(false)
+        config.on(:start) do |terminal|
+          @app.define_singleton_method(:send_bytes) { |bytes| sent << bytes }
+          switch = [:key, Obentou::Input::KeyPress.parse("ctrl+alt+space"), :press]
+          [[switch], [[:focus, false]], [[:focus, true]], [switch], [[:focus, true]], [switch]].each do |events|
+            @app.send(:handle_events, events)
+            sent << looks.size
+          end
+        ensure
+          terminal.quit
+        end
+      end
+    end
+    assert_equal [1, 1, 2, 2, 3, "\0", 3], sent
+  end
+
   test "the cursor is there at the start" do
     cursors = []
     run_app("/bin/cat") do |config|
@@ -407,6 +429,15 @@ class AppInputTest < Test::Unit::TestCase
   end
 
   private
+
+  def with_system_shortcuts(source)
+    shortcuts = Obentou::Input::SystemShortcuts
+    original = shortcuts.method(:system_source)
+    shortcuts.define_singleton_method(:system_source) { source }
+    yield
+  ensure
+    shortcuts.define_singleton_method(:system_source, original) if original
+  end
 
   def record_cursors(cursors)
     @app.instance_variable_get(:@renderer).define_singleton_method(:draw) do |terminal, view|

@@ -148,6 +148,7 @@ The reference has [every option](REFERENCE.md#command-line).
 | Scroll                   | `shift+pageup`, `shift+pagedown`, `shift+home`, `shift+end` | the same     |
 
 The reference has [all of them](REFERENCE.md#default-bindings), and [`config.bind`](#configuration) changes them.
+On macOS, the shortcuts that switch the keyboard (the input source) are left to the system.
 
 ### Search
 
